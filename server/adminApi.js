@@ -263,7 +263,7 @@ function audit(action, detail = {}, ip = '') {
 const AUDIT_ACTION_GROUPS = {
   auth: ['login_ok', 'login_fail', 'logout'],
   oauth: ['linuxdo_bind', 'linuxdo_unbind', 'github_bind', 'github_unbind', 'oauth_callback_failed', 'social_bind', 'social_unbind', 'social_fail'],
-  account: ['set_credentials', 'set_credentials_fail', 'set_entry_path', 'account_self_delete', 'account_self_delete_failed'],
+  account: ['set_credentials', 'set_credentials_fail', 'set_entry_path', 'account_self_delete', 'account_self_delete_failed', 'account_device_mismatch'],
   risk: ['risk_session_revoke', 'risk_account_update', 'risk_account_delete', 'risk_account_delete_failed', 'risk_policy_update', 'risk_history_clear', 'risk_history_clear_failed', 'risk_human_challenge_bypass'],
   config: [
     'set_runtime_config',

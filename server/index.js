@@ -1,4 +1,5 @@
 import { DeviceProofError, loginDeviceKey, normalizeDeviceKey } from './deviceProof.js';
+import { buildDeviceMismatchAuditDetail } from './deviceMismatch.js';
 import { verifyAccountDeviceRequest, bindAccountDeviceKey } from './accountAuth.js';
 import { createOAuthFailureReporter, oauthFailureDetails } from './oauthProvider.js';
 import { createRiskChallengeBus } from './riskChallengeBus.js';
@@ -317,6 +318,7 @@ import {
   createAccountSession,
   resolveAccountSession,
   inspectAccountSession,
+  inspectAccountRefreshSession,
   refreshAccountSession,
   revokeAccountSession,
   publicAccount,
@@ -843,6 +845,8 @@ const limitAccountLoginEmail = createRateLimiter({ windowMs: 15 * 60_000, max: 1
 const limitAccountLoginEmailIp = createRateLimiter({ windowMs: 5 * 60_000, max: 6 });
 const limitAccountRefresh = createRateLimiter({ windowMs: 60_000, max: 60 });
 const limitAccountNickname = createRateLimiter({ windowMs: 60_000, max: 20 });
+const limitDeviceMismatchIp = createRateLimiter({ windowMs: 10 * 60_000, max: 12 });
+const limitDeviceMismatchSession = createRateLimiter({ windowMs: 10 * 60_000, max: 2 });
 const accountLoginFailures = new Map();
 const ACCOUNT_LOGIN_FAILURE_WINDOW_MS = 15 * 60_000;
 const ACCOUNT_LOGIN_MAX_DELAY_MS = 2_000;
@@ -2898,6 +2902,37 @@ app.post('/api/auth/device-migrate', async (req, res) => {
   }
 });
 
+app.post('/api/auth/device-mismatch', async (req, res) => {
+  const ip = getRequestIp(req);
+  if (!limitDeviceMismatchIp(`device-mismatch-ip:${ip}`)) {
+    res.setHeader('Retry-After', '600');
+    return res.status(429).json({ code: 'ACCOUNT_DEVICE_RATE_LIMITED', error: '诊断上报过于频繁，请稍后重试' });
+  }
+  try {
+    const accessToken = resolveAccountSessionToken(req);
+    const refreshToken = resolveAccountRefreshToken(req);
+    if (!accessToken && !refreshToken) return res.status(401).json({ code: 'ACCOUNT_AUTH_REQUIRED', error: '请先登录账户' });
+    const session = (accessToken ? await inspectAccountSession(accessToken) : null)
+      || (refreshToken ? await inspectAccountRefreshSession(refreshToken) : null);
+    if (!session || !session.deviceKey) {
+      return res.status(401).json({ code: 'ACCOUNT_SESSION_INVALID', error: '账户会话无效' });
+    }
+    if (!limitDeviceMismatchSession(`device-mismatch-sid:${session.sessionId}`)) {
+      return res.json({ ok: true, deduplicated: true });
+    }
+    const detail = buildDeviceMismatchAuditDetail({
+      session,
+      body: req.body,
+      userAgent: req.headers['user-agent'] || '',
+    });
+    recordAccountAuthMetric('device_mismatch', detail.likelyCause);
+    appendAdminAudit('account_device_mismatch', detail, ip);
+    return res.json({ ok: true });
+  } catch (error) {
+    return sendAccountAuthError(res, error);
+  }
+});
+
 app.get('/api/auth/human-challenge', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store, private');
   res.setHeader('CDN-Cache-Control', 'no-store');
@@ -3210,7 +3245,7 @@ app.get('/api/auth/session', async (req, res) => {
   const token = resolveAccountSessionToken(req);
   if (!token) {
     recordAccountAuthMetric('session', 'anonymous');
-    return res.json({ authenticated: false, account: null, anonymousAllowed: getRuntimeConfig().anonymousLoginEnabled, deviceSessionId: resolveAccountRefreshToken(req).split('.')[0], refreshAvailable: Boolean(resolveAccountRefreshToken(req)) });
+    return res.json({ authenticated: false, account: null, anonymousAllowed: getRuntimeConfig().anonymousLoginEnabled, deviceSessionId: resolveAccountRefreshToken(req).split('.')[0], refreshAvailable: Boolean(resolveAccountRefreshToken(req)), serverTime: Date.now() });
   }
 
   try {
@@ -3218,7 +3253,7 @@ app.get('/api/auth/session', async (req, res) => {
     if (!session) {
       clearAccountSessionCookie(res);
       recordAccountAuthMetric('session', 'expired');
-      return res.json({ authenticated: false, account: null, anonymousAllowed: getRuntimeConfig().anonymousLoginEnabled, deviceSessionId: resolveAccountRefreshToken(req).split('.')[0], refreshAvailable: Boolean(resolveAccountRefreshToken(req)) });
+      return res.json({ authenticated: false, account: null, anonymousAllowed: getRuntimeConfig().anonymousLoginEnabled, deviceSessionId: resolveAccountRefreshToken(req).split('.')[0], refreshAvailable: Boolean(resolveAccountRefreshToken(req)), serverTime: Date.now() });
     }
     const account = session.account;
     await riskControl.sessionStatus(account.id);

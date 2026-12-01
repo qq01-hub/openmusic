@@ -76,6 +76,17 @@ export interface AdminAuditEntry {
   success?: boolean;
   model?: string;
   latencyMs?: number;
+  sessionIdPrefix?: string;
+  likelyCause?: string;
+  keyState?: string;
+  browserFamily?: string;
+  sessionAgeHours?: number | null;
+  storagePersisted?: boolean | null;
+  audioCache?: string;
+  bucketIsolated?: boolean | null;
+  displayMode?: string;
+  quotaMb?: number | null;
+  usageMb?: number | null;
 }
 
 export interface SiteAnnouncementConfig {

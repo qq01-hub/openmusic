@@ -1,17 +1,32 @@
 import type { Song } from '../types';
 
 const DATABASE_NAME = 'openmusic-song-audio-v1';
+const AUDIO_STORAGE_BUCKET = 'openmusic-song-audio';
 const AUDIO_STORE = 'audio';
 const META_STORE = 'metadata';
-const DESKTOP_MAX_CACHE_BYTES = 512 * 1024 * 1024;
+const DESKTOP_MAX_CACHE_BYTES = 256 * 1024 * 1024;
 const MOBILE_MAX_CACHE_BYTES = 128 * 1024 * 1024;
 const DESKTOP_MAX_SONG_BYTES = 48 * 1024 * 1024;
 const MOBILE_MAX_SONG_BYTES = 20 * 1024 * 1024;
-const DESKTOP_MAX_CACHE_SONGS = 64;
+const DESKTOP_MAX_CACHE_SONGS = 32;
 const MOBILE_MAX_CACHE_SONGS = 24;
 const MAX_AUTO_CACHE_DURATION_MS = 12 * 60 * 1000;
 const LOSSLESS_QUALITY_PATTERN = /无损|母带|沉浸|环绕|空间|全景|flac|hires|hi-res|jymaster|jyeffect|sky|lossless|dolby/iu;
 const CACHE_TTL_MS = 7 * 24 * 60 * 60_000;
+const MIN_STORAGE_RESERVE_BYTES = 256 * 1024 * 1024;
+const STORAGE_RESERVE_RATIO = 0.25;
+
+type StorageBucketLike = {
+  indexedDB?: IDBFactory;
+};
+
+type StorageBucketManagerLike = {
+  open: (name: string, options?: { persisted?: boolean; durability?: 'strict' | 'relaxed' }) => Promise<StorageBucketLike>;
+};
+
+type IndexedDbWithDatabases = IDBFactory & {
+  databases?: () => Promise<Array<{ name?: string }>>;
+};
 
 type NetworkConnectionLike = {
   saveData?: boolean;
@@ -56,21 +71,35 @@ export function shouldAutoCacheSongAudio(qualityLabel?: string, durationMs?: num
   return true;
 }
 
-async function resolveEffectiveCacheBudget(maxCacheBytes: number): Promise<number> {
+export function calculateSafeAudioCacheBudget(
+  maxCacheBytes: number,
+  quota?: number,
+  usage?: number,
+  existingCacheBytes = 0,
+): number {
+  if (!Number.isFinite(quota) || quota === undefined || quota <= 0) return maxCacheBytes;
+  const reserve = Math.max(MIN_STORAGE_RESERVE_BYTES, Math.floor(quota * STORAGE_RESERVE_RATIO));
+  const safeTotal = Math.max(0, quota - reserve);
+  const normalizedExisting = Number.isFinite(existingCacheBytes) && existingCacheBytes > 0 ? existingCacheBytes : 0;
+  const otherUsage = Number.isFinite(usage) && usage !== undefined && usage >= 0
+    ? Math.max(0, usage - normalizedExisting)
+    : 0;
+  const available = Math.max(0, safeTotal - otherUsage);
+  return Math.min(maxCacheBytes, available);
+}
+
+async function readStorageEstimate(): Promise<{ quota?: number; usage?: number } | null> {
   if (typeof navigator === 'undefined' || typeof navigator.storage?.estimate !== 'function') {
-    return maxCacheBytes;
+    return null;
   }
   try {
     const estimate = await navigator.storage.estimate();
-    const quota = Number(estimate?.quota);
-    const usage = Number(estimate?.usage);
-    if (!Number.isFinite(quota) || quota <= 0) return maxCacheBytes;
-    const reserve = Math.max(128 * 1024 * 1024, Math.floor(quota * 0.15));
-    const safeTotal = Math.max(0, quota - reserve);
-    const remaining = Number.isFinite(usage) && usage >= 0 ? Math.max(0, safeTotal - usage) : safeTotal;
-    return Math.min(maxCacheBytes, Math.max(32 * 1024 * 1024, remaining));
+    return {
+      quota: Number(estimate?.quota),
+      usage: Number(estimate?.usage),
+    };
   } catch {
-    return maxCacheBytes;
+    return null;
   }
 }
 
@@ -84,6 +113,118 @@ const sourceRecoveries = new WeakMap<HTMLAudioElement, Promise<void>>();
 const recoveryListeners = new WeakSet<HTMLAudioElement>();
 let downloadChain: Promise<void> = Promise.resolve();
 let databasePromise: Promise<IDBDatabase | null> | null = null;
+let bucketFactoryPromise: Promise<{ factory: IDBFactory; isolated: boolean } | null> | null = null;
+let legacyDefaultCleanupScheduled = false;
+
+function resolveAudioIndexedDb(): Promise<{ factory: IDBFactory; isolated: boolean } | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (bucketFactoryPromise) return bucketFactoryPromise;
+  let pending: Promise<{ factory: IDBFactory; isolated: boolean } | null> | null = null;
+  pending = (async () => {
+    const bucketManager = typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { storageBuckets?: StorageBucketManagerLike }).storageBuckets
+      : undefined;
+    if (bucketManager && typeof bucketManager.open === 'function') {
+      try {
+        // 独立非持久化桶：磁盘紧张时优先淘汰音频缓存，不连带清空默认桶里的设备密钥
+        const bucket = await bucketManager.open(AUDIO_STORAGE_BUCKET, {
+          persisted: false,
+          durability: 'relaxed',
+        });
+        if (bucket?.indexedDB && bucket.indexedDB !== indexedDB) {
+          return { factory: bucket.indexedDB, isolated: true };
+        }
+      } catch {
+        // 浏览器不支持或策略拒绝独立桶时回退默认 IndexedDB
+      }
+    }
+    return { factory: indexedDB, isolated: false };
+  })().catch(() => {
+    if (bucketFactoryPromise === pending) bucketFactoryPromise = null;
+    return typeof indexedDB !== 'undefined' ? { factory: indexedDB, isolated: false } : null;
+  });
+  bucketFactoryPromise = pending;
+  return pending;
+}
+
+function cleanupLegacyDefaultAudioCache(): void {
+  if (legacyDefaultCleanupScheduled || typeof indexedDB === 'undefined' || typeof indexedDB.deleteDatabase !== 'function') {
+    return;
+  }
+  legacyDefaultCleanupScheduled = true;
+  try {
+    indexedDB.deleteDatabase(DATABASE_NAME);
+  } catch {
+    // 清理旧缓存库失败不影响当前播放与独立桶写入
+  }
+}
+
+export function cleanupLegacyDefaultAudioCacheIfIsolated(): void {
+  if (legacyDefaultCleanupScheduled || typeof indexedDB === 'undefined') return;
+  void resolveAudioIndexedDb().then((resolved) => {
+    if (resolved?.isolated) cleanupLegacyDefaultAudioCache();
+  }).catch(() => undefined);
+}
+
+export async function inspectSongAudioCacheStatus(): Promise<{
+  audioCache: 'present' | 'empty' | 'unknown';
+  bucketIsolated: boolean | null;
+}> {
+  const resolved = await resolveAudioIndexedDb();
+  if (!resolved) return { audioCache: 'unknown', bucketIsolated: null };
+  const factory = resolved.factory as IndexedDbWithDatabases;
+  if (typeof factory.databases !== 'function') {
+    return { audioCache: 'unknown', bucketIsolated: resolved.isolated };
+  }
+  try {
+    const listed = await Promise.race([
+      factory.databases(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 500)),
+    ]);
+    if (!Array.isArray(listed)) return { audioCache: 'unknown', bucketIsolated: resolved.isolated };
+    if (!listed.some((item) => item?.name === DATABASE_NAME)) {
+      return { audioCache: 'empty', bucketIsolated: resolved.isolated };
+    }
+    const count = await new Promise<number | null>((resolve) => {
+      let settled = false;
+      const finish = (value: number | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const timer = setTimeout(() => finish(null), 500);
+      try {
+        const openRequest = factory.open(DATABASE_NAME, 1);
+        openRequest.onsuccess = () => {
+          const db = openRequest.result;
+          if (!db.objectStoreNames.contains(META_STORE)) {
+            db.close();
+            finish(0);
+            return;
+          }
+          try {
+            const tx = db.transaction(META_STORE, 'readonly');
+            const countRequest = tx.objectStore(META_STORE).count();
+            countRequest.onsuccess = () => { db.close(); finish(Number(countRequest.result) || 0); };
+            countRequest.onerror = () => { db.close(); finish(null); };
+          } catch {
+            db.close();
+            finish(null);
+          }
+        };
+        openRequest.onerror = () => finish(null);
+        openRequest.onblocked = () => finish(null);
+      } catch {
+        finish(null);
+      }
+    });
+    if (count === null) return { audioCache: 'unknown', bucketIsolated: resolved.isolated };
+    return { audioCache: count > 0 ? 'present' : 'empty', bucketIsolated: resolved.isolated };
+  } catch {
+    return { audioCache: 'unknown', bucketIsolated: resolved.isolated };
+  }
+}
 
 /** 不含用户、房间、queueId 或临时签名，同一设备按平台、歌曲和实际音质复用 */
 export function songAudioCacheKey(song: Pick<Song, 'id' | 'source'>, quality?: string): string {
@@ -93,41 +234,53 @@ export function songAudioCacheKey(song: Pick<Song, 'id' | 'source'>, quality?: s
 function openDatabase(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   if (databasePromise) return databasePromise;
-  const pending = new Promise<IDBDatabase | null>((resolve) => {
-    let settled = false;
-    const finish = (db: IDBDatabase | null) => {
-      if (settled) { db?.close(); return; }
-      settled = true;
-      clearTimeout(timer);
-      if (!db && databasePromise === pending) databasePromise = null;
-      resolve(db);
-    };
-    // 隐私模式、升级阻塞或磁盘故障不能阻塞正常在线播放
-    const timer = setTimeout(() => finish(null), 1000);
-    try {
-      const request = indexedDB.open(DATABASE_NAME, 1);
-      request.onupgradeneeded = () => {
-        const db = request.result;
-        db.createObjectStore(AUDIO_STORE);
-        db.createObjectStore(META_STORE, { keyPath: 'key' });
-      };
-      request.onsuccess = () => {
-        const db = request.result;
-        db.onversionchange = () => {
-          if (databasePromise === pending) databasePromise = null;
-          db.close();
-        };
-        db.onclose = () => {
-          if (databasePromise === pending) databasePromise = null;
-        };
-        finish(db);
-      };
-      request.onerror = () => finish(null);
-      request.onblocked = () => finish(null);
-    } catch {
-      finish(null);
+  let pending: Promise<IDBDatabase | null> | null = null;
+  const clearIfCurrent = () => {
+    if (databasePromise === pending) databasePromise = null;
+  };
+  pending = (async (): Promise<IDBDatabase | null> => {
+    const resolved = await resolveAudioIndexedDb();
+    if (!resolved) {
+      clearIfCurrent();
+      return null;
     }
-  });
+    return await new Promise<IDBDatabase | null>((resolve) => {
+      let settled = false;
+      const finish = (db: IDBDatabase | null) => {
+        if (settled) { db?.close(); return; }
+        settled = true;
+        clearTimeout(timer);
+        if (!db) clearIfCurrent();
+        resolve(db);
+      };
+      // 隐私模式、升级阻塞或磁盘故障不能阻塞正常在线播放
+      const timer = setTimeout(() => finish(null), 1000);
+      try {
+        const request = resolved.factory.open(DATABASE_NAME, 1);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains(AUDIO_STORE)) db.createObjectStore(AUDIO_STORE);
+          if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE, { keyPath: 'key' });
+        };
+        request.onsuccess = () => {
+          const db = request.result;
+          db.onversionchange = () => {
+            clearIfCurrent();
+            db.close();
+          };
+          db.onclose = () => {
+            clearIfCurrent();
+          };
+          if (resolved.isolated) cleanupLegacyDefaultAudioCache();
+          finish(db);
+        };
+        request.onerror = () => finish(null);
+        request.onblocked = () => finish(null);
+      } catch {
+        finish(null);
+      }
+    });
+  })();
   databasePromise = pending;
   return pending;
 }
@@ -204,8 +357,9 @@ async function hasValidCachedSongAudio(db: IDBDatabase, key: string): Promise<bo
 async function storeAudio(db: IDBDatabase, key: string, blob: Blob, signal: AbortSignal): Promise<void> {
   if (signal.aborted || rejectedKeys.has(key)) return;
   const { maxCacheBytes, maxCacheSongs } = getCacheLimits();
-  const effectiveBudget = await resolveEffectiveCacheBudget(maxCacheBytes);
-  if (signal.aborted || rejectedKeys.has(key) || blob.size > effectiveBudget) return;
+  if (blob.size > maxCacheBytes) return;
+  const estimate = await readStorageEstimate();
+  if (signal.aborted || rejectedKeys.has(key)) return;
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction([AUDIO_STORE, META_STORE], 'readwrite');
     const abort = () => tx.abort();
@@ -224,6 +378,13 @@ async function storeAudio(db: IDBDatabase, key: string, blob: Blob, signal: Abor
         return true;
       }).sort((a, b) => a.usedAt - b.usedAt);
       let total = entries.reduce((size, entry) => size + entry.size, 0);
+      const effectiveBudget = calculateSafeAudioCacheBudget(
+        maxCacheBytes,
+        estimate?.quota,
+        estimate?.usage,
+        total,
+      );
+      if (blob.size > effectiveBudget) return;
       while (entries.length >= maxCacheSongs || total + blob.size > effectiveBudget) {
         const oldest = entries.shift();
         if (!oldest) break;

@@ -24,7 +24,15 @@ export function isExplicitAccountDenial(error: unknown): boolean {
 export function accountSessionRetryDelay(attempt: number): number {
   return [1500, 3000, 6000, 12000, 15000, 15000][attempt] ?? 30000;
 }
-export type AccountSessionResponse = { authenticated: boolean; account?: AccountProfile | null; anonymousAllowed?: boolean; refreshAvailable?: boolean; session?: AccountSessionMetadata };
+export type AccountSessionResponse = {
+  authenticated: boolean;
+  account?: AccountProfile | null;
+  anonymousAllowed?: boolean;
+  refreshAvailable?: boolean;
+  deviceSessionId?: string;
+  serverTime?: number;
+  session?: AccountSessionMetadata;
+};
 export function assertAccountSessionResponse(value: unknown): asserts value is AccountSessionResponse {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('authenticated' in value) || typeof value.authenticated !== 'boolean'
     || value.authenticated && (!('account' in value) || !value.account || typeof value.account !== 'object' || !('id' in value.account) || typeof value.account.id !== 'string' || !value.account.id

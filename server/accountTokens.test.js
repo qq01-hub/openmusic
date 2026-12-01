@@ -200,3 +200,20 @@ test('refresh：格式非法的令牌直接判无效', async () => {
     (err) => err.code === 'ACCOUNT_REFRESH_INVALID',
   );
 });
+
+test('inspectRefresh：access 过期后仍可查验当前有效刷新会话，轮换后旧刷新令牌被拒', async () => {
+  const h = createHarness();
+  const issued = await h.issue();
+  h.advanceMs((ACCOUNT_ACCESS_TTL_SEC + 60) * 1000);
+  assert.equal(await h.service.inspect(issued.accessToken), null);
+
+  const inspected = await h.service.inspectRefresh(issued.refreshToken);
+  assert.ok(inspected);
+  assert.equal(inspected.sessionId, issued.sessionId);
+  assert.equal(inspected.account.id, USER_ID);
+
+  const rotated = await h.service.refresh(issued.refreshToken);
+  assert.equal(await h.service.inspectRefresh(issued.refreshToken), null, '已轮换的旧 refresh 不得通过只读查验');
+  const rotatedInspected = await h.service.inspectRefresh(rotated.refreshToken);
+  assert.equal(rotatedInspected?.sessionId, issued.sessionId);
+});

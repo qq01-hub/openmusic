@@ -4,7 +4,7 @@ const PUBLIC_API_PATHS = new Set([
   '/api/auth/email/login', '/api/auth/logout', '/api/auth/delete', '/api/auth/session',
   '/api/auth/email/password-reset/code', '/api/auth/email/password-reset',
   '/api/auth/providers', '/api/auth/human-challenge', '/api/auth/wechat/account', '/api/auth/refresh',
-  '/api/auth/device-login', '/api/auth/device-migrate', '/api/auth/wechat/start', '/api/auth/wechat/qr', '/api/auth/wechat/poll',
+  '/api/auth/device-login', '/api/auth/device-migrate', '/api/auth/device-mismatch', '/api/auth/wechat/start', '/api/auth/wechat/qr', '/api/auth/wechat/poll',
   '/api/auth/github/start', '/api/auth/github/callback', '/api/auth/github/status',
   '/api/auth/linuxdo/start', '/api/auth/linuxdo/callback', '/api/auth/linuxdo/status',
 ]);

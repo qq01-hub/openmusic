@@ -121,6 +121,38 @@ export function formatAuditAction(entry: AdminAuditEntry) {
     case 'risk_account_delete_failed':
     case 'account_self_delete_failed':
       return `账户注销未完成 ${entry.accountId || ''}${entry.code ? `（${entry.code}）` : ''}`;
+    case 'account_device_mismatch': {
+      const causeMap: Record<string, string> = {
+        existing_key_conflict: '已有密钥冲突',
+        webkit_itp_7d: 'WebKit 7天清理',
+        storage_evicted_or_cleared: '整站存储疑似被清',
+        indexeddb_missing: 'IndexedDB密钥缺失',
+      };
+      const keyStateMap: Record<string, string> = {
+        recreated: '密钥重建',
+        existing_mismatch: '旧密钥失配',
+        legacy_mismatch: '历史密钥失配',
+      };
+      const audioMap: Record<string, string> = {
+        present: '缓存有',
+        empty: '缓存空',
+      };
+      const stageMap: Record<string, string> = {
+        session: '会话核验',
+        refresh: '续期核验',
+      };
+      const parts = [
+        `设备密钥失配${entry.accountId ? ` ${entry.accountId}` : ''}`,
+        stageMap[String(entry.stage || '')] || '',
+        causeMap[String(entry.likelyCause || '')] || String(entry.likelyCause || '未知原因'),
+        entry.browserFamily ? String(entry.browserFamily) : '',
+        typeof entry.sessionAgeHours === 'number' ? `会话 ${entry.sessionAgeHours}h` : '',
+        keyStateMap[String(entry.keyState || '')] || '',
+        audioMap[String(entry.audioCache || '')] || '',
+        typeof entry.storagePersisted === 'boolean' ? `持久化=${entry.storagePersisted ? '是' : '否'}` : '',
+      ].filter(Boolean);
+      return parts.join(' · ');
+    }
     case 'risk_policy_update':
       return '更新全局请求额度';
     case 'risk_session_revoke':

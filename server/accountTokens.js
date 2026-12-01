@@ -214,6 +214,29 @@ export function createAccountTokenService({ getStore, getAccount, now = () => Da
     });
   }
 
+  async function inspectRefresh(token) {
+    const parsed = refreshParts(token);
+    if (!parsed) return null;
+    return run(async (client) => {
+      const raw = await client.get(familyKey(parsed.sid));
+      if (!raw) return null;
+      const record = parseSessionRecord(raw);
+      if (!record || record.version !== 2 || record.expiresAt <= timestamp() || record.refreshHash !== parsed.hash) return null;
+      const account = await getAccount(record.userId);
+      if (!account) return null;
+      return {
+        account,
+        createdAt: record.createdAt * 1000,
+        expiresAt: 0,
+        refreshExpiresAt: record.expiresAt * 1000,
+        sessionId: parsed.sid,
+        deviceMigrationRequired: !record.deviceKey,
+        deviceKeyId: record.deviceKey ? hash(JSON.stringify(normalizeDeviceKey(record.deviceKey))) : null,
+        deviceKey: record.deviceKey,
+      };
+    });
+  }
+
   async function bindDeviceKey(token, deviceKey, { refreshToken = '' } = {}) {
     const claims = await verifiedClaims(token);
     const renewal = claims ? null : refreshParts(refreshToken);
@@ -371,5 +394,5 @@ export function createAccountTokenService({ getStore, getAccount, now = () => Da
       arguments: [userId, sid, riskChallengeChannel(client)] }));
   }
 
-  return { issue, inspect, resolve, refresh, revoke, verifyRequest, bindDeviceKey, listSessions, revokeSessionById };
+  return { issue, inspect, inspectRefresh, resolve, refresh, revoke, verifyRequest, bindDeviceKey, listSessions, revokeSessionById };
 }

@@ -1,4 +1,4 @@
-import { assertDeviceSession, createDeviceProof, setDeviceSession } from './deviceProof';
+import { assertDeviceSession, createDeviceProof, reloadDeviceKeysIfChanged, reportCurrentDeviceKeyMismatch, resetDeviceKeyCache, setDeviceSession } from './deviceProof';
 import { assertAccountSessionResponse, createAccountSessionSupersededError, isExplicitAccountDenial, isValidSessionMetadata } from './accountSessionRecovery';
 import { ACCOUNT_SESSION_REVISION_KEY, announceAccountTokenRefreshed, isAccountSessionRevisionEvent, notifyLocalAccountTokenRefreshed } from './accountSessionSignal';
 
@@ -83,6 +83,7 @@ export function updateAccountAccess(session: AccountSessionMetadata | null | und
 export function forgetAccountAccess(): void {
   generation += 1;
   anonymousAccess = false;
+  resetDeviceKeyCache();
   updateAccountAccess(null);
 }
 
@@ -121,9 +122,18 @@ export function refreshAccountAccess(): Promise<boolean> {
         const current = await fetch('/api/auth/session', {
           credentials: 'include', cache: 'no-store', signal: controller.signal,
         });
-        const state = await current.json().catch(() => ({})) as { authenticated?: boolean; session?: AccountSessionMetadata; code?: string };
+        const state = await current.json().catch(() => ({})) as {
+          authenticated?: boolean;
+          session?: AccountSessionMetadata;
+          deviceSessionId?: string;
+          serverTime?: number;
+          code?: string;
+        };
         if (current.ok) assertAccountSessionResponse(state);
         if (currentGeneration !== getAccountSessionGeneration()) return false;
+        if (current.ok && !state.authenticated && state.deviceSessionId) {
+          setDeviceSession(state.deviceSessionId, state.serverTime);
+        }
         if (current.ok && state.authenticated && state.session?.deviceMigrationRequired) {
           state.session = await migrateAccountDevice(controller.signal);
           if (currentGeneration !== getAccountSessionGeneration()) return false;
@@ -142,12 +152,31 @@ export function refreshAccountAccess(): Promise<boolean> {
         method: 'POST', credentials: 'include', cache: 'no-store',
         headers: { 'X-OpenMusic-Request': '1', 'X-OpenMusic-Device': await createDeviceProof('POST', '/api/auth/refresh') }, signal: controller.signal,
       });
-      const response = await renew();
-      const data = await response.json().catch(() => ({})) as { ok?: boolean; session?: AccountSessionMetadata; error?: string; code?: string };
+      let response = await renew();
+      let data = await response.json().catch(() => ({})) as { ok?: boolean; session?: AccountSessionMetadata; error?: string; code?: string };
       if (currentGeneration !== getAccountSessionGeneration()) return false;
+      if (response.status === 401 && data.code === 'ACCOUNT_DEVICE_PROOF_REQUIRED' && await reloadDeviceKeysIfChanged()) {
+        if (currentGeneration !== getAccountSessionGeneration()) return false;
+        response = await renew();
+        data = await response.json().catch(() => ({})) as { ok?: boolean; session?: AccountSessionMetadata; error?: string; code?: string };
+        if (currentGeneration !== getAccountSessionGeneration()) return false;
+      }
       if (response.status === 401 && data.code === 'ACCOUNT_DEVICE_PROOF_REQUIRED') {
         // 旧访问令牌过期时，仍可用当前有效的刷新凭据完成绑定和续期
-        const session = await migrateAccountDevice(controller.signal);
+        let session: AccountSessionMetadata;
+        try {
+          session = await migrateAccountDevice(controller.signal);
+        } catch (migrateError) {
+          if (
+            migrateError
+            && typeof migrateError === 'object'
+            && 'code' in migrateError
+            && (migrateError as { code?: string }).code === 'ACCOUNT_DEVICE_PROOF_REQUIRED'
+          ) {
+            void reportCurrentDeviceKeyMismatch('refresh', 'refresh');
+          }
+          throw migrateError;
+        }
         if (currentGeneration !== getAccountSessionGeneration()) return false;
         updateAccountAccess(session);
         announceAccountTokenRefreshed();

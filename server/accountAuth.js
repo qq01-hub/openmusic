@@ -983,6 +983,7 @@ export function createAccountAuthService({
     createSession: tokens.issue,
     resolveSession: tokens.resolve,
     inspectSession: tokens.inspect,
+    inspectRefreshSession: tokens.inspectRefresh,
     refreshSession: tokens.refresh,
     revokeSession: tokens.revoke,
     bindDeviceKey: tokens.bindDeviceKey,
@@ -1008,6 +1009,7 @@ export const unbindExternalIdentity = defaultService.unbindExternalIdentity;
 export const createAccountSession = defaultService.createSession;
 export const resolveAccountSession = defaultService.resolveSession;
 export const inspectAccountSession = defaultService.inspectSession;
+export const inspectAccountRefreshSession = defaultService.inspectRefreshSession;
 export const refreshAccountSession = defaultService.refreshSession;
 export const revokeAccountSession = defaultService.revokeSession;
 export { publicAccount };
