@@ -279,6 +279,35 @@ async function getLoginProofTime(signal?: AbortSignal): Promise<number> {
   return Date.now() + clockOffset;
 }
 
+export async function syncDeviceClockFromServer(signal?: AbortSignal): Promise<boolean> {
+  if (typeof fetch !== 'function') return false;
+  const startedAt = performance.now();
+  try {
+    const signals: AbortSignal[] = [];
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      signals.push(AbortSignal.timeout(4000));
+    }
+    if (signal) signals.push(signal);
+    const requestSignal = signals.length > 1 && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any(signals)
+      : signals[0];
+    const response = await fetch('/api/auth/providers', {
+      cache: 'no-store',
+      signal: requestSignal,
+    });
+    if (response.ok) {
+      const data = await response.json().catch(() => null) as { serverTime?: unknown } | null;
+      if (Number.isSafeInteger(data?.serverTime) && Number(data?.serverTime) > 0) {
+        clockOffset = Number(data?.serverTime) + Math.round((performance.now() - startedAt) / 2) - Date.now();
+        return true;
+      }
+    }
+  } catch {
+    signal?.throwIfAborted();
+  }
+  return false;
+}
+
 export async function createDeviceProof(method: string, path: string, body = '', login = false, signal?: AbortSignal): Promise<string> {
   // 登录/迁移签发前强制重读 IndexedDB，防止将已从磁盘清除的内存旧密钥绑给新会话
   const loaded = await loadDeviceKeys(login);

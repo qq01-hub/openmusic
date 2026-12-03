@@ -1,4 +1,4 @@
-import { assertDeviceSession, createDeviceProof, reloadDeviceKeysIfChanged, reportCurrentDeviceKeyMismatch, resetDeviceKeyCache, setDeviceSession } from './deviceProof';
+import { assertDeviceSession, createDeviceProof, reloadDeviceKeysIfChanged, reportCurrentDeviceKeyMismatch, resetDeviceKeyCache, setDeviceSession, syncDeviceClockFromServer } from './deviceProof';
 import { assertAccountSessionResponse, createAccountSessionSupersededError, isExplicitAccountDenial, isValidSessionMetadata } from './accountSessionRecovery';
 import { ACCOUNT_SESSION_REVISION_KEY, announceAccountTokenRefreshed, isAccountSessionRevisionEvent, notifyLocalAccountTokenRefreshed } from './accountSessionSignal';
 
@@ -6,6 +6,9 @@ export type AccountSessionMetadata = { sessionId?: string; deviceKeyId?: string 
 
 export const PROACTIVE_REFRESH_WINDOW_MS = 15 * 60_000;
 export const MIN_REFRESH_EXTEND_MS = 60_000;
+const SESSION_PRECHECK_TIMEOUT_MS = 8_000;
+const REFRESH_REQUEST_TIMEOUT_MS = 15_000;
+const DEVICE_MIGRATE_TIMEOUT_MS = 12_000;
 
 let accessDeadline = 0;
 let refreshDeadline = 0;
@@ -80,6 +83,13 @@ export function updateAccountAccess(session: AccountSessionMetadata | null | und
   refreshAllowed = true;
 }
 
+// 仅清空本地访问凭据截止时间，保留续期资格，避免并发 401/探测误伤在途续期任务
+export function invalidateAccountAccess(): void {
+  accessDeadline = 0;
+  refreshDeadline = 0;
+  accessExpiresAt = 0;
+}
+
 export function forgetAccountAccess(): void {
   generation += 1;
   anonymousAccess = false;
@@ -108,92 +118,110 @@ export async function migrateAccountDevice(signal?: AbortSignal): Promise<Accoun
   return data.session;
 }
 
+function runWithStageTimeout<Result>(timeoutMs: number, task: (signal: AbortSignal) => Promise<Result>): Promise<Result> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  return task(controller.signal).finally(() => { window.clearTimeout(timer); });
+}
+
 export function refreshAccountAccess(): Promise<boolean> {
   if (refreshPromise) return refreshPromise;
   if (!refreshAllowed) return Promise.resolve(false);
   const currentGeneration = getAccountSessionGeneration();
   const request = async () => {
     if (currentGeneration !== getAccountSessionGeneration() || !refreshAllowed) return false;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 8000);
-    try {
-      const previousExpiresAt = accessExpiresAt;
-      if (typeof navigator !== 'undefined' && navigator.locks) {
-        const current = await fetch('/api/auth/session', {
-          credentials: 'include', cache: 'no-store', signal: controller.signal,
+    const previousExpiresAt = accessExpiresAt;
+    if (typeof navigator !== 'undefined' && navigator.locks) {
+      const { response: current, state } = await runWithStageTimeout(SESSION_PRECHECK_TIMEOUT_MS, async (signal) => {
+        const response = await fetch('/api/auth/session', {
+          credentials: 'include', cache: 'no-store', signal,
         });
-        const state = await current.json().catch(() => ({})) as {
+        const parsed = await response.json().catch(() => ({})) as {
           authenticated?: boolean;
           session?: AccountSessionMetadata;
           deviceSessionId?: string;
           serverTime?: number;
           code?: string;
         };
-        if (current.ok) assertAccountSessionResponse(state);
-        if (currentGeneration !== getAccountSessionGeneration()) return false;
-        if (current.ok && !state.authenticated && state.deviceSessionId) {
-          setDeviceSession(state.deviceSessionId, state.serverTime);
-        }
-        if (current.ok && state.authenticated && state.session?.deviceMigrationRequired) {
-          state.session = await migrateAccountDevice(controller.signal);
-          if (currentGeneration !== getAccountSessionGeneration()) return false;
-        }
-        if (current.ok && state.authenticated && state.session && canSkipSessionRefresh(state.session)) {
-          await assertDeviceSession(state.session.deviceKeyId);
-          updateAccountAccess(state.session);
-          if (didSessionExpiryAdvance(previousExpiresAt, state.session.expiresAt)) {
-            notifyLocalAccountTokenRefreshed();
-          }
-          return true;
-        }
-        if (!current.ok && !(current.status === 401 && isExplicitAccountDenial(state))) throw new Error('账户状态读取失败，请稍后重试');
-      }
-      const renew = async () => fetch('/api/auth/refresh', {
-        method: 'POST', credentials: 'include', cache: 'no-store',
-        headers: { 'X-OpenMusic-Request': '1', 'X-OpenMusic-Device': await createDeviceProof('POST', '/api/auth/refresh') }, signal: controller.signal,
+        return { response, state: parsed };
       });
-      let response = await renew();
-      let data = await response.json().catch(() => ({})) as { ok?: boolean; session?: AccountSessionMetadata; error?: string; code?: string };
+      if (current.ok) assertAccountSessionResponse(state);
       if (currentGeneration !== getAccountSessionGeneration()) return false;
-      if (response.status === 401 && data.code === 'ACCOUNT_DEVICE_PROOF_REQUIRED' && await reloadDeviceKeysIfChanged()) {
-        if (currentGeneration !== getAccountSessionGeneration()) return false;
-        response = await renew();
-        data = await response.json().catch(() => ({})) as { ok?: boolean; session?: AccountSessionMetadata; error?: string; code?: string };
+      if (current.ok && !state.authenticated && state.deviceSessionId) {
+        setDeviceSession(state.deviceSessionId, state.serverTime);
+      } else if (current.ok && state.authenticated && state.session) {
+        // 临期主动续期前同样同步最新服务端时间，防止休眠唤醒后时钟漂移触发设备证明失效
+        setDeviceSession(state.session.sessionId || '', state.session.serverTime);
+      }
+      if (current.ok && state.authenticated && state.session?.deviceMigrationRequired) {
+        state.session = await runWithStageTimeout(DEVICE_MIGRATE_TIMEOUT_MS, (signal) => migrateAccountDevice(signal));
         if (currentGeneration !== getAccountSessionGeneration()) return false;
       }
-      if (response.status === 401 && data.code === 'ACCOUNT_DEVICE_PROOF_REQUIRED') {
-        // 旧访问令牌过期时，仍可用当前有效的刷新凭据完成绑定和续期
-        let session: AccountSessionMetadata;
-        try {
-          session = await migrateAccountDevice(controller.signal);
-        } catch (migrateError) {
-          if (
-            migrateError
-            && typeof migrateError === 'object'
-            && 'code' in migrateError
-            && (migrateError as { code?: string }).code === 'ACCOUNT_DEVICE_PROOF_REQUIRED'
-          ) {
-            void reportCurrentDeviceKeyMismatch('refresh', 'refresh');
-          }
-          throw migrateError;
+      if (current.ok && state.authenticated && state.session && canSkipSessionRefresh(state.session)) {
+        await assertDeviceSession(state.session.deviceKeyId);
+        updateAccountAccess(state.session);
+        if (didSessionExpiryAdvance(previousExpiresAt, state.session.expiresAt)) {
+          notifyLocalAccountTokenRefreshed();
         }
-        if (currentGeneration !== getAccountSessionGeneration()) return false;
-        updateAccountAccess(session);
-        announceAccountTokenRefreshed();
         return true;
       }
-      if ((response.status === 401 || response.status === 403) && isExplicitAccountDenial(data)) {
-        updateAccountAccess(null);
-        return false;
+      if (!current.ok && !(current.status === 401 && isExplicitAccountDenial(state))) throw new Error('账户状态读取失败，请稍后重试');
+    }
+    const renew = async () => {
+      const proof = await createDeviceProof('POST', '/api/auth/refresh');
+      return runWithStageTimeout(REFRESH_REQUEST_TIMEOUT_MS, async (signal) => {
+        const response = await fetch('/api/auth/refresh', {
+          method: 'POST', credentials: 'include', cache: 'no-store',
+          headers: { 'X-OpenMusic-Request': '1', 'X-OpenMusic-Device': proof }, signal,
+        });
+        const data = await response.json().catch(() => ({})) as { ok?: boolean; session?: AccountSessionMetadata; error?: string; code?: string };
+        return { response, data };
+      });
+    };
+    let { response, data } = await renew();
+    if (currentGeneration !== getAccountSessionGeneration()) return false;
+    if (response.status === 401 && data.code === 'ACCOUNT_DEVICE_CLOCK_SKEW' && await syncDeviceClockFromServer()) {
+      if (currentGeneration !== getAccountSessionGeneration()) return false;
+      ({ response, data } = await renew());
+      if (currentGeneration !== getAccountSessionGeneration()) return false;
+    }
+    if (response.status === 401 && data.code === 'ACCOUNT_DEVICE_PROOF_REQUIRED' && await reloadDeviceKeysIfChanged()) {
+      if (currentGeneration !== getAccountSessionGeneration()) return false;
+      ({ response, data } = await renew());
+      if (currentGeneration !== getAccountSessionGeneration()) return false;
+    }
+    if (response.status === 401 && data.code === 'ACCOUNT_DEVICE_PROOF_REQUIRED') {
+      // 旧访问令牌过期时，仍可用当前有效的刷新凭据完成绑定和续期
+      let session: AccountSessionMetadata;
+      try {
+        session = await runWithStageTimeout(DEVICE_MIGRATE_TIMEOUT_MS, (signal) => migrateAccountDevice(signal));
+      } catch (migrateError) {
+        if (
+          migrateError
+          && typeof migrateError === 'object'
+          && 'code' in migrateError
+          && (migrateError as { code?: string }).code === 'ACCOUNT_DEVICE_PROOF_REQUIRED'
+        ) {
+          void reportCurrentDeviceKeyMismatch('refresh', 'refresh');
+        }
+        throw migrateError;
       }
-      if (!response.ok || !data.ok || !isValidSessionMetadata(data.session)) throw new Error(data.error || '账户续期暂不可用，请稍后重试');
-      await assertDeviceSession(data.session.deviceKeyId);
-      updateAccountAccess(data.session);
-      if (didSessionExpiryAdvance(previousExpiresAt, data.session.expiresAt)) {
-        announceAccountTokenRefreshed();
-      }
+      if (currentGeneration !== getAccountSessionGeneration()) return false;
+      updateAccountAccess(session);
+      announceAccountTokenRefreshed();
       return true;
-    } finally { window.clearTimeout(timer); }
+    }
+    if ((response.status === 401 || response.status === 403) && isExplicitAccountDenial(data)) {
+      updateAccountAccess(null);
+      return false;
+    }
+    if (!response.ok || !data.ok || !isValidSessionMetadata(data.session)) throw new Error(data.error || '账户续期暂不可用，请稍后重试');
+    await assertDeviceSession(data.session.deviceKeyId);
+    updateAccountAccess(data.session);
+    if (didSessionExpiryAdvance(previousExpiresAt, data.session.expiresAt)) {
+      announceAccountTokenRefreshed();
+    }
+    return true;
   };
   refreshPromise = runAccountSessionTask(request).finally(() => { refreshPromise = null; });
   return refreshPromise;
@@ -201,6 +229,7 @@ export function refreshAccountAccess(): Promise<boolean> {
 
 export function ensureFreshAccountAccess(): Promise<boolean> {
   if (anonymousAccess) return Promise.resolve(true);
+  if (refreshPromise) return refreshPromise;
   if (!accessDeadline) return Promise.resolve(false);
   const now = Date.now();
   if (shouldProactivelyRefreshAccess(accessDeadline, refreshDeadline, now)) {

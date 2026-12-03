@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { needsApiSign } from './apiSign';
 import { ensureSessionBootstrap, hasSessionBootstrapReady, isSessionBootstrapLoginRequired } from './sessionBootstrap';
-import { ensureFreshAccountAccess, hasVerifiedAccountSession, setAnonymousAccess, updateAccountAccess } from './accountAccessSession';
+import { ensureFreshAccountAccess, hasVerifiedAccountSession, invalidateAccountAccess, setAnonymousAccess } from './accountAccessSession';
 
 function createAuthExpiredError(): Error & { code: string; status: number } {
   return Object.assign(new Error('登录已过期，请重新登录'), {
@@ -12,7 +12,7 @@ function createAuthExpiredError(): Error & { code: string; status: number } {
 
 function notifyAuthRequired(): void {
   setAnonymousAccess(false);
-  updateAccountAccess(null);
+  invalidateAccountAccess();
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('openmusic:account-auth-required'));
   }

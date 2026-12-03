@@ -204,7 +204,7 @@ export function createAccountAccessMiddleware({ resolveAccount, resolveIdentity,
     } catch (error) {
       metric('account_access_rejected_total', { reason: error.code || 'storage' });
       if (publicCover) return next();
-      return res.status(Number(error.status) || 503).json({ error: error.code === 'ACCOUNT_RISK_BLOCKED' ? '账户访问已受限，请联系管理员复核' : error.code === 'ACCOUNT_DEVICE_RATE_LIMITED' ? '设备请求过于频繁，请稍后重试' : error.code?.startsWith('ACCOUNT_DEVICE_') ? '设备验证失败，请重新登录' : '账户验证暂不可用，请稍后重试', code: error.code || 'ACCOUNT_SESSION_UNAVAILABLE' });
+      return res.status(Number(error.status) || 503).json({ error: error.code === 'ACCOUNT_RISK_BLOCKED' ? '账户访问已受限，请联系管理员复核' : error.code === 'ACCOUNT_DEVICE_RATE_LIMITED' ? '设备请求过于频繁，请稍后重试' : error.code === 'ACCOUNT_DEVICE_CLOCK_SKEW' ? '设备时间与站点时间相差过大，请同步系统时间后重试' : error.code?.startsWith('ACCOUNT_DEVICE_') ? '设备验证失败，请重新登录' : '账户验证暂不可用，请稍后重试', code: error.code || 'ACCOUNT_SESSION_UNAVAILABLE' });
     }
   };
 }

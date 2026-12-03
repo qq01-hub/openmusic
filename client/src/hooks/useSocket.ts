@@ -1028,7 +1028,7 @@ export function useSocket() {
     s.on('kicked', onKicked);
 
     const onAccountSessionInvalidated = ({ reason = '', stopReconnect = false }: { reason?: string; stopReconnect?: boolean } = {}) => {
-      if (reason === 'session_expired' && !stopReconnect) {
+      if ((reason === 'session_expired' || reason === 'session_unavailable') && !stopReconnect) {
         if (accountSessionRecovery) return;
         accountSessionNeedsRecovery = true;
         accountSessionRecovery = Promise.resolve().then(async () => {

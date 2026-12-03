@@ -31,7 +31,6 @@ export function verifyDeviceProof(req, encoded, expectedKey, sessionId, now = Da
     if (proof.v !== 1 || proof.sid !== sessionId || !Number.isSafeInteger(proof.ts)
       || !/^[A-Za-z0-9_-]{32}$/u.test(proof.nonce) || !/^[A-Za-z0-9_-]{86}$/u.test(proof.sig)) throw new Error();
     const clockSkew = Math.abs(now - proof.ts) > 60000;
-    if (clockSkew && sessionId !== 'login') throw new Error();
     if (!verify('sha256', Buffer.from(deviceProofMessage(req, proof)), { key: createPublicKey({ key, format: 'jwk' }), dsaEncoding: 'ieee-p1363' }, Buffer.from(proof.sig, 'base64url'))) throw new Error();
     if (clockSkew) throw new DeviceProofError('ACCOUNT_DEVICE_CLOCK_SKEW');
     return { nonce: proof.nonce, timestamp: proof.ts, key };

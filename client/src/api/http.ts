@@ -1,8 +1,8 @@
-import { createDeviceProof, setDeviceSession } from '../lib/deviceProof';
+import { createDeviceProof, setDeviceSession, syncDeviceClockFromServer } from '../lib/deviceProof';
 import { isPublicCoverUrl, isPublicRoomCoverPath, needsApiSign } from '../lib/apiSign';
 import { createAccountSessionSupersededError } from '../lib/accountSessionRecovery';
 import { ensureSessionBootstrap, isSessionBootstrapLoginRequired, resetSessionBootstrap } from '../lib/sessionBootstrap';
-import { ensureFreshAccountAccess, forgetAccountAccess, getAccountSessionGeneration, hasAnonymousAccess, refreshAccountAccess, runAccountSessionTask, setAnonymousAccess, updateAccountAccess, waitForAccountRefresh } from '../lib/accountAccessSession';
+import { ensureFreshAccountAccess, forgetAccountAccess, getAccountSessionGeneration, hasAnonymousAccess, invalidateAccountAccess, refreshAccountAccess, runAccountSessionTask, setAnonymousAccess, updateAccountAccess, waitForAccountRefresh } from '../lib/accountAccessSession';
 import { detectSiteAccessBlockResponse, isSiteAccessBlocked, markSiteAccessBlocked, getSiteAccessBlockCode } from '../lib/siteAccessGate';
 import { readSoftBlockCodeFromResponse, softBlockMessage, SOFT_BLOCK_CODES } from '../lib/softBlock';
 import { markHumanCheckPending } from '../lib/humanCheckState';
@@ -113,7 +113,7 @@ export async function fetchWithTimeout(
       await ensureSessionBootstrap();
       if (isSessionBootstrapLoginRequired()) {
         setAnonymousAccess(false);
-        updateAccountAccess(null);
+        invalidateAccountAccess();
         window.dispatchEvent(new Event('openmusic:account-auth-required'));
         return new Response(JSON.stringify({ code: 'ACCOUNT_AUTH_REQUIRED', error: '请先登录账户' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
       }
@@ -148,7 +148,11 @@ export async function fetchWithTimeout(
       const data = await res.clone().json().catch(() => ({})) as { code?: string };
       assertCurrent();
       if (data.code === 'ACCOUNT_AUTH_REQUIRED') setAnonymousAccess(false);
-      if (['ACCOUNT_AUTH_REQUIRED', 'ACCOUNT_SESSION_INVALID', 'ACCOUNT_IDENTITY_MISMATCH'].includes(data.code || '') && await refreshAccountAccess()) {
+      if (data.code === 'ACCOUNT_DEVICE_CLOCK_SKEW' && await syncDeviceClockFromServer(controller.signal)) {
+        assertCurrent();
+        res = await fetch(retryInput, { ...initFinal, headers: await signedHeaders(), signal: controller.signal });
+        assertCurrent();
+      } else if (['ACCOUNT_AUTH_REQUIRED', 'ACCOUNT_SESSION_INVALID', 'ACCOUNT_IDENTITY_MISMATCH'].includes(data.code || '') && await refreshAccountAccess()) {
         resetSessionBootstrap();
         await ensureSessionBootstrap();
         assertCurrent();
@@ -158,9 +162,13 @@ export async function fetchWithTimeout(
     }
     if (businessRequest && (res.status === 401 || res.status === 403)) {
       const data = await res.clone().json().catch(() => ({})) as { code?: string };
-      if (['ACCOUNT_AUTH_REQUIRED', 'ACCOUNT_SESSION_INVALID', 'ACCOUNT_IDENTITY_MISMATCH', 'ACCOUNT_RISK_BLOCKED', 'ACCOUNT_DEVICE_PROOF_REQUIRED', 'ACCOUNT_DEVICE_PROOF_REPLAY'].includes(data.code || '')) {
+      if (['ACCOUNT_AUTH_REQUIRED', 'ACCOUNT_SESSION_INVALID', 'ACCOUNT_IDENTITY_MISMATCH', 'ACCOUNT_RISK_BLOCKED', 'ACCOUNT_DEVICE_PROOF_REQUIRED', 'ACCOUNT_DEVICE_PROOF_REPLAY', 'ACCOUNT_DEVICE_CLOCK_SKEW'].includes(data.code || '')) {
         setAnonymousAccess(false);
-        updateAccountAccess(null);
+        if (['ACCOUNT_RISK_BLOCKED', 'ACCOUNT_DEVICE_PROOF_REQUIRED', 'ACCOUNT_DEVICE_PROOF_REPLAY'].includes(data.code || '')) {
+          updateAccountAccess(null);
+        } else {
+          invalidateAccountAccess();
+        }
         window.dispatchEvent(new Event('openmusic:account-auth-required'));
       }
     }

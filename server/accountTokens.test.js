@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import {
   createAccountTokenService,
   accountTokenSessionId,
   ACCOUNT_ACCESS_TTL_SEC,
+  ACCOUNT_REFRESH_GRACE_SEC,
 } from './accountTokens.js';
+import { verifyDeviceProof } from './deviceProof.js';
 
 const USER_ID = 'acct_1234567890abcdef';
 const OTHER_USER_ID = 'acct_fedcba0987654321';
@@ -178,6 +180,10 @@ test('refresh：轮换后新旧令牌更替，宽限期内旧令牌返回同一�
 
   const graceReplay = await h.service.refresh(issued.refreshToken);
   assert.equal(graceReplay.refreshToken, rotated.refreshToken, '宽限期内重复提交旧令牌应返回缓存的新对而非判重放');
+
+  h.advanceMs(Math.max(1000, (ACCOUNT_REFRESH_GRACE_SEC - 10) * 1000));
+  const lateGraceReplay = await h.service.refresh(issued.refreshToken);
+  assert.equal(lateGraceReplay.refreshToken, rotated.refreshToken, '宽限期尾段重传旧刷新令牌仍应命中缓存新对');
 });
 
 test('refresh：宽限期后复用旧 refresh 判 replay 并吊销整族会话', async () => {
@@ -185,7 +191,7 @@ test('refresh：宽限期后复用旧 refresh 判 replay 并吊销整族会话',
   const issued = await h.issue();
   const rotated = await h.service.refresh(issued.refreshToken);
 
-  h.advanceMs(11_000); // 超过 10 秒宽限期
+  h.advanceMs((ACCOUNT_REFRESH_GRACE_SEC + 1) * 1000);
   await assert.rejects(
     () => h.service.refresh(issued.refreshToken),
     (err) => err.code === 'ACCOUNT_REFRESH_REUSED',
@@ -216,4 +222,35 @@ test('inspectRefresh：access 过期后仍可查验当前有效刷新会话，�
   assert.equal(await h.service.inspectRefresh(issued.refreshToken), null, '已轮换的旧 refresh 不得通过只读查验');
   const rotatedInspected = await h.service.inspectRefresh(rotated.refreshToken);
   assert.equal(rotatedInspected?.sessionId, issued.sessionId);
+});
+
+test('verifyDeviceProof：非登录会话验签通过但时钟偏差超过 60 秒时返回 ACCOUNT_DEVICE_CLOCK_SKEW，伪造签名仍返回 ACCOUNT_DEVICE_PROOF_REQUIRED', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const expectedKey = publicKey.export({ format: 'jwk' });
+  const sid = 'abcdefghijklmnopqrstuvwx';
+  const now = 1_700_000_000_000;
+  const skewedTs = now - 120_000;
+  const nonce = randomBytes(24).toString('base64url');
+  const req = { method: 'GET', originalUrl: '/api/meting?server=netease&type=url&id=1', rawBody: Buffer.alloc(0) };
+  const digest = createHash('sha256').update(req.rawBody).digest('base64url');
+  const message = ['openmusic-device-v1', sid, 'GET', req.originalUrl, digest, skewedTs, nonce].join('\n');
+  const sig = sign('sha256', Buffer.from(message), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+  const validSkewed = Buffer.from(JSON.stringify({ v: 1, sid, ts: skewedTs, nonce, sig })).toString('base64url');
+
+  assert.throws(
+    () => verifyDeviceProof(req, validSkewed, expectedKey, sid, now),
+    (err) => err.code === 'ACCOUNT_DEVICE_CLOCK_SKEW' && err.status === 401,
+  );
+
+  const forgedSig = Buffer.from(JSON.stringify({
+    v: 1,
+    sid,
+    ts: skewedTs,
+    nonce,
+    sig: randomBytes(64).toString('base64url'),
+  })).toString('base64url');
+  assert.throws(
+    () => verifyDeviceProof(req, forgedSig, expectedKey, sid, now),
+    (err) => err.code === 'ACCOUNT_DEVICE_PROOF_REQUIRED' && err.status === 401,
+  );
 });

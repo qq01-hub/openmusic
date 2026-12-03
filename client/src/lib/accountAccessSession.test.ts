@@ -5,6 +5,7 @@ import {
   didSessionExpiryAdvance,
   ensureFreshAccountAccess,
   forgetAccountAccess,
+  invalidateAccountAccess,
   isSessionMetadataRefreshNeeded,
   MIN_REFRESH_EXTEND_MS,
   PROACTIVE_REFRESH_WINDOW_MS,
@@ -221,6 +222,204 @@ test('30 天会话最后 15 分钟内反复调用 ensureFreshAccountAccess 与 r
     assert.deepEqual(requestedUrls, ['/api/auth/session']);
     assert.deepEqual(env.dispatchedEvents, []);
     assert.deepEqual(env.storageWrites, []);
+  } finally {
+    env.restore();
+  }
+});
+
+test('续期排队拿锁期间并发 401 失效与 ensureFreshAccountAccess 不会冲掉 refreshAllowed 导致误登出', async () => {
+  const env = await setupBrowserEnv();
+  try {
+    const now = Date.now();
+    const renewedSession = {
+      sessionId: SESSION_ID,
+      deviceKeyId: env.deviceKeyId,
+      expiresAt: now + 3 * 86_400_000,
+      refreshExpiresAt: now + 30 * 86_400_000,
+      serverTime: now,
+    };
+    let releaseLock: () => void = () => {};
+    let lockHeld = false;
+    Object.defineProperty(globalThis, 'navigator', {
+      value: {
+        locks: {
+          request: async (_name: string, task: () => Promise<unknown>) => {
+            if (!lockHeld) {
+              lockHeld = true;
+              await new Promise<void>((resolve) => { releaseLock = resolve; });
+            }
+            return await task();
+          },
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    let refreshed = false;
+    let refreshCalls = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === '/api/auth/session') {
+        return new Response(JSON.stringify(refreshed
+          ? {
+            authenticated: true,
+            account: { id: 'acct_race_1234567890', email: null, emailVerifiedAt: null, hasPassword: false, identities: [], createdAt: now },
+            session: renewedSession,
+          }
+          : {
+            authenticated: false,
+            account: null,
+            anonymousAllowed: false,
+            refreshAvailable: true,
+            deviceSessionId: SESSION_ID,
+            serverTime: now,
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url === '/api/auth/refresh') {
+        refreshCalls += 1;
+        refreshed = true;
+        return new Response(JSON.stringify({ ok: true, session: renewedSession }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    // 模拟 fetchAccountSession 刚发现 access 过期并进入 refreshAccountAccess 等锁
+    updateAccountAccess(null, true);
+    const refreshTask = refreshAccountAccess();
+    // 在锁未释放前，并发 401 路径调用 invalidateAccountAccess，且房间内同时触发 ensureFreshAccountAccess
+    invalidateAccountAccess();
+    const concurrentEnsure = ensureFreshAccountAccess();
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    releaseLock();
+
+    assert.equal(await refreshTask, true);
+    assert.equal(await concurrentEnsure, true);
+    assert.equal(refreshCalls, 1);
+  } finally {
+    env.restore();
+  }
+});
+
+test('业务请求遇到 ACCOUNT_DEVICE_CLOCK_SKEW 时自动校准时钟并重试成功，不触发登出事件', async () => {
+  const env = await setupBrowserEnv();
+  try {
+    const now = Date.now();
+    const shiftedServerTime = now + 5 * 60_000;
+    const seenProofTs: number[] = [];
+    let metingCalls = 0;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === '/api/session/bootstrap') {
+        return new Response(JSON.stringify({ clientId: 'user_clock_123456' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url === '/api/auth/providers') {
+        return new Response(JSON.stringify({ linuxdo: false, github: true, wechat: true, serverTime: shiftedServerTime }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.startsWith('/api/meting')) {
+        metingCalls += 1;
+        const header = new Headers(init?.headers).get('X-OpenMusic-Device') || '';
+        const decoded = JSON.parse(Buffer.from(header, 'base64url').toString('utf8')) as { ts: number };
+        seenProofTs.push(decoded.ts);
+        if (metingCalls === 1) {
+          return new Response(JSON.stringify({ code: 'ACCOUNT_DEVICE_CLOCK_SKEW', error: '设备时间与站点时间相差过大' }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    updateAccountAccess({
+      sessionId: SESSION_ID,
+      deviceKeyId: env.deviceKeyId,
+      expiresAt: now + 3 * 86_400_000,
+      refreshExpiresAt: now + 30 * 86_400_000,
+      serverTime: now,
+    });
+
+    const response = await fetchWithTimeout('/api/meting?server=netease&type=url&id=1');
+    assert.equal(response.status, 200);
+    assert.equal(metingCalls, 2);
+    assert.equal(seenProofTs.length, 2);
+    assert.ok(Math.abs(seenProofTs[1] - shiftedServerTime) < 5_000, '重试请求的设备证明时间戳应已与服务端对齐');
+    assert.equal(env.dispatchedEvents.includes('openmusic:account-auth-required'), false);
+  } finally {
+    env.restore();
+  }
+});
+
+test('主动续期前预检命中 authenticated:true 时仍先同步 serverTime，且重放错误码被识别为明确拒绝', async () => {
+  assert.equal(isExplicitAccountDenial({ code: 'ACCOUNT_REFRESH_REUSED', status: 401 }), true);
+  assert.equal(isExplicitAccountDenial({ code: 'ACCOUNT_REFRESH_LIMIT_REACHED', status: 401 }), true);
+
+  const env = await setupBrowserEnv();
+  try {
+    const now = Date.now();
+    const shiftedServerTime = now + 4 * 60_000;
+    const expiringSession = {
+      sessionId: SESSION_ID,
+      deviceKeyId: env.deviceKeyId,
+      expiresAt: shiftedServerTime + 5 * 60_000,
+      refreshExpiresAt: shiftedServerTime + 20 * 86_400_000,
+      serverTime: shiftedServerTime,
+    };
+    const renewedSession = {
+      sessionId: SESSION_ID,
+      deviceKeyId: env.deviceKeyId,
+      expiresAt: shiftedServerTime + 3 * 86_400_000,
+      refreshExpiresAt: shiftedServerTime + 20 * 86_400_000,
+      serverTime: shiftedServerTime,
+    };
+    let refreshProofTs = 0;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === '/api/auth/session') {
+        return new Response(JSON.stringify({
+          authenticated: true,
+          account: { id: 'acct_proactive_123456' },
+          session: expiringSession,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url === '/api/auth/refresh') {
+        const header = new Headers(init?.headers).get('X-OpenMusic-Device') || '';
+        const decoded = JSON.parse(Buffer.from(header, 'base64url').toString('utf8')) as { ts: number };
+        refreshProofTs = decoded.ts;
+        return new Response(JSON.stringify({ ok: true, session: renewedSession }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    updateAccountAccess({
+      sessionId: SESSION_ID,
+      deviceKeyId: env.deviceKeyId,
+      expiresAt: now + 5 * 60_000,
+      refreshExpiresAt: now + 20 * 86_400_000,
+      serverTime: now,
+    });
+
+    assert.equal(await refreshAccountAccess(), true);
+    assert.ok(Math.abs(refreshProofTs - shiftedServerTime) < 5_000, '主动续期前应从预检会话同步最新 serverTime');
   } finally {
     env.restore();
   }

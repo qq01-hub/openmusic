@@ -3276,6 +3276,7 @@ app.post('/api/auth/refresh', async (req, res) => {
   try {
     await verifyAccountDeviceRequest(resolveAccountRefreshToken(req), req, { refresh: true, ip });
     const session = await refreshAccountSession(resolveAccountRefreshToken(req), async (account) => {
+      await riskControl.sessionStatus(account.id);
       const result = await riskControl.consume(account, { ip, kind: 'api', operation: 'refresh' });
       if (!result.allowed && (result.code !== 'ACCOUNT_RISK_BLOCKED' || result.limited)) {
         const status = result.limited ? 429 : result.status;
@@ -3284,11 +3285,11 @@ app.post('/api/auth/refresh', async (req, res) => {
         throw error;
       }
     });
+    // 轮换落盘后立即下发新会话 Cookie，避免后续同步房间身份偶发异常时客户端残留旧续期凭证
+    setAccountSessionCookie(res, session);
     const account = await resolveAccountSession(session.accessToken);
     if (!account) throw new AccountTokenError('ACCOUNT_REFRESH_INVALID', '账户会话已失效，请重新登录', 401);
-    await riskControl.sessionStatus(account.id);
     await syncAccountRoomIdentity(req, res, account);
-    setAccountSessionCookie(res, session);
     recordAccountAuthMetric('refresh', 'success');
     return res.json({ ok: true, account: publicAccount(account), session: accountSessionMetadata(session) });
   } catch (error) {
@@ -4894,7 +4895,12 @@ async function verifySocketAccountSession(socket, { skipRiskCheck = false } = {}
     const token = resolveAccountSessionToken({ headers: socket.handshake?.headers || {} });
     if (!token || accountSessionSocketKey(token) !== key) return { valid: false };
     const account = await resolveAccountSession(token);
-    if (!account || account.id !== socket.data.accountId) return { valid: false };
+    if (!account || account.id !== socket.data.accountId) {
+      if (Number.isFinite(socket.data.accountExpiresAt) && socket.data.accountExpiresAt <= Date.now()) {
+        return { valid: false, expired: true };
+      }
+      return { valid: false };
+    }
     if (!skipRiskCheck) await riskControl.assertAllowed(account.id, { human: true });
     return { valid: true, account };
   } catch (error) {
@@ -4963,7 +4969,11 @@ async function sweepMonitoredSocketSessions() {
             for (const item of group) item.stop();
             suspendAccountSocketsForHumanChallenge(sample.socket.data.accountId);
           } else if (!session.valid) {
-            const reason = session.unavailable ? 'session_unavailable' : 'session_invalidated';
+            const reason = session.expired
+              ? 'session_expired'
+              : session.unavailable
+                ? 'session_unavailable'
+                : 'session_invalidated';
             for (const item of group) item.invalidate(reason);
           }
         } catch {
@@ -5482,7 +5492,10 @@ io.on('connection', (socket) => {
         code: session.humanRequired ? 'ACCOUNT_HUMAN_CHECK_REQUIRED' : session.unavailable ? 'ACCOUNT_SESSION_UNAVAILABLE' : 'ACCOUNT_SESSION_INVALID',
       });
       if (session.humanRequired) suspendAccountSocketsForHumanChallenge(socket.data.accountId);
-      else if (!session.unavailable) socket.disconnect(true);
+      else if (session.expired) {
+        socket.emit('account_session_invalidated', { reason: 'session_expired', stopReconnect: false });
+        socket.disconnect(true);
+      } else if (!session.unavailable) socket.disconnect(true);
       return;
     }
     const event = String(packet?.[0] || '');

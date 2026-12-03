@@ -1,7 +1,7 @@
 import { resolveSignedApiUrl } from './signedApiUrl';
 import { isExplicitAccountDenial } from './accountSessionRecovery';
 import { isSessionBootstrapLoginRequired } from './sessionBootstrap';
-import { setAnonymousAccess, updateAccountAccess } from './accountAccessSession';
+import { invalidateAccountAccess, setAnonymousAccess } from './accountAccessSession';
 import {
   isProxiedMediaUrl,
   isSameOriginMediaUrl,
@@ -219,7 +219,7 @@ export async function classifyMediaPlaybackError(audio: HTMLAudioElement): Promi
     const probe = await probeMediaUrl(url);
     if (probe?.status === 401) {
       setAnonymousAccess(false);
-      updateAccountAccess(null);
+      invalidateAccountAccess();
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event('openmusic:account-auth-required'));
       }
