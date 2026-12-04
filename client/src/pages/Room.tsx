@@ -324,6 +324,15 @@ export default function Room() {
     [accountId, ignoreUrlPassword, joinPasswordOverride, roomId, statePassword, urlPassword],
   );
 
+  // 切换房间时重置密码输入与错误状态，避免残留上一个房间的密码/提示
+  useEffect(() => {
+    setPasswordDraft('');
+    setJoinPasswordOverride(undefined);
+    setNeedsPasswordPrompt(false);
+    setIgnoreUrlPassword(false);
+    setJoinError('');
+  }, [roomId]);
+
   // 分享链接带 ?pwd= 时立刻写入 sessionStorage 并清掉 URL，降低历史/Referer 泄露
   useEffect(() => {
     if (!roomId) return;
@@ -2950,7 +2959,7 @@ export default function Room() {
   ]);
 
 
-  if (needsPasswordPrompt && !room) {
+  if (needsPasswordPrompt && (!room || room.id.toUpperCase() !== roomId?.toUpperCase())) {
 
     return (
 

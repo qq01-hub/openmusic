@@ -221,19 +221,23 @@ function lyricsRequestKey(song: Pick<Song, 'id' | 'source' | 'lrc' | 'name'>) {
 
 type LyricsSong = Pick<Song, 'id' | 'source' | 'lrc' | 'name'> & Partial<Pick<Song, 'artist' | 'album'>>;
 
-async function fetchLyrics(song: LyricsSong): Promise<string> {
+const LYRICS_ERROR_CACHE_TTL_MS = 20_000;
+
+async function fetchLyrics(song: LyricsSong): Promise<{ lrc: string; failed: boolean }> {
   const source = song.source || 'netease';
   let lrc = '';
+  let failed = false;
 
   try {
     lrc = await getProvider(source).getLyrics({ ...song, source });
   } catch {
     lrc = '';
+    failed = true;
   }
 
-  if (hasValidLrc(lrc)) return lrc;
+  if (hasValidLrc(lrc)) return { lrc, failed: false };
 
-  return lrc;
+  return { lrc, failed };
 }
 
 export async function getLyrics(song: LyricsSong): Promise<string> {
@@ -250,9 +254,10 @@ export async function getLyrics(song: LyricsSong): Promise<string> {
   const inflight = lyricsInflight.get(key);
   if (inflight) return inflight;
 
-  const promise = fetchLyrics(song).then((lrc) => {
+  const promise = fetchLyrics(song).then(({ lrc, failed }) => {
+    const ttl = failed ? LYRICS_ERROR_CACHE_TTL_MS : LYRICS_CACHE_TTL_MS;
     lyricsCache.delete(key);
-    lyricsCache.set(key, { value: lrc, expires: Date.now() + LYRICS_CACHE_TTL_MS });
+    lyricsCache.set(key, { value: lrc, expires: Date.now() + ttl });
     while (lyricsCache.size > MAX_LYRICS_CACHE_ENTRIES) {
       const oldest = lyricsCache.keys().next().value;
       if (!oldest) break;

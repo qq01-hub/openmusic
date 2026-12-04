@@ -9,8 +9,7 @@
  */
 import { fetchMeting, formatMetingFetchError } from './metingFetch.js';
 import { createMetingAssertion } from './metingAssertion.js';
-import { getMetingRequestContext } from './metingUpstream.js';
-import { getMetingUpstreamBases } from './metingUpstream.js';
+import { getMetingRequestContext, getMetingUpstreamBases, getOrderedMetingAdminEndpoints } from './metingUpstream.js';
 import { getRuntimeConfig } from './runtimeConfig.js';
 import { normalizeMetingFailure } from './metingError.js';
 
@@ -51,73 +50,86 @@ export function extractMetingCookieList(response) {
   return Array.isArray(payload) ? payload : [];
 }
 
-function getAdminEndpoint() {
-  const config = getRuntimeConfig();
-  const bases = getMetingUpstreamBases();
-  const auths = String(config.metingApiAuth || '')
-    .split(',')
-    .map((s) => s.trim());
-  const endpoints = bases.map((base, index) => ({
-    base,
-    auth: auths.length === 1 ? auths[0] : (auths[index] || ''),
-  }));
-  return endpoints.find((endpoint) => endpoint.auth) || endpoints[0] || { base: '', auth: '' };
-}
-
-async function metingAdminFetch(path, { method = 'GET', body, timeoutMs = 20000 } = {}) {
-  const { base, auth } = getAdminEndpoint();
-  if (!base) {
+async function metingAdminFetch(path, { method = 'GET', body, timeoutMs = 20000, retryOnFailover = (method === 'GET' || method === 'HEAD'), preferredBase = '' } = {}) {
+  const configuredBases = getMetingUpstreamBases();
+  if (configuredBases.length === 0) {
     return { ok: false, status: 503, code: 'METING_NOT_CONFIGURED', error: '未配置 METING_API_URL' };
   }
-  if (!auth) {
+  let endpoints = getOrderedMetingAdminEndpoints();
+  if (preferredBase) {
+    const matched = endpoints.find((e) => e.base === preferredBase);
+    if (matched) endpoints = [matched];
+  }
+  if (endpoints.length === 0) {
+    const config = getRuntimeConfig();
+    const hasAuth = Boolean(String(config.metingApiAuth || '').split(',').map((s) => s.trim()).find(Boolean));
     return {
       ok: false,
       status: 503,
-      code: 'METING_NOT_CONFIGURED',
-      error: '未配置 Meting API Token：请在管理后台填写与 Meting「API Token」一致的令牌',
+      code: hasAuth ? 'METING_UPSTREAM_DISABLED' : 'METING_NOT_CONFIGURED',
+      error: hasAuth
+        ? '所有 Meting 上游均已禁用'
+        : '未配置 Meting API Token：请在管理后台填写与 Meting「API Token」一致的令牌',
     };
   }
 
-  const url = `${base.replace(/\/$/, '')}${path.startsWith('/') ? path : `/${path}`}`;
-  try {
-    const response = await fetchMeting(
-      url,
-      {
-        method,
-        headers: {
-          Authorization: `Bearer ${auth}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          ...createMetingAssertion(auth, url, getMetingRequestContext(), { method, body: body === undefined ? '' : JSON.stringify(body) }),
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      },
-      timeoutMs,
-    );
-    const text = await response.text();
-    let data = null;
+  let lastFailure = null;
+  for (let i = 0; i < endpoints.length; i += 1) {
+    const { base, auth } = endpoints[i];
+    const hasNext = retryOnFailover && i + 1 < endpoints.length;
+    const url = `${base.replace(/\/$/, '')}${path.startsWith('/') ? path : `/${path}`}`;
     try {
-      data = text ? JSON.parse(text) : null;
-    } catch {
-      data = null;
+      const response = await fetchMeting(
+        url,
+        {
+          method,
+          headers: {
+            Authorization: `Bearer ${auth}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            ...createMetingAssertion(auth, url, getMetingRequestContext(), { method, body: body === undefined ? '' : JSON.stringify(body) }),
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        },
+        timeoutMs,
+      );
+      const text = await response.text();
+      let data = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+      if (!response.ok) {
+        const failure = {
+          ...normalizeMetingFailure(data, response.status),
+          data,
+        };
+        if (hasNext && response.status >= 500) {
+          lastFailure = failure;
+          continue;
+        }
+        return failure;
+      }
+      if (data && (data.success === false || data.code === 'MUSIC_ACCOUNT_INVALID')) {
+        return { ...normalizeMetingFailure(data, response.status), data };
+      }
+      if (!data || typeof data !== 'object') {
+        const invalid = { ok: false, status: 502, code: 'METING_INVALID_RESPONSE', error: '音源服务返回了无效响应' };
+        if (hasNext) {
+          lastFailure = invalid;
+          continue;
+        }
+        return invalid;
+      }
+      return { ok: true, data, upstreamBase: base };
+    } catch (err) {
+      const timedOut = /timeout|超时/iu.test(formatMetingFetchError(err));
+      lastFailure = { ok: false, status: timedOut ? 504 : 502, code: timedOut ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_REQUEST_FAILED', error: timedOut ? '音源服务请求超时' : '音源服务连接失败' };
+      if (!hasNext) return lastFailure;
     }
-    if (!response.ok) {
-      return {
-        ...normalizeMetingFailure(data, response.status),
-        data,
-      };
-    }
-    if (data && (data.success === false || data.code === 'MUSIC_ACCOUNT_INVALID')) {
-      return { ...normalizeMetingFailure(data, response.status), data };
-    }
-    if (!data || typeof data !== 'object') {
-      return { ok: false, status: 502, code: 'METING_INVALID_RESPONSE', error: '音源服务返回了无效响应' };
-    }
-    return { ok: true, data };
-  } catch (err) {
-    const timedOut = /timeout|超时/iu.test(formatMetingFetchError(err));
-    return { ok: false, status: timedOut ? 504 : 502, code: timedOut ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_REQUEST_FAILED', error: timedOut ? '音源服务请求超时' : '音源服务连接失败' };
   }
+  return lastFailure || { ok: false, status: 502, code: 'UPSTREAM_REQUEST_FAILED', error: '音源服务连接失败' };
 }
 
 function userInfoHasVip(userInfo) {
@@ -207,34 +219,54 @@ export async function checkMusicQrSession(payload) {
 }
 
 async function metingAdminAsset(path, timeoutMs = 20000) {
-  const { base, auth } = getAdminEndpoint();
-  if (!base) return { ok: false, status: 503, code: 'METING_NOT_CONFIGURED', error: '未配置 METING_API_URL' };
-  if (!auth) return { ok: false, status: 503, code: 'METING_NOT_CONFIGURED', error: '未配置 Meting API Token' };
-
-  const url = `${base.replace(/\/$/, '')}${path.startsWith('/') ? path : `/${path}`}`;
-  try {
-    const response = await fetchMeting(url, {
-      headers: {
-        Authorization: `Bearer ${auth}`,
-        Accept: '*/*',
-        ...createMetingAssertion(auth, url, getMetingRequestContext()),
-      },
-    }, timeoutMs);
-    const body = Buffer.from(await response.arrayBuffer());
-    if (!response.ok) {
-      let payload;
-      try { payload = JSON.parse(body.toString('utf8')); } catch { payload = null; }
-      return normalizeMetingFailure(payload, response.status);
-    }
-    return {
-      ok: true,
-      body,
-      contentType: response.headers.get('content-type') || 'application/octet-stream',
-    };
-  } catch (err) {
-    const timedOut = /timeout|超时/iu.test(formatMetingFetchError(err));
-    return { ok: false, status: timedOut ? 504 : 502, code: timedOut ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_REQUEST_FAILED', error: timedOut ? '音源服务请求超时' : '音源服务连接失败' };
+  const configuredBases = getMetingUpstreamBases();
+  if (configuredBases.length === 0) {
+    return { ok: false, status: 503, code: 'METING_NOT_CONFIGURED', error: '未配置 METING_API_URL' };
   }
+  const endpoints = getOrderedMetingAdminEndpoints();
+  if (endpoints.length === 0) {
+    const config = getRuntimeConfig();
+    const hasAuth = Boolean(String(config.metingApiAuth || '').split(',').map((s) => s.trim()).find(Boolean));
+    return {
+      ok: false,
+      status: 503,
+      code: hasAuth ? 'METING_UPSTREAM_DISABLED' : 'METING_NOT_CONFIGURED',
+      error: hasAuth ? '所有 Meting 上游均已禁用' : '未配置 Meting API Token',
+    };
+  }
+
+  let lastFailure = null;
+  for (let i = 0; i < endpoints.length; i += 1) {
+    const { base, auth } = endpoints[i];
+    const hasNext = i + 1 < endpoints.length;
+    const url = `${base.replace(/\/$/, '')}${path.startsWith('/') ? path : `/${path}`}`;
+    try {
+      const response = await fetchMeting(url, {
+        headers: {
+          Authorization: `Bearer ${auth}`,
+          Accept: '*/*',
+          ...createMetingAssertion(auth, url, getMetingRequestContext()),
+        },
+      }, timeoutMs);
+      const body = Buffer.from(await response.arrayBuffer());
+      if (!response.ok) {
+        let payload;
+        try { payload = JSON.parse(body.toString('utf8')); } catch { payload = null; }
+        const failure = normalizeMetingFailure(payload, response.status);
+        if (hasNext && response.status >= 500) {
+          lastFailure = failure;
+          continue;
+        }
+        return failure;
+      }
+      return { ok: true, contentType: response.headers.get('content-type') || 'application/octet-stream', body };
+    } catch (err) {
+      const timedOut = /timeout|超时/iu.test(formatMetingFetchError(err));
+      lastFailure = { ok: false, status: timedOut ? 504 : 502, code: timedOut ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_REQUEST_FAILED', error: timedOut ? '音源服务请求超时' : '音源服务连接失败' };
+      if (!hasNext) return lastFailure;
+    }
+  }
+  return lastFailure || { ok: false, status: 502, code: 'UPSTREAM_REQUEST_FAILED', error: '音源服务连接失败' };
 }
 
 export async function startQishuiVerification(key) {
@@ -372,7 +404,7 @@ export async function bindRoomMusicAccount({ roomId, platform, cookie, shared, n
     body: {
       platform: plat,
       cookie,
-      note: note || `房间 ${String(roomId || '').trim().toUpperCase()}`,
+      note: note || `房间（${String(roomId || '').trim().toUpperCase()}）`,
     },
   });
   if (!result.ok) return result;
@@ -395,6 +427,7 @@ export async function fetchEphemeralFmSong(cookie, mode = '', platform = 'neteas
   const result = await metingAdminFetch('/admin/fm', {
     method: 'POST',
     body: { cookie, mode, platform: plat, excludeIds },
+    retryOnFailover: true,
   });
   if (!result.ok) return result;
   return { ok: true, data: result.data?.data ?? result.data };
@@ -408,8 +441,8 @@ export async function fetchRoomMusicAccounts(roomId) {
   const roomMarker = '\uFF08' + id + '\uFF09';
   const legacyRoomMarker = '(' + id + ')';
   const accounts = extractMetingCookieList(result.data)
-    .filter((cookie) => String(cookie?.note || '').includes(roomMarker)
-      || String(cookie?.note || '').includes(legacyRoomMarker))
+    .filter((cookie) => cookie?.source !== 'contribution' && (String(cookie?.note || '').includes(roomMarker)
+      || String(cookie?.note || '').includes(legacyRoomMarker)))
     .reduce((mapped, cookie) => {
       const platform = normalizeMusicAccountPlatform(cookie?.platform);
       if (!mapped[platform]) mapped[platform] = toPublicMusicAccount(cookie, { shared: true });
@@ -434,12 +467,13 @@ async function removeRoomCookieRecords(roomId, platform) {
   const roomMarker = '\uFF08' + id + '\uFF09';
   const legacyRoomMarker = '(' + id + ')';
   const records = extractMetingCookieList(result.data).filter((item) => (
-    normalizeMusicAccountPlatform(item?.platform) === plat
+    item?.source !== 'contribution'
+      && normalizeMusicAccountPlatform(item?.platform) === plat
       && (String(item?.note || '').includes(roomMarker) || String(item?.note || '').includes(legacyRoomMarker))
   ));
   for (const record of records) {
     const path = '/admin/cookies/' + encodeURIComponent(String(record.id || ''));
-    const deleted = await metingAdminFetch(path, { method: 'DELETE' });
+    const deleted = await metingAdminFetch(path, { method: 'DELETE', preferredBase: result.upstreamBase || '' });
     if (!deleted.ok && deleted.status !== 404) return deleted;
   }
   return { ok: true };
@@ -454,7 +488,7 @@ export async function setRoomMusicAccountShared(roomId, platform, shared, cookie
       platform: plat,
       cookie,
       shared: true,
-      note: note || ('房间：' + id + ' / 提供人：未知'),
+      note: note || ('房间（' + id + '） / 提供人：未知'),
     });
   }
   return removeRoomCookieRecords(id, plat);

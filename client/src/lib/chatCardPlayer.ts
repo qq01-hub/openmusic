@@ -7,7 +7,7 @@
  */
 import type { Song } from '../types';
 import { filterDisplayLyrics, getLyrics, getSongUrlInfo, parseLrc, songKey } from '../api/music';
-import { resolveQishuiLocalPlaybackUrl, isQishuiLocalPlaybackUrl } from './qishuiLocalPlayback';
+import { resolveQishuiLocalPlaybackUrl, isQishuiLocalPlaybackUrl, retainActivePlaybackUrl } from './qishuiLocalPlayback';
 import { configureInlineAudio, isIOS } from './audioUnlock';
 import { findActiveLyricIndex } from './lyricActiveIndex';
 import {
@@ -362,6 +362,7 @@ export async function toggleChatCardPlayback(song: ChatCardSong, messageId: stri
       ? async () => {
         const local = await resolveQishuiLocalPlaybackUrl(sourceUrl, abort.signal);
         if (local.status !== 'ok') throw new Error('汽水本地解密失败');
+        retainActivePlaybackUrl(local.url);
         return local.url;
       }
       : undefined;

@@ -38,7 +38,7 @@ function normalizePlaylist(
   const id = String(raw.id || '').trim();
   if (!id) return null;
 
-  const creator = raw.creator ?? raw.user;
+  const creator = raw.creator ?? raw.user ?? raw.author;
   let creatorName = '';
   if (typeof creator === 'string') {
     creatorName = creator.trim();

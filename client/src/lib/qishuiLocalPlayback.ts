@@ -60,14 +60,29 @@ function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
 }
 
+const protectedPlaybackUrls = new Set<string>();
+
+export function retainActivePlaybackUrl(url: string | null | undefined): void {
+  if (url) protectedPlaybackUrls.add(url);
+}
+
+export function releaseActivePlaybackUrl(url: string | null | undefined): void {
+  if (url) protectedPlaybackUrls.delete(url);
+}
+
+function isProtectedPlaybackUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  return url === activePlaybackUrl || protectedPlaybackUrls.has(url);
+}
+
 function remember(key: string, url: string): string {
   const old = blobCache.get(key);
-  if (old && old !== url && old !== activePlaybackUrl) URL.revokeObjectURL(old);
+  if (old && old !== url && !isProtectedPlaybackUrl(old)) URL.revokeObjectURL(old);
   blobCache.delete(key);
   blobCache.set(key, url);
   while (blobCache.size > MAX_LOCAL_AUDIO_CACHE) {
     const oldest = [...blobCache.keys()].find(
-      (candidate) => candidate !== key && blobCache.get(candidate) !== activePlaybackUrl,
+      (candidate) => candidate !== key && !isProtectedPlaybackUrl(blobCache.get(candidate)),
     );
     if (!oldest) break;
     const oldUrl = blobCache.get(oldest);
@@ -148,7 +163,20 @@ async function resolveLocalPlaybackUrl(
 
   const existing = pending.get(cacheKey);
   if (existing) {
-    const shared = await existing;
+    const shared = signal
+      ? await new Promise<QishuiLocalPlaybackResult>((resolve) => {
+          if (signal.aborted) {
+            resolve({ status: 'aborted' });
+            return;
+          }
+          const onAbort = () => resolve({ status: 'aborted' });
+          signal.addEventListener('abort', onAbort, { once: true });
+          void existing.then((res) => {
+            signal.removeEventListener('abort', onAbort);
+            resolve(res);
+          });
+        })
+      : await existing;
     if (signal?.aborted) return { status: 'aborted' };
     if (shared.status === 'aborted') {
       return resolveLocalPlaybackUrl(wrappedUrl, signal, useProxy);

@@ -6,7 +6,7 @@ export function normalizeNeteasePlaylistSearchItems(data) {
     id: String(item.id || ''),
     name: String(item.name || item.title || '未命名歌单'),
     coverImgUrl: String(item.cover || item.coverImgUrl || item.pic || ''),
-    creatorName: String(item.creator?.nickname || item.creator?.name || item.user?.nickname || ''),
+    creatorName: String(item.creator?.nickname || item.creator?.name || item.user?.nickname || item.author || ''),
     trackCount: Number(item.trackCount || item.track_count || item.song_count || 0),
     playCount: Number(item.playCount || item.playcount || 0),
   })).filter((item) => item.id);

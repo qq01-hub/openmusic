@@ -1,8 +1,10 @@
 import {
+  buildMetingAuthHeaders,
   fetchMetingApi,
   invalidateMetingUrlCache,
   isConfiguredMetingUrl,
 } from './metingUpstream.js';
+import { fetchMeting } from './metingFetch.js';
 import {
   DEFAULT_MEDIA_UA,
   fetchMediaWithSafeRedirects,
@@ -154,23 +156,64 @@ async function probeMetingUrl(source, id, deps) {
   // 汽水第一层 URL 只是播放会话；必须继续取 mode=source，确认真正的
   // CDN 地址和音频密钥仍存在，否则 no url 会被误判成「服务端可播」。
   if (source === 'qishui') {
-    const sourceEndpoint = new URL(resolvedUrl);
-    sourceEndpoint.searchParams.set('mode', 'source');
-    const sourceResponse = await deps.fetchMeting(
-      sourceEndpoint.toString(),
-      { redirect: 'manual', bypassCache: true },
-      12000,
-    );
-    if (!sourceResponse.ok) {
-      await sourceResponse.body?.cancel?.().catch(() => {});
+    let parsedResolved;
+    try {
+      parsedResolved = new URL(resolvedUrl);
+    } catch {
       deps.invalidateUrlCache(source, id);
       return false;
     }
-    const validQishui = parseQishuiSourcePayload(await sourceResponse.text());
-    if (!validQishui) {
-      deps.invalidateUrlCache(source, id);
+    const isQishuiSessionUrl = isConfiguredMetingUrl(resolvedUrl)
+      && parsedResolved.pathname.endsWith('/audio/qishui')
+      && parsedResolved.searchParams.has('t');
+    if (isQishuiSessionUrl) {
+      parsedResolved.searchParams.set('mode', 'source');
+      const sourceUrl = parsedResolved.toString();
+      const fetchUrlFn = typeof deps.fetchMetingUrl === 'function'
+        ? deps.fetchMetingUrl
+        : (targetUrl, fetchOptions, timeoutMs) => fetchMeting(
+          targetUrl,
+          {
+            ...fetchOptions,
+            headers: {
+              ...buildMetingAuthHeaders(targetUrl),
+              ...(fetchOptions?.headers || {}),
+            },
+          },
+          timeoutMs,
+        );
+      const sourceResponse = await fetchUrlFn(
+        sourceUrl,
+        { redirect: 'manual', bypassCache: true },
+        12000,
+      );
+      if (sourceResponse.status >= 500 || sourceResponse.status === 401) {
+        await sourceResponse.body?.cancel?.().catch(() => {});
+        throw new Error(`汽水上游临时异常 HTTP ${sourceResponse.status}`);
+      }
+      if (!sourceResponse.ok) {
+        await sourceResponse.body?.cancel?.().catch(() => {});
+        deps.invalidateUrlCache(source, id);
+        return false;
+      }
+      const rawSource = await sourceResponse.text();
+      const validQishui = parseQishuiSourcePayload(rawSource);
+      if (!validQishui) {
+        deps.invalidateUrlCache(source, id);
+        return false;
+      }
+      try {
+        const parsedPayload = JSON.parse(rawSource);
+        if (parsedPayload?.url && isPlayableHttpUrl(parsedPayload.url)) {
+          const cdnOk = await deps.probeCdn(parsedPayload.url);
+          if (!cdnOk) deps.invalidateUrlCache(source, id);
+          return cdnOk;
+        }
+      } catch {
+        // ignore JSON parse fallback
+      }
+      return true;
     }
-    return validQishui;
   }
 
   const cdnPlayable = await deps.probeCdn(resolvedUrl);

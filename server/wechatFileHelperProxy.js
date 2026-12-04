@@ -39,10 +39,19 @@ function applyNoCacheHeaders(res) {
 }
 
 function isAllowedTarget(url) {
+  if (url.protocol !== 'https:') return false;
   const host = String(url.hostname || '').toLowerCase();
-  // 禁止公网 IP 开放代理；仅允许腾讯系域名后缀
+  // 禁止公网 IP 开放代理；仅允许微信文件助手及微信 Web 必要域名
   if (!host || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return false;
-  return host === 'qq.com' || host.endsWith('.qq.com');
+  return host === 'weixin.qq.com'
+    || host.endsWith('.weixin.qq.com')
+    || host === 'wx.qq.com'
+    || host.endsWith('.wx.qq.com')
+    || host === 'wx2.qq.com'
+    || host.endsWith('.wx2.qq.com')
+    || host === 'wx8.qq.com'
+    || host.endsWith('.wx8.qq.com')
+    || host === 'mmbiz.qpic.cn';
 }
 
 function parseProxyTarget(req) {
@@ -100,11 +109,10 @@ function rewriteRedirect(location, fallbackOrigin) {
   }
   if (location.startsWith(WX_PROXY_MOUNT)) return location;
   try {
+    if (location.startsWith('//')) return null;
     const absolute = location.startsWith('http://') || location.startsWith('https://')
       ? new URL(location)
-      : location.startsWith('//')
-        ? new URL(`https:${location}`)
-        : new URL(location, fallbackOrigin);
+      : new URL(location, fallbackOrigin);
     if (!isAllowedTarget(absolute)) return null;
     return proxyWrap(absolute.href);
   } catch {

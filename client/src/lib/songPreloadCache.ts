@@ -40,6 +40,7 @@ export type TrackLoudness = { gain?: number; peak?: number; lra?: number };
 
 type CachedUrlEntry = {
   url: string;
+  expiresAt?: number;
   qualityLabel?: string;
   crossSource?: boolean;
   crossSourceFrom?: MusicSource;
@@ -57,6 +58,13 @@ const pendingFetches = new Map<string, Promise<FetchUrlResult>>();
 // 只放内存，不持久化，避免把签名地址长期写入 sessionStorage。
 const identityUrlCache = new Map<string, { expiresAt: number; entry: CachedUrlEntry }>();
 const IDENTITY_URL_CACHE_TTL_MS = 8 * 60_000;
+const URL_CACHE_TTL_MS = IDENTITY_URL_CACHE_TTL_MS;
+
+function isUrlCacheEntryExpired(entry: CachedUrlEntry | undefined, now = Date.now()): boolean {
+  if (!entry) return true;
+  if (!Number.isFinite(entry.expiresAt)) return true;
+  return Number(entry.expiresAt) <= now;
+}
 const sourceErrorKeys = new Set<string>();
 /** 原平台无链、已用其它平台 URL 兜底成功 */
 const crossSourceKeys = new Set<string>();
@@ -183,12 +191,13 @@ function loadUrlCacheFromStorage(): Map<string, CachedUrlEntry> {
     if (!raw) return new Map();
     const obj = JSON.parse(raw) as Record<string, CachedUrlEntry | string>;
     const map = new Map<string, CachedUrlEntry>();
+    const now = Date.now();
     for (const [key, value] of Object.entries(obj)) {
-      if (typeof value === 'string') {
-        map.set(key, { url: value });
-      } else if (value && typeof value === 'object' && typeof value.url === 'string') {
+      if (value && typeof value === 'object' && typeof value.url === 'string') {
+        if (!Number.isFinite(value.expiresAt) || Number(value.expiresAt) <= now) continue;
         map.set(key, {
           url: value.url,
+          expiresAt: Number(value.expiresAt),
           qualityLabel: typeof value.qualityLabel === 'string' ? value.qualityLabel : undefined,
           crossSource: Boolean(value.crossSource),
           crossSourceFrom: normalizeMusicSource(value.crossSourceFrom),
@@ -205,7 +214,10 @@ function loadUrlCacheFromStorage(): Map<string, CachedUrlEntry> {
 
 function persistUrlCacheToStorage() {
   try {
-    const entries = [...urlCache.entries()].slice(-MAX_URL_CACHE);
+    const now = Date.now();
+    const entries = [...urlCache.entries()]
+      .filter(([, entry]) => !isUrlCacheEntryExpired(entry, now))
+      .slice(-MAX_URL_CACHE);
     sessionStorage.setItem(URL_CACHE_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     // sessionStorage may be unavailable.
@@ -340,6 +352,7 @@ async function fetchCrossSourceFallback(song: QueueItem): Promise<CachedUrlEntry
         const from = normalizeMusicSource(candidate.source);
         const entry: CachedUrlEntry = {
           url: info.url,
+          expiresAt: Date.now() + URL_CACHE_TTL_MS,
           qualityLabel: info.qualityLabel,
           crossSource: true,
           crossSourceFrom: from,
@@ -464,6 +477,10 @@ export function invalidateUnloadedSongUrlCache(keepTrackKey?: string | null) {
 }
 
 function trimUrlCache() {
+  const now = Date.now();
+  for (const [key, entry] of urlCache.entries()) {
+    if (isUrlCacheEntryExpired(entry, now)) urlCache.delete(key);
+  }
   while (urlCache.size > MAX_URL_CACHE) {
     const oldest = urlCache.keys().next().value;
     if (!oldest) break;
@@ -501,33 +518,38 @@ async function fetchSongUrlOnce(
     }
     const cached = urlCache.get(key);
     if (cached) {
-      // 旧缓存可能仍是汽水的 /audio/qishui 包装地址；带 auth 的地址必须保留，
-      // 由 Meting 解密后再交给浏览器播放。
-      const unwrappedCachedUrl = songSourceOf(song) === 'qishui'
-        ? unwrapQishuiAudioUrl('qishui', cached.url)
-        : cached.url;
-      if (unwrappedCachedUrl !== cached.url) {
-        cached.url = unwrappedCachedUrl;
-        urlCache.set(key, cached);
-        persistUrlCacheToStorage();
-      }
-      // 历史缓存里的网易 outer/url 假直链不可播，丢弃后重新取链
-      if (/music\.163\.com\/song\/media\/outer\/url/i.test(cached.url)) {
-        urlCache.delete(key);
-        persistUrlCacheToStorage();
-      } else if (isBlockedPlaybackUrl(cached.url)) {
+      if (isUrlCacheEntryExpired(cached)) {
         urlCache.delete(key);
         persistUrlCacheToStorage();
       } else {
-        return {
-          ok: true,
-          url: cached.url,
-          qualityLabel: cached.qualityLabel,
-          crossSource: Boolean(cached.crossSource),
-          crossSourceFrom: normalizeMusicSource(cached.crossSourceFrom),
-          loudness: cached.loudness,
-          duration: cached.duration,
-        };
+        // 旧缓存可能仍是汽水的 /audio/qishui 包装地址；带 auth 的地址必须保留，
+        // 由 Meting 解密后再交给浏览器播放。
+        const unwrappedCachedUrl = songSourceOf(song) === 'qishui'
+          ? unwrapQishuiAudioUrl('qishui', cached.url)
+          : cached.url;
+        if (unwrappedCachedUrl !== cached.url) {
+          cached.url = unwrappedCachedUrl;
+          urlCache.set(key, cached);
+          persistUrlCacheToStorage();
+        }
+        // 历史缓存里的网易 outer/url 假直链不可播，丢弃后重新取链
+        if (/music\.163\.com\/song\/media\/outer\/url/i.test(cached.url)) {
+          urlCache.delete(key);
+          persistUrlCacheToStorage();
+        } else if (isBlockedPlaybackUrl(cached.url)) {
+          urlCache.delete(key);
+          persistUrlCacheToStorage();
+        } else {
+          return {
+            ok: true,
+            url: cached.url,
+            qualityLabel: cached.qualityLabel,
+            crossSource: Boolean(cached.crossSource),
+            crossSourceFrom: normalizeMusicSource(cached.crossSourceFrom),
+            loudness: cached.loudness,
+            duration: cached.duration,
+          };
+        }
       }
     }
   }
@@ -560,7 +582,7 @@ async function fetchSongUrlOnce(
         return { ok: false, errorClass: classifySongUrlFetchFailure(url) };
       }
 
-      const entry = { url, qualityLabel, loudness, duration };
+      const entry: CachedUrlEntry = { url, expiresAt: Date.now() + URL_CACHE_TTL_MS, qualityLabel, loudness, duration };
       urlCache.set(key, entry);
       identityUrlCache.set(identityKey, {
         expiresAt: Date.now() + IDENTITY_URL_CACHE_TTL_MS,
@@ -605,7 +627,7 @@ async function fetchSongUrl(
   const allowQualityDowngrade = options.allowQualityDowngrade !== false;
 
   // 汽水一旦成功切到其它已启用平台，就锁定跨源链，避免后续刷新再次请求汽水。
-  const cachedEntry = urlCache.get(urlCacheKey(song, quality)) || urlCache.get(trackKeyOf(song));
+  const cachedEntry = getValidCachedUrlEntry(song, quality);
   const qishuiLockedToCrossSource = source === 'qishui'
     && (isTrackCrossSource(song) || Boolean(cachedEntry?.crossSource));
   if (qishuiLockedToCrossSource) {
@@ -703,6 +725,7 @@ export async function fetchServiceFallbackUrl(
     if (step.ok && step.url) {
       const entry = {
         url: step.url,
+        expiresAt: Date.now() + URL_CACHE_TTL_MS,
         qualityLabel: step.qualityLabel,
         loudness: step.loudness,
         duration: step.duration,
@@ -732,6 +755,7 @@ export function rememberSongUrl(
   const from = normalizeMusicSource(crossSourceFrom) || existing?.crossSourceFrom;
   urlCache.set(trackKey, {
     url,
+    expiresAt: Date.now() + URL_CACHE_TTL_MS,
     qualityLabel: qualityLabel?.trim() || existing?.qualityLabel,
     crossSource: crossSource ?? existing?.crossSource,
     crossSourceFrom: from,
@@ -741,20 +765,38 @@ export function rememberSongUrl(
   trimUrlCache();
 }
 
+/** 统一读取并校验未过期的播放地址缓存（优先匹配指定音质键，过期顺带清理后再回退曲目主键） */
+function getValidCachedUrlEntry(
+  song: Pick<QueueItem, 'queueId' | 'id' | 'source' | 'url'>,
+  quality: ReturnType<typeof getEffectivePlaybackQuality> = getEffectivePlaybackQuality(song),
+): CachedUrlEntry | undefined {
+  const qualityKey = urlCacheKey(song, quality);
+  const byQuality = urlCache.get(qualityKey);
+  if (byQuality) {
+    if (!isUrlCacheEntryExpired(byQuality)) return byQuality;
+    urlCache.delete(qualityKey);
+  }
+  const baseKey = trackKeyOf(song);
+  const byTrack = urlCache.get(baseKey);
+  if (byTrack) {
+    if (!isUrlCacheEntryExpired(byTrack)) return byTrack;
+    urlCache.delete(baseKey);
+  }
+  return undefined;
+}
+
 /** 缓存中该曲是否为跨源链 */
 export function isCachedUrlCrossSource(
   song: Pick<QueueItem, 'queueId' | 'id' | 'source' | 'url'>,
 ): boolean {
-  const key = urlCacheKey(song, getEffectivePlaybackQuality(song));
-  const cached = urlCache.get(key) || urlCache.get(trackKeyOf(song));
+  const cached = getValidCachedUrlEntry(song);
   return Boolean(cached?.crossSource);
 }
 
 export function getCachedUrlCrossSourceFrom(
   song: Pick<QueueItem, 'queueId' | 'id' | 'source' | 'url'>,
 ): MusicSource | undefined {
-  const key = urlCacheKey(song, getEffectivePlaybackQuality(song));
-  const cached = urlCache.get(key) || urlCache.get(trackKeyOf(song));
+  const cached = getValidCachedUrlEntry(song);
   return normalizeMusicSource(cached?.crossSourceFrom) || getTrackCrossSourceFrom(song);
 }
 
@@ -783,7 +825,15 @@ export function seedSharedSongUrl(
   )
     ? toProxiedMediaUrl(stripped)
     : stripped;
-  const cached = { url, qualityLabel, crossSource: crossSource || undefined, crossSourceFrom, loudness: normalizeLoudness(entry.loudness), duration: normalizeDuration(entry.duration) };
+  const cached: CachedUrlEntry = {
+    url,
+    qualityLabel,
+    crossSource: crossSource || undefined,
+    crossSourceFrom,
+    loudness: normalizeLoudness(entry.loudness),
+    duration: normalizeDuration(entry.duration),
+    expiresAt: Date.now() + URL_CACHE_TTL_MS,
+  };
   urlCache.set(key, cached);
   urlCache.set(trackKeyOf(song), cached);
   identityUrlCache.set(identityUrlCacheKey(song, getEffectivePlaybackQuality(song)), {
@@ -791,7 +841,6 @@ export function seedSharedSongUrl(
     entry: cached,
   });
   trimUrlCache();
-  persistUrlCacheToStorage();
 
   if (crossSource) {
     markTrackCrossSource(song, crossSourceFrom);
@@ -854,8 +903,7 @@ export function applySharedPlaybackMediaFromState(
 
 /** 从缓存恢复当前曲实际音质（跳过重新加载时用） */
 export function syncActualQualityFromCache(song: Pick<QueueItem, 'queueId' | 'id' | 'source' | 'url'>) {
-  const key = urlCacheKey(song, getEffectivePlaybackQuality(song));
-  const cached = urlCache.get(key) || urlCache.get(trackKeyOf(song));
+  const cached = getValidCachedUrlEntry(song);
   if (cached?.qualityLabel) {
     publishActualQuality(song, cached.qualityLabel, cached.crossSource ? normalizeMusicSource(cached.crossSourceFrom) : songSourceOf(song));
   }

@@ -67,7 +67,8 @@ function getRoomScopedAccount(roomId, server) {
   if (!resolveRoomInternal || !roomId) return { account: null, cookie: '' };
   try {
     const room = resolveRoomInternal(String(roomId).trim().toUpperCase());
-    const plat = server === 'tencent' ? 'tencent' : server === 'kugou' ? 'kugou' : server === 'qishui' ? 'qishui' : 'netease';
+    const plat = String(server || '').trim().toLowerCase();
+    if (!['netease', 'tencent', 'kugou', 'qishui'].includes(plat)) return { account: null, cookie: '' };
     const acc = room?.musicAccounts?.[plat];
     const cookie = String(room?.musicAccountSecrets?.[plat] || '').trim();
     return { account: acc || null, cookie };
@@ -77,7 +78,7 @@ function getRoomScopedAccount(roomId, server) {
 }
 
 /** 房间会员账号接管全部请求；非会员账号只用于该房间的私人漫游。 */
-function roomNeedsScopedProxy(roomId, server, type = '') {
+function roomNeedsScopedProxy(roomId, server, type = '', songId = '') {
   if (getMetingRequestContext().usePublicMeting === true) return false;
   const { account, cookie } = getRoomScopedAccount(roomId, server);
   if (!account || account.isValid === false || !cookie) return false;
@@ -89,9 +90,11 @@ function roomNeedsScopedProxy(roomId, server, type = '') {
     try {
       const room = resolveRoomInternal(String(roomId).trim().toUpperCase());
       const current = room?.current;
-      return current?.source === server
+      const targetSongId = String(songId || getMetingRequestContext().songId || '').trim();
+      return Boolean(targetSongId)
+        && current?.source === server
         && current?.requestedBy === '私人漫游'
-        && String(current.id || '').trim() === String(getMetingRequestContext().songId || '').trim();
+        && String(current.id || '').trim() === targetSongId;
     } catch {
       return false;
     }
@@ -129,7 +132,7 @@ function pushRecentError(upstream, message, query = {}) {
 
 function syncUpstreams() {
   const config = getRuntimeConfig();
-  const signature = `${config.metingApiUrl}\n${config.metingApiAuth}`;
+  const signature = createHash('sha256').update(`${config.metingApiUrl}\n${config.metingApiAuth}`).digest('hex');
   if (signature === upstreamSignature) return;
 
   const rawUrls = String(config.metingApiUrl || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -166,6 +169,15 @@ function syncUpstreams() {
   });
   upstreamSignature = signature;
   rrCursor = 0;
+}
+
+export function getOrderedMetingAdminEndpoints() {
+  syncUpstreams();
+  const now = Date.now();
+  const enabled = upstreams.filter((u) => !u.disabled && u.auth);
+  const healthy = enabled.filter((u) => now >= u.cooldownUntil);
+  const cooling = enabled.filter((u) => now < u.cooldownUntil);
+  return [...healthy, ...cooling].map((u) => ({ base: u.base, auth: u.auth }));
 }
 
 export function getMetingUpstreamBases() {
@@ -293,8 +305,8 @@ function buildUpstreamRequest(upstream, query) {
   // 公共 /api 的 auth 查询参数（兼容旧镜像）；定制接口改走 Bearer
   const ctx = getMetingRequestContext();
   const roomId = String(ctx.roomId || '').trim().toUpperCase();
-  const server = String(query?.server || 'netease');
-  const scoped = roomNeedsScopedProxy(roomId, server, query?.type);
+  const server = String(query?.server || 'netease').trim().toLowerCase();
+  const scoped = roomNeedsScopedProxy(roomId, server, query?.type, query?.id);
 
   if (scoped) {
     params.delete('auth');
@@ -355,8 +367,8 @@ function buildMetingCacheKey(query, options) {
   const quality = String(query?.quality || '').trim();
   const type = String(query?.type || '').trim().toLowerCase();
   const roomId = String(context.roomId || '').trim().toUpperCase();
-  const server = String(query?.server || 'netease');
-  const scoped = roomNeedsScopedProxy(roomId, server, type);
+  const server = String(query?.server || 'netease').trim().toLowerCase();
+  const scoped = roomNeedsScopedProxy(roomId, server, type, query?.id);
   const accountScope = scoped ? createHash('sha256').update(getRoomScopedAccount(roomId, server).cookie).digest('hex') : '';
   const sanitizedQuery = {};
   for (const [key, value] of Object.entries(query && typeof query === 'object' ? query : {})) {
@@ -404,6 +416,11 @@ function isNeteaseFakeOuterUrl(rawUrl) {
 
 function isCacheableMetingSnapshot(snapshot, type) {
   if (!snapshot || snapshot.status < 200 || snapshot.status >= 400) return false;
+  if (snapshot.status >= 300 && snapshot.status < 400) {
+    const loc = String(snapshot.location || '').trim();
+    if (!/^https?:\/\//i.test(loc)) return false;
+    if (type === 'url' && isNeteaseFakeOuterUrl(loc)) return false;
+  }
   if (type === 'url' && snapshot.status === 200) {
     const candidate = extractUrlCandidateFromPayload(snapshot.body);
     if (isNoUrlPayload(candidate) || isNeteaseFakeOuterUrl(candidate)) return false;
@@ -607,6 +624,10 @@ async function fetchMetingApiUncached(query, options = {}, timeoutMs = 10000) {
           // 读正文失败时仍按硬失败处理
         }
       }
+      if (response.status === 400) {
+        markSuccess(upstream);
+        return response;
+      }
       if (response.status >= 400) {
         let data;
         try { data = await response.json(); } catch { data = null; }
@@ -642,6 +663,14 @@ async function fetchMetingApiUncached(query, options = {}, timeoutMs = 10000) {
       markSuccess(upstream);
       // VIP/付费歌曲在部分标准 Meting 上游会返回 HTTP 200，但正文为空、null
       // 或空数组。它不是可播放结果，应继续尝试后续上游。
+      if (response.status >= 300 && response.status < 400) {
+        const loc = String(response.headers?.get?.('location') || '').trim();
+        if ((String(query?.type || '').trim().toLowerCase() === 'pic' && !/^https?:\/\//i.test(loc)) || (isUrl && (!/^https?:\/\//i.test(loc) || isNeteaseFakeOuterUrl(loc)))) {
+          markSoftFailure(upstream, '重定向地址无效', query);
+          if (isUrl) emptyUrlResponse = response;
+          continue;
+        }
+      }
       if (isUrl && response.status === 200) {
         try {
           const text = typeof response.clone === 'function' ? await response.clone().text() : await response.text();
@@ -694,7 +723,7 @@ export function invalidateMetingUrlCache(server, id) {
   const normalizedId = String(id || '').trim();
   if (!normalizedId) return 0;
   return METING_RESPONSE_CACHE.deleteWhere((cacheKey) => {
-    const separatorIndex = cacheKey.indexOf('\n');
+    const separatorIndex = cacheKey.lastIndexOf('\n');
     if (separatorIndex < 0) return false;
     try {
       const parsed = JSON.parse(cacheKey.slice(separatorIndex + 1));

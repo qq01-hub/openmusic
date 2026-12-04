@@ -213,7 +213,11 @@ export function optimisticSeekPosition(
 ): PlaybackState {
   const version = clientState.localVersion;
   const now = Date.now();
-  const state = playbackStateFromRoom(roomId, trackId, isPlaying, positionSec, version);
+  const prev = clientState.server;
+  const prevDurationSec = prev && prev.trackId === trackId ? (prev.durationSec ?? 0) : 0;
+  const durationMs = prevDurationSec > 0 ? prevDurationSec * 1000 : 0;
+  const playbackRate = prev?.roomId === roomId ? prev.playbackRate : 1;
+  const state = playbackStateFromRoom(roomId, trackId, isPlaying, positionSec, version, durationMs, playbackRate);
   applyPlaybackState(state, { receivedAt: now, committedAt: now });
   return state;
 }
@@ -228,7 +232,11 @@ export function optimisticSetPlaying(
   const version = clientState.localVersion;
   const now = Date.now();
   const pos = Math.max(0, Number(positionSec) || 0);
-  const state = playbackStateFromRoom(roomId, trackId, isPlaying, pos, version);
+  const prev = clientState.server;
+  const prevDurationSec = prev && prev.trackId === trackId ? (prev.durationSec ?? 0) : 0;
+  const durationMs = prevDurationSec > 0 ? prevDurationSec * 1000 : 0;
+  const playbackRate = prev?.roomId === roomId ? prev.playbackRate : 1;
+  const state = playbackStateFromRoom(roomId, trackId, isPlaying, pos, version, durationMs, playbackRate);
   applyPlaybackState(state, { receivedAt: now, committedAt: now });
   return state;
 }

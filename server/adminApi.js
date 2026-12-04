@@ -769,36 +769,37 @@ export function mountAdminApi(app, {
   async function handleLinuxdoAdminCallback(req, res, state, profile) {
     const ip = getClientIp?.(req) || req.ip || '';
     const entryPath = getAdminEntryPath();
-    const fail = (reason) => res.redirect(`${entryPath}?linuxdo=${reason}`);
+    const redirectEntry = (reason) => res.redirect(`${entryPath}?linuxdo=${reason}`);
+    const failPublic = () => res.redirect('/');
 
     if (state.purpose === 'admin-bind') {
       // 跳转期间会话可能已过期，绑定前二次核验管理员身份
-      if (!isAdminEnabled() || !verifySession(req)) return fail('expired');
+      if (!isAdminEnabled() || !verifySession(req)) return failPublic();
       const result = await bindAdminLinuxdo(profile);
-      if (!result.success) return fail('error');
+      if (!result.success) return redirectEntry('error');
       audit('linuxdo_bind', { linuxdoUsername: profile.username }, ip);
-      return fail('bound');
+      return redirectEntry('bound');
     }
 
     // admin-login：走和密码登录同样的节流，避免被用来穷举/高频探测
     const block = getLoginBlock(ip);
     if (block.blocked) {
       res.setHeader('Retry-After', String(block.retryAfterSec));
-      return fail('locked');
+      return failPublic();
     }
     noteLoginAttempt(ip);
 
     if (!isAdminEnabled() || !isLinuxdoIdBoundToAdmin(profile.id)) {
       noteLoginFailure(ip);
       audit('login_fail', { via: 'linuxdo', linuxdoUsername: profile.username }, ip);
-      return fail('denied');
+      return failPublic();
     }
 
     noteLoginSuccess(ip);
     const { sid } = createSession();
     setAdminSessionCookie(res, sid);
     audit('login_ok', { via: 'linuxdo', linuxdoUsername: profile.username }, ip);
-    return fail('login_ok');
+    return redirectEntry('login_ok');
   }
 
   app.post('/api/admin/linuxdo/unbind', requireAdminOrigin, requireAdmin, async (req, res) => {
@@ -833,34 +834,35 @@ export function mountAdminApi(app, {
   async function handleGithubAdminCallback(req, res, state, profile) {
     const ip = getClientIp?.(req) || req.ip || '';
     const entryPath = getAdminEntryPath();
-    const fail = (reason) => res.redirect(`${entryPath}?github=${reason}`);
+    const redirectEntry = (reason) => res.redirect(`${entryPath}?github=${reason}`);
+    const failPublic = () => res.redirect('/');
 
     if (state.purpose === 'admin-bind') {
-      if (!isAdminEnabled() || !verifySession(req)) return fail('expired');
+      if (!isAdminEnabled() || !verifySession(req)) return failPublic();
       const result = await bindAdminGithub(profile);
-      if (!result.success) return fail('error');
+      if (!result.success) return redirectEntry('error');
       audit('github_bind', { githubUsername: profile.username }, ip);
-      return fail('bound');
+      return redirectEntry('bound');
     }
 
     const block = getLoginBlock(ip);
     if (block.blocked) {
       res.setHeader('Retry-After', String(block.retryAfterSec));
-      return fail('locked');
+      return failPublic();
     }
     noteLoginAttempt(ip);
 
     if (!isAdminEnabled() || !isGithubIdBoundToAdmin(profile.id)) {
       noteLoginFailure(ip);
       audit('login_fail', { via: 'github', githubUsername: profile.username }, ip);
-      return fail('denied');
+      return failPublic();
     }
 
     noteLoginSuccess(ip);
     const { sid } = createSession();
     setAdminSessionCookie(res, sid);
     audit('login_ok', { via: 'github', githubUsername: profile.username }, ip);
-    return fail('login_ok');
+    return redirectEntry('login_ok');
   }
 
   app.post('/api/admin/github/unbind', requireAdminOrigin, requireAdmin, async (req, res) => {

@@ -1,6 +1,6 @@
 import type { SearchResult } from '../types';
 import { getSongUrlInfo, songKey } from '../api/music';
-import { resolveQishuiLocalPlaybackUrl, isQishuiLocalPlaybackUrl } from './qishuiLocalPlayback';
+import { resolveQishuiLocalPlaybackUrl, isQishuiLocalPlaybackUrl, retainActivePlaybackUrl } from './qishuiLocalPlayback';
 import { applyIndependentAudioVolume, getSharedAudio } from './audioElement';
 import { getAudioController } from './audioController';
 import { configureInlineAudio, isIOS } from './audioUnlock';
@@ -233,6 +233,7 @@ export async function toggleSongPreview(song: SearchResult, owner: SongPreviewOw
       ? async () => {
         const local = await resolveQishuiLocalPlaybackUrl(sourceUrl, previewAbort.signal);
         if (local.status !== 'ok') throw new Error('汽水试听解密失败');
+        retainActivePlaybackUrl(local.url);
         return local.url;
       }
       : undefined;

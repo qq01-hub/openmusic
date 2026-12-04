@@ -904,12 +904,12 @@ export function createAccountAuthService({
           + `local owner = redis.call('GET', KEYS[2]) `
           + `if owner and owner ~= ARGV[2] then return -2 end `
           + `redis.call('SET', KEYS[2], ARGV[2]) `
-          + `redis.call('SET', KEYS[3], ARGV[2]) `
+          + `redis.call('SET', KEYS[3], ARGV[4]) `
           + `redis.call('SET', KEYS[1], ARGV[3]) `
           + `return 1`,
         {
           keys: [accountKey(id), roomIdentityKey(roomUserId), accountRoomIdentityKey(id)],
-          arguments: [currentRaw, id, JSON.stringify(nextAccount)],
+          arguments: [currentRaw, id, JSON.stringify(nextAccount), roomUserId],
         },
       ));
       if (result === 1) return roomUserId;

@@ -384,7 +384,8 @@ async function restoreAccountMusicToRoom(accountId, room, { ownerUserId } = {}) 
     const ownsRoom = (current) => ownerUserId
       ? current && !current.ownerAccountId && current.creatorId === ownerUserId
       : current?.ownerAccountId === accountId;
-    const ownedIds = new Set([room.id, ...(ownerUserId ? listRoomIds() : await listRoomIdsForAccount(accountId))]);
+    const listedIds = ownerUserId ? listRoomIds() : await listRoomIdsForAccount(accountId);
+    const ownedIds = new Set([room.id, ...(Array.isArray(listedIds) ? listedIds : [])]);
     for (const id of ownedIds) {
       const owned = getRoomInternal(id);
       if (ownsRoom(owned)) await accountMusic.rememberRoom(accountId, owned, { ownerUserId });
@@ -1168,12 +1169,16 @@ function getQishuiSourceSigningKey() {
   return createHmac('sha256', 'openmusic:qishui-source').update(material).digest();
 }
 
-function createQishuiSourceToken(rawUrl, accountId = '') {
+function createQishuiSourceToken(rawUrl, accountId = '', songId = '') {
   if (!accountId) return '';
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', getQishuiSourceSigningKey(), iv);
   cipher.setAAD(Buffer.from('qishui-source:v4:shared'));
-  const body = JSON.stringify({ u: String(rawUrl), e: Date.now() + QISHUI_SOURCE_TOKEN_TTL_MS });
+  const body = JSON.stringify({
+    u: String(rawUrl),
+    s: songId ? String(songId) : '',
+    e: Date.now() + QISHUI_SOURCE_TOKEN_TTL_MS,
+  });
   const encrypted = Buffer.concat([cipher.update(body, 'utf8'), cipher.final()]);
   return `v4.${Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url')}`;
 }
@@ -1897,6 +1902,14 @@ app.get('/api/meting', async (req, res) => {
 
   const query = { ...(req.metingQueryOverride || req.query) };
   const source = String(query.server || '').trim().toLowerCase();
+  if (!['netease', 'tencent', 'kugou', 'qishui'].includes(source)) {
+    return res.status(400).json({ error: '不支持的音乐平台' });
+  }
+  query.server = source;
+  query.type = String(query.type || '').trim().toLowerCase();
+  if (query.format !== undefined) {
+    query.format = String(query.format || '').trim().toLowerCase();
+  }
   const enabled = getRuntimeConfig().musicSourcesEnabled;
   const presence = findUserRoomPresence(identity.userId);
   const hasSharedRoomCredential = Boolean(presence?.roomId && getRoomMusicAccountCookie(presence.roomId, source));
@@ -1952,7 +1965,9 @@ async function resolveQishuiPlaybackSourceUncached(rawUrl, signal) {
   if (!metadataResponse.ok) {
     const body = await metadataResponse.text().catch(() => '');
     if (isMetingNoUrlMessage(body)) throw new Error('no url');
-    throw new Error(`汽水源信息请求失败 (${metadataResponse.status})`);
+    const err = new Error(`汽水源信息请求失败 (${metadataResponse.status})`);
+    err.status = metadataResponse.status;
+    throw err;
   }
 
   const rawMetadata = await metadataResponse.text();
@@ -2009,6 +2024,10 @@ app.get('/api/qishui-source', async (req, res) => {
     return res.json({ url: sourceUrl, auth });
   } catch (error) {
     const message = String(error?.message || error);
+    const status = Number(error?.status || 0);
+    if (status === 403 || status === 404 || isMetingNoUrlMessage(message)) {
+      qishuiPlaybackSourceCache.delete(String(rawUrl || '').trim());
+    }
     if (isMetingNoUrlMessage(message)) {
       return res.status(403).json({ error: 'no url' });
     }
@@ -2145,7 +2164,7 @@ async function handleKugouSearch(req, res) {
       limit: num,
     });
     if (!response.ok) return res.status(response.status).json({ error: '酷狗音乐搜索失败' });
-    return res.json(await response.json());
+    return res.json(normalizeMetingSongIds(await response.json(), 'kugou'));
   } catch (err) {
     console.error('Kugou search error:', err.message);
     res.status(502).json({ error: '酷狗音乐搜索失败' });
@@ -2215,7 +2234,7 @@ async function handleKugouSong(req, res) {
     if (!detail || typeof detail !== 'object') {
       return res.status(404).json({ error: '歌曲不存在或接口未返回可用结果' });
     }
-    return res.json({ id, source: 'kugou', ...detail });
+    return res.json(normalizeMetingSongIds({ id, source: 'kugou', ...detail }, 'kugou'));
   } catch (err) {
     console.error('Kugou song error:', err.message);
     res.status(502).json({ error: '酷狗音乐获取失败' });
@@ -4125,6 +4144,7 @@ app.post('/api/rooms', async (req, res) => {
   const idleOwned = findIdleOwnedRoom({
     creatorId,
     creatorDeviceId: createDeviceId,
+    ownerAccountId: account?.id || null,
   });
   if (idleOwned) {
     const reused = await reuseIdleOwnedRoom(idleOwned.id, { name, password });
@@ -4167,7 +4187,7 @@ app.post('/api/rooms', async (req, res) => {
     appendAdminAudit('room_create_blocked', {
       reason: 'cooldown',
       code,
-      userId: identity.userId,
+      userId: creatorId,
       deviceId: createDeviceId || '',
       retryAfterSec: cooldown.retryAfterSec || 0,
     }, createIp);
@@ -4242,22 +4262,30 @@ app.post('/api/rooms', async (req, res) => {
 app.get('/api/account/rooms', async (req, res) => {
   const account = await requireAccountSession(req, res);
   if (!account) return;
-  const ids = await listRoomIdsForAccount(account.id);
-  const rooms = [];
-  for (const id of ids) {
-    const room = getRoomInternal(id);
-    if (!room || room.ownerAccountId !== account.id) continue;
-    rooms.push({
-      id: room.id,
-      name: room.name,
-      isLocked: Boolean(room.isLocked || room.passwordHash),
-      userCount: room.users?.size || 0,
-      createdAt: Number(room.createdAt) || 0,
-      ownerAccountId: room.ownerAccountId || null,
-    });
+  try {
+    const ids = await listRoomIdsForAccount(account.id);
+    if (!Array.isArray(ids)) {
+      return res.status(503).json({ error: '房间列表暂不可用，请稍后重试', code: 'REDIS_UNAVAILABLE' });
+    }
+    const rooms = [];
+    for (const id of ids) {
+      const room = getRoomInternal(id);
+      if (!room || room.ownerAccountId !== account.id) continue;
+      rooms.push({
+        id: room.id,
+        name: room.name,
+        isLocked: Boolean(room.isLocked || room.passwordHash),
+        userCount: room.users?.size || 0,
+        createdAt: Number(room.createdAt) || 0,
+        ownerAccountId: room.ownerAccountId || null,
+      });
+    }
+    rooms.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+    return res.json({ rooms });
+  } catch (error) {
+    console.error('[Account Rooms] 获取房间列表失败:', error?.message || error);
+    return res.status(503).json({ error: '房间列表暂不可用，请稍后重试', code: 'REDIS_UNAVAILABLE' });
   }
-  rooms.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
-  return res.json({ rooms });
 });
 
 app.post('/api/account/rooms/:id/claim', async (req, res) => {
@@ -5569,6 +5597,7 @@ io.on('connection', (socket) => {
         code,
         stopReconnect: true,
       });
+      unbindSocketAccountSession(socket.id);
       socket.disconnect(true);
       return;
     }
@@ -5702,6 +5731,9 @@ io.on('connection', (socket) => {
         return;
       }
     }
+    if (!socket.connected) return;
+    const myJoinSeq = (socket.data.joinSeq || 0) + 1;
+    socket.data.joinSeq = myJoinSeq;
     const joinedRoom = addUser(id, userId, accountNickname || nickname, {
       readOnly: Boolean(readOnly),
       connectionId: socket.id,
@@ -5716,6 +5748,10 @@ io.on('connection', (socket) => {
     }
     if (joinedRoom.error) {
       callback?.({ success: false, error: joinedRoom.error });
+      return;
+    }
+    if (!socket.connected) {
+      removeUser(id, userId, socket.id);
       return;
     }
 
@@ -5734,6 +5770,13 @@ io.on('connection', (socket) => {
       await riskControl.recordNickname(socket.data.accountId, getRoomInternal(id)?.users.get(userId)?.nickname || '');
     } catch {
       incrementMetric('risk_storage_error_total', { operation: 'room_visit' });
+    }
+    if (!socket.connected || socket.data.joinSeq !== myJoinSeq) {
+      socketToRoom.delete(socket.id);
+      socketToUserId.delete(socket.id);
+      socket.leave(id);
+      removeUser(id, userId, socket.id);
+      return;
     }
 
     const welcomeMessage = muteJoinAnnouncements ? null : postMemberWelcomeMessage(id, userId);
@@ -7731,6 +7774,7 @@ io.on('connection', (socket) => {
 
   socket.on('report_track_duration', async (payload, callback) => {
     const { queueId, durationMs } = socketPayload(payload);
+    if (rejectReadOnly(socket, callback)) return;
     if (rejectRateLimited(socket, limitSocketAction, 'report_track_duration', callback)) return;
 
     const roomId = socketToRoom.get(socket.id);

@@ -415,10 +415,71 @@ async function applyCachedOwnerRoomConfigAfterJoin(room: RoomState, socketId?: s
   cacheCurrentOwnerRoomConfig(latestRoom || useRoomStore.getState().room || room, { force: true });
 }
 
+function resetClientPlaybackAndSyncState() {
+  resetPlaybackScheduling();
+  resetPlaybackStateCache();
+  resetSyncStateMachine();
+  resetPhaseSync();
+  resetDriftController();
+  resetDriftHistogram();
+  useAudioStore.getState().setPlaybackVersion(0);
+}
+
+function cleanupRoomRuntimeSession() {
+  joinGeneration += 1;
+  lastJoinSession = null;
+  lastTvJoinSession = null;
+  activeJoinMode = null;
+  clearReconnectSchedule();
+  reconnectAttempt = 0;
+  useRoomStore.getState().setReconnecting(false);
+  useChatStore.getState().clear();
+  useChatSystemToastStore.getState().clear();
+  useSongHistoryStore.getState().clear();
+  resetChatCardPlayback();
+  resetSongPreview();
+  stopSharedAudio();
+  resetSyncStateMachine();
+  resetPhaseSync();
+  resetDriftController();
+  resetPlaybackScheduling();
+  resetDriftHistogram();
+  resetPlaybackStateCache();
+  useAudioStore.getState().setPlaybackVersion(0);
+  useAudioStore.getState().setTrackLoading(false);
+  useAudioStore.getState().setNeedsAudioUnlock(false);
+  useAudioStore.getState().setSmoothPlaybackTime(0);
+  useRoomStore.getState().resetSession();
+}
+function isExplicitAccountDenial(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { status?: number; code?: string };
+  if (e.status === 401) return true;
+  return (
+    e.code === 'ACCOUNT_AUTH_REQUIRED' ||
+    e.code === 'ACCOUNT_DEVICE_PROOF_REQUIRED' ||
+    e.code === 'ACCOUNT_DEVICE_REVOKED' ||
+    e.code === 'ACCOUNT_DISABLED'
+  );
+}
+
+function handleAccountAuthInvalidated(disconnectSocket = true) {
+  cleanupRoomRuntimeSession();
+  resetSessionBootstrap();
+  window.dispatchEvent(new Event('openmusic:account-auth-required'));
+  if (disconnectSocket) {
+    getSocket().disconnect();
+  }
+}
+
 function applyJoinResponse(session: JoinSession, res: JoinAckResponse) {
   if (!res.success || !res.room) return;
 
   const room = res.roomAi ? { ...res.room, roomAi: res.roomAi } : res.room;
+  const prevRoom = useRoomStore.getState().room;
+  const currentVersion = useAudioStore.getState().playbackVersion;
+  const isCrossRoom = !prevRoom || prevRoom.id !== room.id;
+  const isVersionRolledBack = Boolean(res.playbackState && res.playbackState.version < currentVersion);
 
   // 先写入身份，再应用房间快照（角色只从 room 字段推导，不读 ACK 特权布尔）
   if (res.socketId) {
@@ -426,8 +487,14 @@ function applyJoinResponse(session: JoinSession, res: JoinAckResponse) {
     useRoomStore.getState().setConnectionInfo(res.socketId, connectionId);
   }
 
+  // 仅在切房或服务端重启导致版本号回退时清空同步版本号与待处理快照；同房单调重连保留 clientState.server 以检测断线期远端 seek。
+  if (isCrossRoom || isVersionRolledBack) {
+    resetClientPlaybackAndSyncState();
+  }
   applyRoomSnapshot(room, true);
-  applyJoinSnapshot(room, res.playbackState);
+  if (res.playbackState || isCrossRoom || isVersionRolledBack) {
+    applyJoinSnapshot(room, res.playbackState);
+  }
   applyJoinExtras(room, { messages: res.messages, chatHasMore: res.chatHasMore });
 
   // 进房优先注入房间已分享的当前曲链接，再预取（命中缓存则免打上游）
@@ -615,23 +682,24 @@ async function attemptRoomRejoin(trigger: string) {
   if (rejoinInFlight) return;
 
   rejoinInFlight = true;
+  const generation = joinGeneration;
   useRoomStore.getState().setReconnecting(true);
   debugLog('room_rejoin_attempt', debugLine({ trigger, roomId: session.roomId, attempt: reconnectAttempt }));
 
   try {
     if (accountSessionNeedsRecovery || !await ensureFreshAccountAccess()) {
       const account = await fetchAccountSession();
+      if (generation !== joinGeneration) return;
       accountSessionNeedsRecovery = false;
       if (!account && !hasAnonymousAccess()) {
-        useRoomStore.getState().resetSession();
-        useRoomStore.getState().setReconnecting(false);
-        clearReconnectSchedule();
-        window.dispatchEvent(new Event('openmusic:account-auth-required'));
+        handleAccountAuthInvalidated(true);
         return;
       }
     }
+    if (generation !== joinGeneration) return;
     resetSessionBootstrap();
     await requireSessionBootstrap(true);
+    if (generation !== joinGeneration) return;
 
     let s = getSocket();
     if (!s.connected) {
@@ -639,12 +707,16 @@ async function attemptRoomRejoin(trigger: string) {
       if (!s.active) s.connect();
       await waitForSocketConnect(s);
     }
+    if (generation !== joinGeneration) return;
 
     let res = await emitJoinRoom(s, session);
+    if (generation !== joinGeneration) return;
 
     if (!res.success && res.needsSession && !session.readOnly) {
       s = await reconnectSocketSession(true);
+      if (generation !== joinGeneration) return;
       res = await emitJoinRoom(s, session);
+      if (generation !== joinGeneration) return;
     }
 
     if (res.success && res.room) {
@@ -665,6 +737,7 @@ async function attemptRoomRejoin(trigger: string) {
       return;
     }
 
+    if (generation !== joinGeneration) return;
     if (isPermanentRejoinError(res.error)) {
       useRoomStore.getState().setReconnecting(false);
       clearReconnectSchedule();
@@ -673,24 +746,9 @@ async function attemptRoomRejoin(trigger: string) {
 
     scheduleRoomRejoin('join_failed');
   } catch (err) {
-    const errorCode = err && typeof err === 'object' ? (err as { code?: string }).code : '';
-    if (errorCode === 'ACCOUNT_AUTH_REQUIRED' || isSessionBootstrapLoginRequired()) {
-      try {
-        const recovered = await fetchAccountSession();
-        if (recovered || hasAnonymousAccess()) {
-          resetSessionBootstrap();
-          scheduleRoomRejoin('session_recovered');
-          return;
-        }
-      } catch {
-        accountSessionNeedsRecovery = true;
-        scheduleRoomRejoin('session_recovery_pending');
-        return;
-      }
-      useRoomStore.getState().resetSession();
-      useRoomStore.getState().setReconnecting(false);
-      clearReconnectSchedule();
-      window.dispatchEvent(new Event('openmusic:account-auth-required'));
+    if (generation !== joinGeneration) return;
+    if (isExplicitAccountDenial(err) || isSessionBootstrapLoginRequired()) {
+      handleAccountAuthInvalidated(true);
       return;
     }
     debugLog('room_rejoin_error', debugLine({
@@ -942,29 +1000,7 @@ export function useSocket() {
     };
 
     const onKicked = ({ message, stopReconnect }: { message?: string; stopReconnect?: boolean }) => {
-      joinGeneration += 1;
-      lastJoinSession = null;
-      lastTvJoinSession = null;
-      activeJoinMode = null;
-      clearReconnectSchedule();
-      reconnectAttempt = 0;
-      useChatStore.getState().clear();
-      useChatSystemToastStore.getState().clear();
-      useSongHistoryStore.getState().clear();
-      resetChatCardPlayback();
-      resetSongPreview();
-      stopSharedAudio();
-      resetSyncStateMachine();
-      resetPhaseSync();
-      resetDriftController();
-      resetPlaybackScheduling();
-      resetDriftHistogram();
-      resetPlaybackStateCache();
-      useAudioStore.getState().setPlaybackVersion(0);
-      useAudioStore.getState().setTrackLoading(false);
-      useAudioStore.getState().setNeedsAudioUnlock(false);
-      useAudioStore.getState().setSmoothPlaybackTime(0);
-      resetSession();
+      cleanupRoomRuntimeSession();
       // 全站封禁等场景：彻底停掉自动重连，避免每 10 秒刷进房
       if (stopReconnect) {
         try {
@@ -1056,19 +1092,21 @@ export function useSocket() {
               await refreshSocketSession();
               return;
             }
-          } catch {
+          } catch (err) {
+            if (isExplicitAccountDenial(err)) {
+              handleAccountAuthInvalidated(true);
+              return;
+            }
             scheduleRoomRejoin('session_refresh_failed');
             return;
           }
-          resetSession();
-          resetSessionBootstrap();
-          window.dispatchEvent(new Event('openmusic:account-auth-required'));
+          handleAccountAuthInvalidated(true);
         }).finally(() => { accountSessionRecovery = null; });
         return;
       }
       accountSessionNeedsRecovery = false;
       // HTTP 响应会更新或清除 Cookie；稍后重连以新的会话握手，不能复用旧连接身份。
-      resetSession();
+      cleanupRoomRuntimeSession();
       resetSessionBootstrap();
       window.dispatchEvent(new Event('openmusic:account-auth-required'));
       s.disconnect();
@@ -1109,14 +1147,18 @@ export function useSocket() {
       if (code === 'ACCOUNT_DEVICE_CLOCK_SKEW' || code === 'ACCOUNT_DEVICE_SESSION_MISMATCH'
         || code === 'ACCOUNT_DEVICE_PROOF_REPLAY' || code === 'ACCOUNT_DEVICE_PROOF_REQUIRED') {
         void (async () => {
+          let shouldSchedule = true;
           try {
             if (code === 'ACCOUNT_DEVICE_CLOCK_SKEW') await syncDeviceClockFromServer();
             if (code === 'ACCOUNT_DEVICE_SESSION_MISMATCH') await syncDeviceSessionFromServer();
             if (code === 'ACCOUNT_DEVICE_PROOF_REQUIRED' && !await reloadDeviceKeysIfChanged()) {
-              window.dispatchEvent(new Event('openmusic:account-auth-required'));
+              shouldSchedule = false;
+              handleAccountAuthInvalidated(true);
             }
           } finally {
-            scheduleRoomRejoin('device_session_recovery');
+            if (shouldSchedule) {
+              scheduleRoomRejoin('device_session_recovery');
+            }
           }
         })().catch(() => undefined);
         return;
@@ -1136,7 +1178,9 @@ export function useSocket() {
       }
       if (code === 'ACCOUNT_IDENTITY_MISMATCH') {
         s.disconnect();
+        clearReconnectSchedule();
         window.dispatchEvent(new Event('openmusic:account-auth-required'));
+        return;
       }
       debugLog('socket_connect_error', debugLine({ message: err?.message }));
       const { mySocketId } = useRoomStore.getState();
@@ -1251,29 +1295,7 @@ export function useSocket() {
 
 
   const leaveRoom = useCallback((): Promise<void> => {
-    joinGeneration += 1;
-    lastJoinSession = null;
-    lastTvJoinSession = null;
-    activeJoinMode = null;
-    clearReconnectSchedule();
-    reconnectAttempt = 0;
-    useRoomStore.getState().setReconnecting(false);
-    useChatStore.getState().clear();
-    useChatSystemToastStore.getState().clear();
-    useSongHistoryStore.getState().clear();
-    resetChatCardPlayback();
-    resetSongPreview();
-    stopSharedAudio();
-    resetSyncStateMachine();
-    resetPhaseSync();
-    resetDriftController();
-    resetPlaybackScheduling();
-    resetPlaybackStateCache();
-    useAudioStore.getState().setPlaybackVersion(0);
-    useAudioStore.getState().setTrackLoading(false);
-    useAudioStore.getState().setNeedsAudioUnlock(false);
-    useAudioStore.getState().setSmoothPlaybackTime(0);
-    resetSession();
+    cleanupRoomRuntimeSession();
 
     const s = getSocket();
     setDebugSocketProvider(() => ({

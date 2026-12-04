@@ -57,6 +57,19 @@ export function createWechatUinStore({ redis, enabled } = {}) {
       throw error;
     }
 
+    const previousRaw = await client.get(profileKey(id, rid));
+    if (previousRaw) {
+      try {
+        const previousProfile = JSON.parse(previousRaw);
+        const oldUin = normalizeWechatUin(previousProfile?.wechatUin);
+        if (oldUin && oldUin !== uin) {
+          await client.del(bindKey(oldUin, rid));
+        }
+      } catch {
+        // ignore invalid legacy profile
+      }
+    }
+
     const record = { wechatUin: uin, roomId: rid, boundAt: Date.now() };
     await client.set(key, id);
     await client.set(profileKey(id, rid), JSON.stringify(record));

@@ -943,20 +943,22 @@ async function getOrCreateSharedAudioEntry(rawUrl, fetchWithTimeout, options = {
   const now = Date.now();
   const cached = sharedAudioCache.get(key);
   if (cached) {
-    if (!cached.failed && !cached.evicted && cached.expiresAt > now) {
+    if (!cached.failed && !cached.evicted && cached.fd !== null && cached.expiresAt > now) {
       cached.lastAccessedAt = now;
       cached.expiresAt = now + SHARED_AUDIO_TTL_MS;
+      if (options.acquireReader === true) cached.activeReaders += 1;
       sharedAudioCache.delete(key);
       sharedAudioCache.set(key, cached);
       return { entry: cached, fallbackResponse: null };
     }
-    if (cached.activeReaders <= 0) removeSharedAudioEntry(key);
+    removeSharedAudioEntry(key);
   }
 
   const inflight = sharedAudioInflight.get(key);
   if (inflight) {
     const sharedEntry = await inflight;
-    if (sharedEntry && !sharedEntry.failed) {
+    if (sharedEntry && !sharedEntry.failed && !sharedEntry.evicted && sharedEntry.fd !== null) {
+      if (options.acquireReader === true) sharedEntry.activeReaders += 1;
       return { entry: sharedEntry, fallbackResponse: null };
     }
   }
@@ -1045,10 +1047,11 @@ async function getOrCreateSharedAudioEntry(rawUrl, fetchWithTimeout, options = {
       evicted: false,
       error: null,
       waiters: new Set(),
-      activeReaders: 0,
+      activeReaders: options.acquireReader === true ? 1 : 0,
       lastAccessedAt: Date.now(),
       expiresAt: Date.now() + SHARED_AUDIO_TTL_MS,
     };
+    if (sharedAudioCache.has(key)) removeSharedAudioEntry(key);
     sharedAudioCache.set(key, entry);
     pumpSharedAudioStream(entry, response);
     resolveInflight(entry);
@@ -1160,7 +1163,9 @@ async function serveFromSharedAudioEntry(entry, res, options = {}) {
     }
   };
   res.once('close', onClose);
-  entry.activeReaders += 1;
+  if (options.acquireReader !== true) {
+    entry.activeReaders += 1;
+  }
 
   try {
     let cursor = start;
@@ -1217,7 +1222,9 @@ async function serveFromSharedAudioEntry(entry, res, options = {}) {
     }
     return !clientClosed;
   } finally {
-    releaseSharedAudioReader(entry);
+    if (options.acquireReader !== true) {
+      releaseSharedAudioReader(entry);
+    }
     if (wakeReader) entry.waiters.delete(wakeReader);
     res.off('close', onClose);
   }
@@ -1331,14 +1338,27 @@ async function serveConnectedMedia(rawUrl, res, fetchWithTimeout, options) {
   try {
   let prefetchedFallbackResponse = null;
   if (!isLikelyImageMediaUrl(fetchUrl, options)) {
+    const existingForHead = method === 'HEAD' ? sharedAudioCache.get(sharedAudioCacheKey(fetchUrl)) : null;
+    const canServeFromCache = method !== 'HEAD' || (
+      existingForHead && !existingForHead.failed && !existingForHead.evicted && existingForHead.fd !== null && existingForHead.expiresAt > Date.now()
+    );
+    if (canServeFromCache) {
+    let acquiredEntry = null;
     try {
-      const shared = await getOrCreateSharedAudioEntry(fetchUrl, fetchWithTimeout, options);
+      const shared = await getOrCreateSharedAudioEntry(fetchUrl, fetchWithTimeout, {
+        ...options,
+        acquireReader: true,
+      });
+      acquiredEntry = shared?.entry || null;
       if (options.signal.aborted) {
         if (shared?.fallbackResponse) await cancelMediaBody(shared.fallbackResponse);
         return false;
       }
       if (shared?.entry) {
-        const served = await serveFromSharedAudioEntry(shared.entry, res, options);
+        const served = await serveFromSharedAudioEntry(shared.entry, res, {
+          ...options,
+          acquireReader: true,
+        });
         if (served !== null) return served;
       } else if (shared?.fallbackResponse) {
         if (!range) {
@@ -1351,6 +1371,11 @@ async function serveConnectedMedia(rawUrl, res, fetchWithTimeout, options) {
       if (options.signal.aborted) return false;
       respondMediaProxyFailure(res, err);
       return false;
+    } finally {
+      if (acquiredEntry) {
+        releaseSharedAudioReader(acquiredEntry);
+      }
+    }
     }
   }
 

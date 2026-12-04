@@ -132,6 +132,10 @@ export function validateChatImageForRoom(roomId, imageUrl, imageKey) {
   if (!key.startsWith(expectedPrefix)) {
     return { error: '无效的图片' };
   }
+  const relative = key.slice(expectedPrefix.length);
+  if (!/^[A-Za-z0-9._-]+$/.test(relative) || relative.includes('..') || relative.includes('/')) {
+    return { error: '无效的图片' };
+  }
 
   if (url !== buildChatImageUrl(key)) {
     return { error: '无效的图片地址' };

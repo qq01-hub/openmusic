@@ -5,8 +5,18 @@
 export function createMetingResponseCache({ ttlMs = 30_000, maxEntries = 2048, shouldCache = () => true } = {}) {
   const values = new Map();
   const inflight = new Map();
+  const keyEpochs = new Map();
+  let globalEpoch = 0;
   let lastSweepAt = 0;
   const sweepIntervalMs = Math.max(5_000, Math.min(30_000, Math.floor(ttlMs / 2) || 5_000));
+
+  function bumpKeyEpoch(cacheKey) {
+    keyEpochs.set(cacheKey, (keyEpochs.get(cacheKey) || 0) + 1);
+    if (keyEpochs.size > maxEntries * 2) {
+      const oldest = keyEpochs.keys().next().value;
+      if (oldest !== undefined) keyEpochs.delete(oldest);
+    }
+  }
 
   function prune(now = Date.now(), forceSweep = false) {
     if (forceSweep || (values.size >= maxEntries && now - lastSweepAt >= sweepIntervalMs)) {
@@ -36,11 +46,14 @@ export function createMetingResponseCache({ ttlMs = 30_000, maxEntries = 2048, s
     const pending = inflight.get(cacheKey);
     if (pending) return pending;
 
+    const startGlobalEpoch = globalEpoch;
+    const startKeyEpoch = keyEpochs.get(cacheKey) || 0;
     const request = Promise.resolve()
       .then(loader)
       .then((value) => {
         const effectiveTtlMs = Math.max(0, Number(requestedTtlMs) || 0);
-        if (effectiveTtlMs > 0 && shouldCache(value)) {
+        const unchanged = globalEpoch === startGlobalEpoch && (keyEpochs.get(cacheKey) || 0) === startKeyEpoch;
+        if (unchanged && effectiveTtlMs > 0 && shouldCache(value)) {
           values.delete(cacheKey);
           values.set(cacheKey, { value, expiresAt: Date.now() + effectiveTtlMs });
           prune();
@@ -48,7 +61,9 @@ export function createMetingResponseCache({ ttlMs = 30_000, maxEntries = 2048, s
         return value;
       })
       .finally(() => {
-        inflight.delete(cacheKey);
+        if (inflight.get(cacheKey) === request) {
+          inflight.delete(cacheKey);
+        }
       });
     inflight.set(cacheKey, request);
     return request;
@@ -58,6 +73,8 @@ export function createMetingResponseCache({ ttlMs = 30_000, maxEntries = 2048, s
     get,
     set(key, value, requestedTtlMs = ttlMs) {
       const cacheKey = String(key);
+      bumpKeyEpoch(cacheKey);
+      inflight.delete(cacheKey);
       const effectiveTtlMs = Math.max(0, Number(requestedTtlMs) || 0);
       if (effectiveTtlMs <= 0 || !shouldCache(value)) {
         values.delete(cacheKey);
@@ -70,6 +87,7 @@ export function createMetingResponseCache({ ttlMs = 30_000, maxEntries = 2048, s
     },
     delete(key) {
       const cacheKey = String(key);
+      bumpKeyEpoch(cacheKey);
       inflight.delete(cacheKey);
       return values.delete(cacheKey);
     },
@@ -78,18 +96,22 @@ export function createMetingResponseCache({ ttlMs = 30_000, maxEntries = 2048, s
       let removed = 0;
       for (const key of [...values.keys()]) {
         if (predicate(key)) {
+          bumpKeyEpoch(key);
           values.delete(key);
           removed += 1;
         }
       }
       for (const key of [...inflight.keys()]) {
         if (predicate(key)) {
+          bumpKeyEpoch(key);
           inflight.delete(key);
         }
       }
       return removed;
     },
     clear() {
+      globalEpoch += 1;
+      keyEpochs.clear();
       values.clear();
       inflight.clear();
       lastSweepAt = 0;

@@ -35,6 +35,7 @@ import {
   restoreRoomAiUserStateFromStorage,
   setRoomAiUserStatePersistHook,
 } from "./roomAiUserState.js";
+import { isAllowedMediaHostname, isBlockedMediaHostname } from "./mediaProxy.js";
 import { runWithMetingRequestContext } from "./metingUpstream.js";
 import { recordSongPlay } from "./songHotRank.js";
 import {
@@ -755,6 +756,7 @@ function destroyRoomNow(roomId) {
   cancelRoomDestroy(room);
   clearAllPendingLeaveClears(room);
   clearSkipRequestExpiryTimersForRoom(id);
+  pendingPersistRooms.delete(id);
   cancelQueuedRoomSave(id);
   rooms.delete(id);
   invalidateRoomsListCache();
@@ -1067,6 +1069,7 @@ function restoreRoomFromStorage(data) {
   room.forbiddenWords = restoreForbiddenWords(data.forbiddenWords);
   room.memberTiers = restoreMemberTiersFromStorage(data.memberTiers);
   room.memberSettings = normalizeMemberSettings(data.memberSettings);
+  room.adminSelfManageMemberTierEnabled = Boolean(data.adminSelfManageMemberTierEnabled);
   room.createdAt = data.createdAt ?? Date.now();
   room.lastJoinedAt = Number(data.lastJoinedAt) || room.createdAt;
   // 重启后 socket 全断，视为此刻变空，以便重连宽限期从启动算起（勿用陈旧 lastJoinedAt）
@@ -1100,6 +1103,7 @@ function flushPendingPersists() {
   let processed = 0;
   for (const [id, room] of pendingPersistRooms) {
     pendingPersistRooms.delete(id);
+    if (rooms.get(id) !== room) continue;
     queueSaveRoomToStorage(snapshotRoomForStorage(room));
     processed += 1;
     if (processed >= PERSIST_FLUSH_CHUNK) break;
@@ -1113,7 +1117,7 @@ function flushPendingPersists() {
 }
 
 function persistRoom(room) {
-  if (!room) return;
+  if (!room || rooms.get(room.id) !== room) return;
   pendingPersistRooms.set(room.id, room);
   if (!persistFlushScheduled) {
     persistFlushScheduled = true;
@@ -1124,7 +1128,11 @@ function persistRoom(room) {
 /** 优雅退出前：把内存中待写房间全部同步刷进 Redis */
 export async function flushAllPendingRoomPersists() {
   persistFlushScheduled = false;
-  for (const room of pendingPersistRooms.values()) queueSaveRoomToStorage(snapshotRoomForStorage(room));
+  for (const room of pendingPersistRooms.values()) {
+    if (rooms.get(room.id) === room) {
+      queueSaveRoomToStorage(snapshotRoomForStorage(room));
+    }
+  }
   pendingPersistRooms.clear();
   await flushRoomStorageWrites();
 }
@@ -1310,6 +1318,51 @@ function clearSharedPlaybackMedia(room) {
   room.sharedMediaAt = 0;
 }
 
+const SHARED_MEDIA_TTL_MS = 8 * 60 * 1000;
+
+function isAllowedSharedPlaybackMediaUrl(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!url || url.startsWith("//")) return false;
+  if (url.startsWith("/")) {
+    if (url.startsWith("/api/media-proxy?")) {
+      try {
+        const parsed = new URL(url, "https://openmusic.local");
+        const target = parsed.searchParams.get("url") || "";
+        const targetUrl = new URL(target);
+        if (targetUrl.protocol !== "https:" && targetUrl.protocol !== "http:") return false;
+        return !isBlockedMediaHostname(targetUrl.hostname) && isAllowedMediaHostname(targetUrl.hostname);
+      } catch {
+        return false;
+      }
+    }
+    if (url.startsWith("/api/meting?")) {
+      try {
+        const parsed = new URL(url, "https://openmusic.local");
+        return String(parsed.searchParams.get("type") || "").toLowerCase() === "url"
+          && Boolean(parsed.searchParams.get("id"));
+      } catch {
+        return false;
+      }
+    }
+    if (url.startsWith("/api/qishui-source?")) {
+      try {
+        const parsed = new URL(url, "https://openmusic.local");
+        return Boolean(parsed.searchParams.get("t"));
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    return !isBlockedMediaHostname(parsed.hostname) && isAllowedMediaHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 成员取链成功后上报，供后续进房者直接播，免重复打上游。
  * @returns {{ updated: boolean, roomId?: string, media?: object, error?: string }}
@@ -1323,12 +1376,14 @@ export function setSharedPlaybackMedia(roomId, payload = {}) {
   if (!room.current || room.current.queueId !== trackId) {
     return { error: "非当前曲，已忽略" };
   }
-  if (!/^https?:\/\//i.test(url) && !url.startsWith("/api/")) {
+  if (!isAllowedSharedPlaybackMediaUrl(url)) {
     return { error: "非法播放地址" };
   }
-  // 先到先得：当前曲已有共享链则不再覆盖，避免多人上报互相踩
+  // 先到先得：当前曲已有未过期的共享链则不再覆盖
+  const sharedFresh = room.sharedMediaAt > 0 && (Date.now() - room.sharedMediaAt) < SHARED_MEDIA_TTL_MS;
   if (
-    room.sharedMediaTrackId === trackId
+    sharedFresh
+    && room.sharedMediaTrackId === trackId
     && typeof room.sharedMediaUrl === "string"
     && room.sharedMediaUrl.trim()
   ) {
@@ -2334,7 +2389,13 @@ export async function createRoom({ name, password, creatorId, creatorDeviceId, c
   return serializeRoom(room);
 }
 
-function roomOwnedBy({ room, creatorId, creatorDeviceId }) {
+function roomOwnedBy({ room, creatorId, creatorDeviceId, ownerAccountId }) {
+  const aid = String(ownerAccountId || "").trim();
+  if (room.ownerAccountId) {
+    if (aid && room.ownerAccountId === aid) return true;
+    const uid = sanitizeCreatorId(creatorId);
+    return Boolean(uid && room.creatorId === uid);
+  }
   const uid = sanitizeCreatorId(creatorId);
   const did = sanitizeCreatorId(creatorDeviceId);
   if (!uid && !did) return false;
@@ -2346,11 +2407,11 @@ function roomOwnedBy({ room, creatorId, creatorDeviceId }) {
 /**
  * 统计该身份当前仍存在的自建房间数（含有人/有曲的房间；不含常驻保护房）。
  */
-export function countOwnedRooms({ creatorId, creatorDeviceId } = {}) {
+export function countOwnedRooms({ creatorId, creatorDeviceId, ownerAccountId } = {}) {
   let count = 0;
   for (const room of rooms.values()) {
     if (protectedRoomIds.has(room.id)) continue;
-    if (!roomOwnedBy({ room, creatorId, creatorDeviceId })) continue;
+    if (!roomOwnedBy({ room, creatorId, creatorDeviceId, ownerAccountId })) continue;
     count += 1;
   }
   return count;
@@ -2361,17 +2422,18 @@ export function countOwnedRooms({ creatorId, creatorDeviceId } = {}) {
  * 无人即可复用；残留当前曲/队列在 reuseIdleOwnedRoom 时清空。
  * 仅按 userId / deviceId 匹配。
  */
-export function findIdleOwnedRoom({ creatorId, creatorDeviceId } = {}) {
+export function findIdleOwnedRoom({ creatorId, creatorDeviceId, ownerAccountId } = {}) {
   const uid = sanitizeCreatorId(creatorId);
   const did = sanitizeCreatorId(creatorDeviceId);
-  if (!uid && !did) return null;
+  const aid = String(ownerAccountId || "").trim();
+  if (!uid && !did && !aid) return null;
 
   let best = null;
   for (const room of rooms.values()) {
     if (protectedRoomIds.has(room.id)) continue;
     // 只要有人在就不复用（含自己还在房里）
     if (room.users.size > 0) continue;
-    if (!roomOwnedBy({ room, creatorId: uid, creatorDeviceId: did })) continue;
+    if (!roomOwnedBy({ room, creatorId: uid, creatorDeviceId: did, ownerAccountId: aid })) continue;
     if (!best || (Number(room.createdAt) || 0) > (Number(best.createdAt) || 0)) {
       best = room;
     }
@@ -2809,6 +2871,7 @@ export function adminDestroyRoom(roomId) {
   cancelRoomDestroy(room);
   clearAllPendingLeaveClears(room);
   clearSkipRequestExpiryTimersForRoom(id);
+  pendingPersistRooms.delete(id);
   cancelQueuedRoomSave(id);
   protectedRoomIds.delete(id);
   const redis = getRedisClient();
@@ -3263,6 +3326,8 @@ export async function setRoomPlaylistRoaming(roomId, actorId, payload = {}, conn
   if (!input) return { error: "请粘贴歌单链接" };
   try {
     const imported = await importPlaylistForRoaming(platform, input);
+    if (rooms.get(roomId) !== room) return { error: "房间不存在" };
+    if (!isOwnerConnection(room, actorId, connectionId)) return { error: "仅房主可设置指定歌单" };
     const playlist = normalizePlaylistRoamingEntry({
       id: imported.playlistId || input,
       source: imported.source,
@@ -4801,12 +4866,20 @@ export async function toggleCurrentDislike(roomId, userId) {
   const mode = normalizeDislikeSkipMode(room.dislikeSkipMode);
   const threshold = resolveDislikeSkipThreshold(room);
   const dislikeCount = room.current.dislikedByIds.length;
+  const targetQueueId = room.current.queueId;
   let skipped = false;
   let systemMessage = null;
   if (dislikeCount >= threshold) {
-    await playNext(room, { allowFetchRandom: false, forceAdvance: true });
-    skipped = true;
-    systemMessage = appendSystemChatMessage(room, `踩歌达到人数，已切掉 ${songTitle}`);
+    const advanced = await playNext(room, {
+      allowFetchRandom: false,
+      forceAdvance: true,
+      expectedQueueId: targetQueueId,
+    });
+    if (rooms.get(roomId) !== room) return { error: "房间不存在" };
+    if (advanced !== false) {
+      skipped = true;
+      systemMessage = appendSystemChatMessage(room, `踩歌达到人数，已切掉 ${songTitle}`);
+    }
   }
 
   persistRoom(room);
@@ -5194,7 +5267,7 @@ function takeNextFromQueue(room) {
       seen.add(userId);
       queuedUserIds.push(userId);
     }
-    if (!queuedUserIds.length) return null;
+    if (!queuedUserIds.length) return room.queue.shift() || null;
     room.playbackRequesterOrder = [
       ...room.playbackRequesterOrder,
       ...queuedUserIds.filter((userId) => !room.playbackRequesterOrder.includes(userId)),
@@ -5206,7 +5279,7 @@ function takeNextFromQueue(room) {
       deferOfflineRequesters: room.deferOfflineRequesterSongs !== false,
       queueLikeSortEnabled: room.queueLikeSortEnabled !== false,
     });
-    if (!next) return null;
+    if (!next) return room.queue.shift() || null;
     const index = room.queue.findIndex((item) => item.queueId === next.queueId);
     if (index >= 0) room.queue.splice(index, 1);
     room.lastPlaybackRequesterId = String(next.requestedById || "").trim() || null;
@@ -5251,7 +5324,8 @@ function recycleFinishedSongToQueue(room, finishedSong) {
 }
 
 async function playNextUnlocked(room, options = {}) {
-  const { allowFetchRandom = false, finishedSong = null, forceAdvance = false } = options;
+  const { allowFetchRandom = false, finishedSong = null, forceAdvance = false, expectedQueueId = null } = options;
+  if (expectedQueueId && room.current?.queueId !== expectedQueueId) return false;
   const keywords = getRuntimeConfig().blockedArtistKeywords;
   room.queue = filterSongPayloadByArtist(room.queue, keywords).filter((song) => !isSongBanned(room, song));
   if (isSongArtistBlocked(room.nextRandom, keywords) || isSongBanned(room, room.nextRandom)) room.nextRandom = null;
@@ -5496,6 +5570,7 @@ export async function skipSong(roomId, socketId, connectionId = null, options = 
   // 音源异常必须由服务端探测确认，不能凭主控本机取链失败全屋切歌
   if (reason === "source_error") {
     if (!currentSong) return { error: "当前没有正在播放的歌曲" };
+    clearSharedPlaybackMedia(room);
     const playable = await runWithMetingRequestContext(
       {
         userId: socketId,
@@ -5509,9 +5584,18 @@ export async function skipSong(roomId, socketId, connectionId = null, options = 
     if (playable) {
       return { error: "服务端检测音源正常，未切歌（可能是本机网络问题）" };
     }
+    if (rooms.get(roomId) !== room) return { error: "房间不存在" };
   }
 
-  await playNext(room, { allowFetchRandom: false, forceAdvance: true });
+  const advanced = await playNext(room, {
+    allowFetchRandom: false,
+    forceAdvance: true,
+    expectedQueueId: currentSong.queueId,
+  });
+  if (rooms.get(roomId) !== room) return { error: "房间不存在" };
+  if (advanced === false) {
+    return { error: "歌曲已切换，请勿重复操作" };
+  }
 
   let systemMessage = null;
   if (songTitle) {
@@ -6133,8 +6217,15 @@ export async function approveSkip(roomId, socketId, requestId, connectionId = nu
   if (reqIdx === -1) return { error: "申请不存在" };
 
   clearSkipRequestExpiryTimer(roomId, requestId);
+  const reqItem = room.skipRequests[reqIdx];
   room.skipRequests.splice(reqIdx, 1);
-  await playNext(room, { allowFetchRandom: false, forceAdvance: true });
+  const advanced = await playNext(room, {
+    allowFetchRandom: false,
+    forceAdvance: true,
+    expectedQueueId: reqItem?.queueId || room.current?.queueId || null,
+  });
+  if (rooms.get(roomId) !== room) return { error: "房间不存在" };
+  if (advanced === false) return { error: "歌曲已切换" };
 
   persistRoom(room);
   return lazyRoomResult(room);
@@ -6371,10 +6462,12 @@ export function addChatMessage(roomId, userId, text, options = {}) {
   }
 
   let mentions = Array.isArray(options.mentions) ? options.mentions.slice(0, 10) : [];
-  // 禁止客户端伪造 @AI / bot userId
-  mentions = mentions.filter((entry) => {
-    const id = String(entry?.id || entry?.userId || "").trim();
-    return id && id !== AI_BOT_USER_ID && id !== "system";
+  // 禁止客户端伪造 @AI / bot userId 及注入超大未知字段
+  mentions = mentions.flatMap((entry) => {
+    const id = String(entry?.id || entry?.userId || "").trim().slice(0, 64);
+    if (!id || id === AI_BOT_USER_ID || id === "system") return [];
+    const nickname = String(entry?.nickname || "").trim().slice(0, 32);
+    return [{ id, ...(nickname ? { nickname } : {}) }];
   });
   if (hasMentionAllInText(content)) {
     mentions = buildMentionAllTargets(room, userId);
@@ -6907,7 +7000,8 @@ export function reportTrackDuration(roomId, userId, queueId, durationMs, connect
   }
 
   const ms = Number(durationMs);
-  if (!Number.isFinite(ms) || ms <= 0) return { error: "时长无效" };
+  const MAX_REPORTABLE_DURATION_MS = 6 * 60 * 60 * 1000;
+  if (!Number.isFinite(ms) || ms <= 0 || ms > MAX_REPORTABLE_DURATION_MS) return { error: "时长无效" };
 
   const existing = Number(room.current.duration || 0);
   const isController = isControllerConnection(room, userId, connectionId);

@@ -106,10 +106,10 @@ export async function waitForCurrentTrackReady(
   song: QueueItem,
   timeoutMs = TRACK_READY_TIMEOUT_MS,
 ): Promise<void> {
-  const audio = getSharedAudio();
   const start = Date.now();
 
   while (Date.now() - start < timeoutMs) {
+    const audio = getSharedAudio();
     const loading = useAudioStore.getState().trackLoading;
     const src = audio.currentSrc || audio.src || '';
     const bound = isAudioBoundToQueue(audio, song.queueId);

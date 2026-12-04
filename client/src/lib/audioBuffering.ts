@@ -21,10 +21,23 @@ export function setAudioBufferEndHandler(handler: ((audio: HTMLAudioElement) => 
 }
 
 export function isAudioBuffering(audio: HTMLAudioElement): boolean {
-  if (waitingFlag) return true;
-  return !audio.paused
+  const activelyBuffering = !audio.paused
     && !audio.ended
     && audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
+  if (waitingFlag) {
+    if (!audio.paused && !audio.ended && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+      waitingFlag = false;
+      markBufferingEnd();
+      return false;
+    }
+    return true;
+  }
+  return activelyBuffering;
+}
+
+export function resetAudioBufferingState(): void {
+  waitingFlag = false;
+  resetSyncStateMachine();
 }
 
 export function attachAudioBufferingListeners(audio: HTMLAudioElement): void {
@@ -34,11 +47,15 @@ export function attachAudioBufferingListeners(audio: HTMLAudioElement): void {
   waitingFlag = false;
 
   audio.addEventListener('waiting', onBufferStart);
-  audio.addEventListener('stalled', onBufferStart);
+  audio.addEventListener('stalled', () => {
+    if (!audio.paused && !audio.ended && audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
+      onBufferStart();
+    }
+  });
   audio.addEventListener('playing', () => onBufferEnd(audio));
   audio.addEventListener('canplay', () => {
     if (!audio.paused) onBufferEnd(audio);
   });
 }
 
-export { resetSyncStateMachine as resetPostBufferLock };
+export { resetAudioBufferingState as resetPostBufferLock };

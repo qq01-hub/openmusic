@@ -106,7 +106,19 @@ export async function fetchWithTimeout(
         window.dispatchEvent(new Event('openmusic:account-auth-required'));
         return new Response(JSON.stringify({ code: 'ACCOUNT_AUTH_REQUIRED', error: '请先登录账户' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
       }
-      const fresh = await ensureFreshAccountAccess();
+      let fresh = false;
+      try {
+        fresh = await ensureFreshAccountAccess();
+      } catch (err) {
+        const errObj = err as { status?: number; code?: string };
+        if (errObj?.status === 401 || ['ACCOUNT_AUTH_REQUIRED', 'ACCOUNT_DEVICE_PROOF_REQUIRED', 'ACCOUNT_DEVICE_REVOKED', 'ACCOUNT_DISABLED'].includes(errObj?.code || '')) {
+          setAnonymousAccess(false);
+          invalidateAccountAccess();
+          window.dispatchEvent(new Event('openmusic:account-auth-required'));
+          return new Response(JSON.stringify({ code: errObj?.code || 'ACCOUNT_AUTH_REQUIRED', error: '请先登录账户' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+        }
+        throw err;
+      }
       assertCurrent();
       if (!fresh) {
         window.dispatchEvent(new Event('openmusic:account-auth-required'));
@@ -160,12 +172,27 @@ export async function fetchWithTimeout(
         assertCurrent();
         res = await fetch(retryInput, { ...initFinal, headers: await signedHeaders(), signal: controller.signal });
         assertCurrent();
-      } else if (['ACCOUNT_AUTH_REQUIRED', 'ACCOUNT_SESSION_INVALID', 'ACCOUNT_IDENTITY_MISMATCH'].includes(data.code || '') && await refreshAccountAccess()) {
-        resetSessionBootstrap();
-        await ensureSessionBootstrap();
-        assertCurrent();
-        res = await fetch(retryInput, { ...initFinal, headers: await signedHeaders(), signal: controller.signal });
-        assertCurrent();
+      } else if (['ACCOUNT_AUTH_REQUIRED', 'ACCOUNT_SESSION_INVALID', 'ACCOUNT_IDENTITY_MISMATCH'].includes(data.code || '')) {
+        let refreshed = false;
+        try {
+          refreshed = await refreshAccountAccess();
+        } catch (err) {
+          const errObj = err as { status?: number; code?: string };
+          if (errObj?.status === 401 || ['ACCOUNT_AUTH_REQUIRED', 'ACCOUNT_DEVICE_PROOF_REQUIRED', 'ACCOUNT_DEVICE_REVOKED', 'ACCOUNT_DISABLED'].includes(errObj?.code || '')) {
+            setAnonymousAccess(false);
+            invalidateAccountAccess();
+            window.dispatchEvent(new Event('openmusic:account-auth-required'));
+            return res;
+          }
+          throw err;
+        }
+        if (refreshed) {
+          resetSessionBootstrap();
+          await ensureSessionBootstrap();
+          assertCurrent();
+          res = await fetch(retryInput, { ...initFinal, headers: await signedHeaders(), signal: controller.signal });
+          assertCurrent();
+        }
       }
     }
     if (businessRequest && (res.status === 401 || res.status === 403)) {

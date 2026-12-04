@@ -182,9 +182,13 @@ export function createOAuthProvider(opts) {
 
     // 这个 userId 之前绑定过别的第三方账号也要一并清掉，否则旧账号仍能找回这个身份
     // （换绑后旧账号继续拥有恢复权限，等于换绑形同虚设）
-    const previousProfile = rid ? null : await getProfileForUser(userId);
+    const previousRaw = await client.get(profileKey(userId, rid));
+    let previousProfile = null;
+    if (previousRaw) {
+      try { previousProfile = JSON.parse(previousRaw); } catch { previousProfile = null; }
+    }
     if (previousProfile?.[idField] && previousProfile[idField] !== providerId) {
-      await client.del(bindKey(previousProfile[idField], null));
+      await client.del(bindKey(previousProfile[idField], rid));
     }
 
     const record = {

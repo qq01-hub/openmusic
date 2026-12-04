@@ -287,7 +287,9 @@ if kind == 'image' then
   redis.call('EXPIRE', KEYS[25], 172800)
   local score = tonumber(redis.call('HGET', KEYS[1], 'score') or '0')
   local code = ''
-  if ARGV[21] == '1' and status ~= 'blocked' and redis.call('HGET', KEYS[1], 'humanBypass') ~= '1' and redis.call('HEXISTS', KEYS[1], 'humanPending') == 1 then
+  if status == 'blocked' then
+    code = 'ACCOUNT_RISK_BLOCKED'
+  elseif ARGV[21] == '1' and redis.call('HGET', KEYS[1], 'humanBypass') ~= '1' and redis.call('HEXISTS', KEYS[1], 'humanPending') == 1 then
     code = 'ACCOUNT_HUMAN_CHECK_REQUIRED'
   end
   local minute = tonumber(redis.call('HGET', KEYS[3], 'requests') or '0')

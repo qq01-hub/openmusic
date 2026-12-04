@@ -25,8 +25,40 @@ export function createSocketSessionVerifier({
   const ttl = Math.max(0, Math.min(Number(ttlMs) || 0, MAX_TTL_MS));
   // socketId -> { socket, entry: { sessionKey, accountId, account, verifiedAt } }
   const registry = new Map();
+  let seq = 0;
+  let globalInvalidatedSeq = 0;
+  let socketEvictedSeq = 0;
+  let sessionEvictedSeq = 0;
+  let accountEvictedSeq = 0;
+  const socketInvalidatedSeq = new Map();
+  const sessionInvalidatedSeq = new Map();
+  const accountInvalidatedSeq = new Map();
+
+  function markInvalidated(map, key, eventSeq) {
+    if (!key) return 0;
+    map.delete(key);
+    map.set(key, eventSeq);
+    let evicted = 0;
+    if (map.size > 10000) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) {
+        evicted = map.get(oldest) || 0;
+        map.delete(oldest);
+      }
+    }
+    return evicted;
+  }
+
+  function evictSocketCacheOnly(socket) {
+    if (socket?.id) registry.delete(socket.id);
+    if (socket?.data) delete socket.data.sessionCacheEntry;
+  }
 
   function invalidateSocketId(socketId) {
+    if (socketId) {
+      const evicted = markInvalidated(socketInvalidatedSeq, socketId, ++seq);
+      if (evicted > socketEvictedSeq) socketEvictedSeq = evicted;
+    }
     const record = registry.get(socketId);
     if (!record) return false;
     if (record.socket?.data) delete record.socket.data.sessionCacheEntry;
@@ -42,7 +74,8 @@ export function createSocketSessionVerifier({
     let removed = 0;
     for (const [socketId, record] of registry) {
       if (!predicate(record)) continue;
-      if (invalidateSocketId(socketId)) removed += 1;
+      if (record.socket?.data) delete record.socket.data.sessionCacheEntry;
+      if (registry.delete(socketId)) removed += 1;
     }
     return removed;
   }
@@ -62,13 +95,28 @@ export function createSocketSessionVerifier({
           onHit(socket);
           return { valid: true, account: entry.account, cached: true };
         }
-        invalidateSocket(socket);
+        evictSocketCacheOnly(socket);
       }
       onMiss(socket);
+      const startSeq = ++seq;
+      const startSocketId = socket?.id;
+
       const result = await verify(socket, options);
+      const currentSessionKey = getSessionKey(socket);
+      const currentAccountId = result?.account?.id || socket?.data?.accountId || '';
+      const invalidatedDuringVerify = (
+        globalInvalidatedSeq > startSeq
+        || (startSocketId && ((socketInvalidatedSeq.get(startSocketId) || 0) > startSeq || socketEvictedSeq > startSeq))
+        || (currentSessionKey && ((sessionInvalidatedSeq.get(currentSessionKey) || 0) > startSeq || sessionEvictedSeq > startSeq))
+        || (currentAccountId && ((accountInvalidatedSeq.get(currentAccountId) || 0) > startSeq || accountEvictedSeq > startSeq))
+      );
+      if (invalidatedDuringVerify) {
+        if (socket?.data) delete socket.data.sessionCacheEntry;
+        return { valid: false };
+      }
       if (result?.valid && result.account && ttl > 0 && socket.connected !== false) {
         const next = {
-          sessionKey: getSessionKey(socket),
+          sessionKey: currentSessionKey,
           accountId: result.account.id,
           account: result.account,
           verifiedAt: now(),
@@ -83,13 +131,24 @@ export function createSocketSessionVerifier({
     invalidateSocketId,
     invalidateSessionKey(sessionKey) {
       if (!sessionKey) return 0;
+      const evicted = markInvalidated(sessionInvalidatedSeq, sessionKey, ++seq);
+      if (evicted > sessionEvictedSeq) sessionEvictedSeq = evicted;
       return invalidateWhere((record) => record.entry.sessionKey === sessionKey);
     },
     invalidateAccount(accountId) {
       if (!accountId) return 0;
+      const evicted = markInvalidated(accountInvalidatedSeq, accountId, ++seq);
+      if (evicted > accountEvictedSeq) accountEvictedSeq = evicted;
       return invalidateWhere((record) => record.entry.accountId === accountId);
     },
     invalidateAll() {
+      globalInvalidatedSeq = ++seq;
+      socketInvalidatedSeq.clear();
+      sessionInvalidatedSeq.clear();
+      accountInvalidatedSeq.clear();
+      socketEvictedSeq = 0;
+      sessionEvictedSeq = 0;
+      accountEvictedSeq = 0;
       const removed = registry.size;
       for (const record of registry.values()) {
         if (record.socket?.data) delete record.socket.data.sessionCacheEntry;

@@ -36,7 +36,11 @@ function parseDataUrl(imageUrl) {
     const padding = body.endsWith('==') ? 2 : body.endsWith('=') ? 1 : 0;
     bytes = Math.floor((body.length * 3) / 4) - padding;
   } else {
-    bytes = decodeURIComponent(body).length;
+    try {
+      bytes = Buffer.byteLength(decodeURIComponent(body), 'utf8');
+    } catch {
+      return { error: '无效的表情图片' };
+    }
   }
 
   if (bytes <= 0) {

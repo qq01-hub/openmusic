@@ -4,6 +4,7 @@ import { getAudioController } from './audioController';
 import { clearAudioQueueBinding } from './audioTrackBinding';
 import { resetGalaxyAudioWireIfLoaded } from './galaxyAudioBridge';
 import { isSameOriginMediaUrl } from './mediaProxyUrl';
+import { releaseSongAudioSource } from './songAudioCache';
 
 type AudioOutputNode = {
   context: AudioContext;
@@ -236,6 +237,9 @@ export function resetSharedAudioElement(): HTMLAudioElement {
   getAudioController().clearQueue();
   if (sharedAudio) {
     sharedAudio.pause();
+    releaseSongAudioSource(sharedAudio);
+    sharedAudio.removeAttribute('src');
+    try { sharedAudio.load(); } catch { /* ignore */ }
     clearAudioQueueBinding(sharedAudio);
   }
   resetGalaxyAudioWireIfLoaded();
@@ -254,6 +258,9 @@ export function stopSharedAudio(): void {
   getAudioController().clearQueue();
   if (sharedAudio) {
     sharedAudio.pause();
+    releaseSongAudioSource(sharedAudio);
+    sharedAudio.removeAttribute('src');
+    try { sharedAudio.load(); } catch { /* ignore */ }
     clearAudioQueueBinding(sharedAudio);
   }
   resetGalaxyAudioWireIfLoaded();
