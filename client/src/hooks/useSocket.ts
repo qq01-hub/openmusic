@@ -1,4 +1,4 @@
-import { createDeviceProof } from '../lib/deviceProof';
+import { createDeviceProof, reloadDeviceKeysIfChanged, syncDeviceClockFromServer, syncDeviceSessionFromServer } from '../lib/deviceProof';
 import { executeDeskPetRequest } from '../lib/deskPetAiBridge';
 import { useEffect, useRef, useCallback } from 'react';
 
@@ -40,7 +40,7 @@ import { bindReportTrackDurationSocket } from '../lib/reportTrackDuration';
 import { planAccountSocketRefresh } from '../lib/socketSessionRefresh';
 import { isAccountSessionRevisionEvent, isAccountTokenRevisionEvent } from '../lib/accountSessionSignal';
 import { fetchAccountSession } from '../lib/accountAuth';
-import { hasAnonymousAccess } from '../lib/accountAccessSession';
+import { ensureFreshAccountAccess, hasAnonymousAccess } from '../lib/accountAccessSession';
 import {
   getClientNetworkInfo,
   type ClientNetworkInfo,
@@ -87,7 +87,8 @@ let accountSessionStorageListenerBound = false;
 let accountSessionRecovery: Promise<void> | null = null;
 let accountSessionNeedsRecovery = false;
 let humanChallengeRequired = false;
-let socketHandshakeFailure: Error | null = null;
+let handshakeAttemptId = 0;
+let socketHandshakeFailure: { id: number; error: Error } | null = null;
 let socketRefreshInFlight: Promise<void> | null = null;
 let socketRefreshQueued = false;
 let lastTokenRefreshSocketAt = 0;
@@ -122,7 +123,6 @@ function bindAccountSessionStorageListener() {
   window.addEventListener('storage', (event) => {
     if (isAccountTokenRevisionEvent(event)) { onTokenRefresh(); return; }
     if (!isAccountSessionRevisionEvent(event)) return;
-    window.dispatchEvent(new Event('openmusic:account-session-changed'));
     void fetchAccountSession().catch(() => null).finally(() => {
       void refreshSocketSession();
     });
@@ -146,13 +146,17 @@ function getSocket(): Socket {
       withCredentials: true,
 
       auth: callback => {
+        const attemptId = ++handshakeAttemptId;
         socketHandshakeFailure = null;
         void fetchAccountSession().then(account => {
           if (!account && hasAnonymousAccess()) return '';
           if (!account) throw Object.assign(new Error('请先登录账户'), { code: 'ACCOUNT_AUTH_REQUIRED', status: 401 });
           return createDeviceProof('SOCKET', '/socket.io');
-        }).then(deviceProof => callback({ presenceUpdates: true, deviceProof })).catch(error => {
-          socketHandshakeFailure = error instanceof Error ? error : new Error('账户服务暂不可用');
+        }).then(deviceProof => {
+          if (attemptId === handshakeAttemptId) callback({ presenceUpdates: true, deviceProof });
+        }).catch(error => {
+          if (attemptId !== handshakeAttemptId) return;
+          socketHandshakeFailure = { id: attemptId, error: error instanceof Error ? error : new Error('账户服务暂不可用') };
           callback({ presenceUpdates: true });
         });
       },
@@ -203,7 +207,7 @@ function waitForSocketConnect(s: Socket, timeoutMs = SOCKET_CONNECT_TIMEOUT_MS):
       finish();
     };
     const onConnectError = (error: Error) => {
-      error = socketHandshakeFailure || error;
+      if (socketHandshakeFailure?.id === handshakeAttemptId) error = socketHandshakeFailure.error;
       const message = String(error?.message || '').trim();
       finish(new Error(message || '无法连接到服务器，请检查网络或服务状态'));
     };
@@ -225,6 +229,7 @@ async function ensureSocketReady(forceBootstrap = false): Promise<Socket> {
 
 /** 仅在会话失效时重建 socket，确保握手携带 Cookie */
 async function reconnectSocketSession(forceBootstrap = false): Promise<Socket> {
+  await ensureFreshAccountAccess();
   await requireSessionBootstrap(forceBootstrap);
   const s = getSocket();
   if (s.connected || s.active) {
@@ -614,7 +619,7 @@ async function attemptRoomRejoin(trigger: string) {
   debugLog('room_rejoin_attempt', debugLine({ trigger, roomId: session.roomId, attempt: reconnectAttempt }));
 
   try {
-    if (accountSessionNeedsRecovery) {
+    if (accountSessionNeedsRecovery || !await ensureFreshAccountAccess()) {
       const account = await fetchAccountSession();
       accountSessionNeedsRecovery = false;
       if (!account && !hasAnonymousAccess()) {
@@ -670,6 +675,18 @@ async function attemptRoomRejoin(trigger: string) {
   } catch (err) {
     const errorCode = err && typeof err === 'object' ? (err as { code?: string }).code : '';
     if (errorCode === 'ACCOUNT_AUTH_REQUIRED' || isSessionBootstrapLoginRequired()) {
+      try {
+        const recovered = await fetchAccountSession();
+        if (recovered || hasAnonymousAccess()) {
+          resetSessionBootstrap();
+          scheduleRoomRejoin('session_recovered');
+          return;
+        }
+      } catch {
+        accountSessionNeedsRecovery = true;
+        scheduleRoomRejoin('session_recovery_pending');
+        return;
+      }
       useRoomStore.getState().resetSession();
       useRoomStore.getState().setReconnecting(false);
       clearReconnectSchedule();
@@ -1027,8 +1044,8 @@ export function useSocket() {
 
     s.on('kicked', onKicked);
 
-    const onAccountSessionInvalidated = ({ reason = '', stopReconnect = false }: { reason?: string; stopReconnect?: boolean } = {}) => {
-      if ((reason === 'session_expired' || reason === 'session_unavailable') && !stopReconnect) {
+    const onAccountSessionInvalidated = ({ stopReconnect = false }: { stopReconnect?: boolean } = {}) => {
+      if (!stopReconnect) {
         if (accountSessionRecovery) return;
         accountSessionNeedsRecovery = true;
         accountSessionRecovery = Promise.resolve().then(async () => {
@@ -1054,18 +1071,7 @@ export function useSocket() {
       resetSession();
       resetSessionBootstrap();
       window.dispatchEvent(new Event('openmusic:account-auth-required'));
-      if (stopReconnect) {
-        s.disconnect();
-        return;
-      }
-      window.setTimeout(() => {
-        if (humanChallengeRequired) return;
-        connected.current = false;
-        socketConnectRequested = false;
-        s.connect();
-        connected.current = true;
-        socketConnectRequested = true;
-      }, 250);
+      s.disconnect();
     };
     s.on('account_session_invalidated', onAccountSessionInvalidated);
 
@@ -1092,19 +1098,35 @@ export function useSocket() {
     });
     s.on('disconnect', handleSocketDisconnect);
     s.on('connect_error', (err) => {
-      const code = socketHandshakeFailure
-        ? (socketHandshakeFailure as Error & { code?: string }).code
+      const handshakeError = socketHandshakeFailure?.id === handshakeAttemptId ? socketHandshakeFailure.error : null;
+      const code = handshakeError
+        ? (handshakeError as Error & { code?: string }).code
         : (err as Error & { data?: { code?: string } }).data?.code;
       if (code === 'ACCOUNT_HUMAN_CHECK_REQUIRED') {
         window.dispatchEvent(new Event('openmusic:human-check-required'));
         return;
       }
-      if (['ACCOUNT_DEVICE_PROOF_REQUIRED', 'ACCOUNT_DEVICE_PROOF_REPLAY'].includes(code || '')) {
-        s.disconnect();
-        window.dispatchEvent(new Event('openmusic:account-auth-required'));
+      if (code === 'ACCOUNT_DEVICE_CLOCK_SKEW' || code === 'ACCOUNT_DEVICE_SESSION_MISMATCH'
+        || code === 'ACCOUNT_DEVICE_PROOF_REPLAY' || code === 'ACCOUNT_DEVICE_PROOF_REQUIRED') {
+        void (async () => {
+          try {
+            if (code === 'ACCOUNT_DEVICE_CLOCK_SKEW') await syncDeviceClockFromServer();
+            if (code === 'ACCOUNT_DEVICE_SESSION_MISMATCH') await syncDeviceSessionFromServer();
+            if (code === 'ACCOUNT_DEVICE_PROOF_REQUIRED' && !await reloadDeviceKeysIfChanged()) {
+              window.dispatchEvent(new Event('openmusic:account-auth-required'));
+            }
+          } finally {
+            scheduleRoomRejoin('device_session_recovery');
+          }
+        })().catch(() => undefined);
         return;
       }
-      if (['ACCOUNT_AUTH_REQUIRED', 'ACCOUNT_RISK_BLOCKED'].includes(code || '')) {
+      if (code === 'ACCOUNT_SESSION_EXPIRED' || code === 'ACCOUNT_AUTH_REQUIRED') {
+        if (socketRefreshInFlight) return;
+        onAccountSessionInvalidated();
+        return;
+      }
+      if (code === 'ACCOUNT_RISK_BLOCKED') {
         s.disconnect();
         clearReconnectSchedule();
         const { mySocketId } = useRoomStore.getState();

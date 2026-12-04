@@ -318,6 +318,7 @@ import {
   createAccountSession,
   resolveAccountSession,
   inspectAccountSession,
+  inspectExpiredAccountSession,
   inspectAccountRefreshSession,
   refreshAccountSession,
   revokeAccountSession,
@@ -2551,7 +2552,7 @@ async function syncAccountRoomIdentity(req, res, account) {
   const deviceId = cookieDeviceId || createServerClientId();
   const now = Math.floor(Date.now() / 1000);
   if (!await linkDeviceToUser(deviceId, roomUserId)) throw new AccountAuthError('SESSION_STORAGE_UNAVAILABLE', '身份存储暂不可用，请稍后重试', 503);
-  if (!cookieDeviceId || shouldRefreshRoomIdentity(requestIdentity, roomUserId)) {
+  if (!cookieDeviceId || shouldRefreshRoomIdentity(requestIdentity, roomUserId, { nowSec: now, renewWithinSec: SESSION_RENEW_WITHIN_SEC })) {
     setIdentityCookieHeaders(res, roomUserId, signClientId(roomUserId, now), deviceId);
   }
   account.roomUserId = roomUserId;
@@ -2599,7 +2600,6 @@ async function requireAccountSession(req, res) {
     await riskControl.assertAllowed(account.id);
     return account;
   }
-  clearAccountSessionCookie(res);
   res.status(401).json({ error: '请先登录账户', code: 'ACCOUNT_AUTH_REQUIRED' });
   return null;
 }
@@ -3250,7 +3250,6 @@ app.get('/api/auth/session', async (req, res) => {
   try {
     const session = await inspectAccountSession(token);
     if (!session) {
-      clearAccountSessionCookie(res);
       recordAccountAuthMetric('session', 'expired');
       return res.json({ authenticated: false, account: null, anonymousAllowed: getRuntimeConfig().anonymousLoginEnabled, deviceSessionId: resolveAccountRefreshToken(req).split('.')[0], refreshAvailable: Boolean(resolveAccountRefreshToken(req)), serverTime: Date.now() });
     }
@@ -3286,15 +3285,13 @@ app.post('/api/auth/refresh', async (req, res) => {
     });
     // 轮换落盘后立即下发新会话 Cookie，避免后续同步房间身份偶发异常时客户端残留旧续期凭证
     setAccountSessionCookie(res, session);
-    const account = await resolveAccountSession(session.accessToken);
-    if (!account) throw new AccountTokenError('ACCOUNT_REFRESH_INVALID', '账户会话已失效，请重新登录', 401);
+    const { account } = session;
     await syncAccountRoomIdentity(req, res, account);
     recordAccountAuthMetric('refresh', 'success');
     return res.json({ ok: true, account: publicAccount(account), session: accountSessionMetadata(session) });
   } catch (error) {
     recordAccountAuthMetric('refresh', error.code || 'error');
     if (error.status === 401 && !(error instanceof DeviceProofError)) {
-      clearAccountSessionCookie(res, true);
       void riskControl.recordAuthFailure({ ip, code: error.code }).catch(() => incrementMetric('risk_storage_error_total', { operation: 'refresh_failure' }));
     }
     return sendAccountAuthError(res, error);
@@ -4904,7 +4901,8 @@ async function verifySocketAccountSession(socket, { skipRiskCheck = false } = {}
     return { valid: true, account };
   } catch (error) {
     if (error.code === 'ACCOUNT_HUMAN_CHECK_REQUIRED') return { valid: false, humanRequired: true };
-    if ((error instanceof AccountAuthError && error.code === 'REDIS_UNAVAILABLE') || ['RISK_STORAGE_UNAVAILABLE', 'ACCOUNT_SESSION_UNAVAILABLE', 'ACCOUNT_KEY_UNAVAILABLE'].includes(error.code)) {
+    if (['REDIS_UNAVAILABLE', 'RISK_STORAGE_UNAVAILABLE', 'ACCOUNT_SESSION_UNAVAILABLE', 'ACCOUNT_KEY_UNAVAILABLE'].includes(error.code)
+      || !(error instanceof AccountAuthError || error instanceof AccountTokenError || error instanceof DeviceProofError)) {
       return { valid: false, unavailable: true };
     }
     return { valid: false };
@@ -4931,7 +4929,7 @@ let socketSessionSweepRunning = false;
 
 function socketSessionMonitorKey(socket) {
   if (socket.data.anonymous) return `anon:${socket.data.accountId || socket.id}`;
-  return `sess:${socketToAccountSessionKey.get(socket.id) || socket.id}`;
+  return `sess:${socketToAccountSessionKey.get(socket.id) || socket.id}:${Number(socket.data.accountExpiresAt) || 0}`;
 }
 
 async function sweepMonitoredSocketSessions() {
@@ -5438,7 +5436,8 @@ io.use(async (socket, next) => {
     if (!riskChallengeBus?.isReady()) {
       throw Object.assign(new Error('风控通知服务暂不可用'), { code: 'RISK_STORAGE_UNAVAILABLE' });
     }
-    const session = await inspectAccountSession(resolveAccountSessionToken({ headers: socket.handshake.headers }));
+    const accessToken = resolveAccountSessionToken({ headers: socket.handshake.headers });
+    const session = await inspectAccountSession(accessToken);
     const account = session?.account;
     if (!account) {
       const anonymous = await resolveAnonymousAccount({ headers: socket.handshake.headers });
@@ -5451,10 +5450,11 @@ io.use(async (socket, next) => {
         return next();
       }
       const error = new Error('请先登录账户');
-      error.data = { code: 'ACCOUNT_AUTH_REQUIRED' };
+      const expired = accessToken && await inspectExpiredAccountSession(accessToken);
+      error.data = { code: expired ? 'ACCOUNT_SESSION_EXPIRED' : 'ACCOUNT_AUTH_REQUIRED' };
       return next(error);
     }
-    const verifiedDevice = await verifyAccountDeviceRequest(resolveAccountSessionToken({ headers: socket.handshake.headers }), { method: 'SOCKET', originalUrl: '/socket.io', headers: { 'x-openmusic-device': socket.handshake.auth?.deviceProof } }, { session, ip: getClientIp(socket) });
+    const verifiedDevice = await verifyAccountDeviceRequest(accessToken, { method: 'SOCKET', originalUrl: '/socket.io', headers: { 'x-openmusic-device': socket.handshake.auth?.deviceProof } }, { session, ip: getClientIp(socket) });
     await riskControl.assertAllowed(account.id, { human: true });
     const identity = resolveIdentityFromCookies(socket.handshake.headers.cookie || '');
     const roomUserId = account.roomUserId || await ensureRoomUserId(account.id);
@@ -5488,7 +5488,7 @@ io.on('connection', (socket) => {
       callback?.({
         success: false,
         error: session.humanRequired ? '请先完成人机验证' : session.unavailable ? '账户会话暂不可验证，请稍后重试' : '账户会话已失效，请刷新页面后重试',
-        code: session.humanRequired ? 'ACCOUNT_HUMAN_CHECK_REQUIRED' : session.unavailable ? 'ACCOUNT_SESSION_UNAVAILABLE' : 'ACCOUNT_SESSION_INVALID',
+        code: session.humanRequired ? 'ACCOUNT_HUMAN_CHECK_REQUIRED' : session.unavailable ? 'ACCOUNT_SESSION_UNAVAILABLE' : session.expired ? 'ACCOUNT_SESSION_EXPIRED' : 'ACCOUNT_SESSION_INVALID',
       });
       if (session.humanRequired) suspendAccountSocketsForHumanChallenge(socket.data.accountId);
       else if (session.expired) {

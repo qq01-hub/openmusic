@@ -325,3 +325,17 @@ test('整曲缓存预算在空间不足时停止写入，不再强塞 32 MB 触�
   // 低余量时最多只用剩余安全空间，不再保底 32 MB
   assert.equal(calculateSafeAudioCacheBudget(256 * mb, 512 * mb, 250 * mb, 0), 6 * mb);
 });
+
+test('assertDeviceSession 磁盘读空时仅只读复核，不向 IndexedDB 写入新密钥且仍上报 recreated', async () => {
+  const expectedKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+  const expectedId = await computeDeviceKeyId(expectedKey.publicKey);
+  const env = await withDeviceEnv([]);
+  try {
+    await assert.rejects(() => assertDeviceSession(expectedId), /本机设备密钥已变化，请重新登录/);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(env.fakeDb.storeData.size, 0, '只读校验不得向 IndexedDB 写入新生成的密钥');
+    assert.equal(env.mismatchPayloads[0]?.keyState, 'recreated');
+  } finally {
+    env.restore();
+  }
+});

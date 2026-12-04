@@ -63,7 +63,7 @@ import { normalizeAiQqFaceText, hasInvalidAiQqFaceTokens } from "./qqFaces.js";
 import { isSongArtistBlocked, filterSongPayloadByArtist } from "./songArtistFilter.js";
 import { incrementMetric } from "./logger.js";
 import { resolveAdminOwnerLastJoinedAt } from "./adminRoomUtils.js";
-import { fetchArtistShuffleSongs, matchesShuffleArtist, normalizeArtistShuffleOptions, normalizeArtistShuffleSongs, selectArtistShuffleSong, MAX_ARTIST_SHUFFLE_SONGS } from "./artistShuffle.js";
+import { fetchArtistShuffleSongs, matchesArtistShuffleSong, matchesShuffleArtist, normalizeArtistShuffleOptions, normalizeArtistShuffleSongs, selectArtistShuffleSong, MAX_ARTIST_SHUFFLE_SONGS } from "./artistShuffle.js";
 import { isMusicSourceEnabled } from "./musicSources.js";
 
 const generateRoomId = customAlphabet("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 6);
@@ -3453,17 +3453,21 @@ export async function setRoomArtistShuffle(roomId, actorId, options, connectionI
     const songs = await runWithMetingRequestContext({ roomId, roomName: room.name || roomId }, () => fetchArtistShuffleSongs(config));
     if (rooms.get(roomId) !== room || !isControllerConnection(room, actorId, connectionId)) return { error: '会话无效，请重新加入房间', code: 'FORBIDDEN' };
     if (room.playModeRequestVersion !== version) return { error: '播放模式已更改，请重新设置', code: 'PLAY_MODE_CHANGED' };
-    const allowed = filterSongPayloadByArtist(songs, getRuntimeConfig().blockedArtistKeywords)
+    const matched = filterSongPayloadByArtist(songs, getRuntimeConfig().blockedArtistKeywords)
       .filter((song) => !isSongBanned(room, song) && matchesShuffleArtist(song, config));
+    const allowed = matched.filter((song) => matchesArtistShuffleSong(song, config));
     if (!allowed.length) {
       incrementMetric('artist_shuffle_total', { result: 'invalid' });
-      return { error: '歌手无效，未找到可播放歌曲，请检查歌手名或更换音源', code: 'INVALID_ARTIST' };
+      const error = matched.length && !config.includeAccompaniment
+        ? '该歌手未找到非伴奏歌曲，可勾选「包含伴奏」或更换音源'
+        : '歌手无效，未找到可播放歌曲，请检查歌手名或更换音源';
+      return { error, code: 'INVALID_ARTIST' };
     }
     const sameArtist = room.artistShuffle?.artist === config.artist && room.artistShuffle?.source === config.source;
     room.artistShuffle = config;
     room.artistShuffleSongs = songs;
     if (!sameArtist) room.artistShufflePlayedKeys = new Set();
-    if (room.current?.source === config.source && matchesShuffleArtist(room.current, config)) {
+    if (room.current?.source === config.source && matchesArtistShuffleSong(room.current, config)) {
       room.artistShufflePlayedKeys.add(songIdentity(room.current.source, room.current.id));
     }
     const result = setRoomPlayMode(roomId, actorId, 'artist-shuffle', connectionId);
@@ -5134,7 +5138,7 @@ function setCurrentSong(room, song) {
     delete next.jumpNext;
   }
   room.current = next;
-  if (song?.id && room.playMode === 'artist-shuffle' && song.source === room.artistShuffle?.source && matchesShuffleArtist(song, room.artistShuffle)) {
+  if (song?.id && room.playMode === 'artist-shuffle' && song.source === room.artistShuffle?.source && matchesArtistShuffleSong(song, room.artistShuffle)) {
     room.artistShufflePlayedKeys ||= new Set();
     room.artistShufflePlayedKeys.add(songIdentity(song.source, song.id));
     if (room.artistShufflePlayedKeys.size > MAX_ARTIST_SHUFFLE_SONGS) room.artistShufflePlayedKeys.delete(room.artistShufflePlayedKeys.values().next().value);
@@ -5309,7 +5313,8 @@ async function playNextUnlocked(room, options = {}) {
   if (room.playMode === 'artist-shuffle') {
     const config = room.artistShuffle;
     if (room.nextRandomPromise) await room.nextRandomPromise;
-    let song = room.artistShuffle === config && room.playMode === 'artist-shuffle' ? room.nextRandom : null;
+    let song = room.artistShuffle === config && room.playMode === 'artist-shuffle'
+      && matchesArtistShuffleSong(room.nextRandom, config) ? room.nextRandom : null;
     room.nextRandom = null;
     if (!song && room.artistShuffle === config && room.playMode === 'artist-shuffle') song = await fetchRandomForRoom(room);
     if (room.artistShuffle !== config || room.playMode !== 'artist-shuffle') return;

@@ -98,7 +98,7 @@ function parseMetingErrorInfo(text: string): { message: string; code: string } {
 async function createMetingHttpError(res: Response, bodyText?: string): Promise<Error> {
   const rawText = bodyText !== undefined ? bodyText : await res.text().catch(() => '');
   const info = parseMetingErrorInfo(rawText);
-  const authDenied = res.status === 401 || isExplicitAccountDenial({ code: info.code, status: res.status });
+  const authDenied = isExplicitAccountDenial({ code: info.code, status: res.status }) || (res.status === 401 && info.code.startsWith('ACCOUNT_'));
   if (authDenied) {
     return Object.assign(new Error(info.message || '请先登录账户'), {
       code: info.code || 'ACCOUNT_AUTH_REQUIRED',

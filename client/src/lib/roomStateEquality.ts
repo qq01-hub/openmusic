@@ -203,6 +203,7 @@ export function isRoomStateEquivalent(a: RoomState, b: RoomState): boolean {
     && a.artistShuffle?.artist === b.artistShuffle?.artist
     && a.artistShuffle?.source === b.artistShuffle?.source
     && a.artistShuffle?.includeCollaborations === b.artistShuffle?.includeCollaborations
+    && (a.artistShuffle?.includeAccompaniment === true) === (b.artistShuffle?.includeAccompaniment === true)
     && a.neteaseFmMode === b.neteaseFmMode
     && a.announcementEnabled === b.announcementEnabled
     && a.announcementText === b.announcementText

@@ -106,7 +106,7 @@ export function ensureSessionBootstrap(force = false): Promise<string | null> {
   }
   if (!bootstrapPromise) {
     const generation = bootstrapGeneration;
-    bootstrapPromise = (async () => {
+    const pending = (async () => {
       for (let attempt = 0; attempt < 3; attempt += 1) {
         if (generation !== bootstrapGeneration) return null;
         if (isSiteAccessBlocked()) return null;
@@ -123,6 +123,12 @@ export function ensureSessionBootstrap(force = false): Promise<string | null> {
       }
       return null;
     })();
+    bootstrapPromise = pending;
+    void pending.then((clientId) => {
+      if (!clientId && bootstrapPromise === pending && !isSessionBootstrapLoginRequired() && !isSiteAccessBlocked()) {
+        bootstrapPromise = null;
+      }
+    });
   }
   return bootstrapPromise;
 }
@@ -167,6 +173,9 @@ export function resetSessionBootstrap(): void {
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('openmusic:account-session-changed', resetSessionBootstrap);
+  window.addEventListener('openmusic:account-token-refreshed', () => {
+    if (isSessionBootstrapLoginRequired()) resetSessionBootstrap();
+  });
   window.addEventListener('storage', (event) => {
     if (isAccountSessionRevisionEvent(event)) resetSessionBootstrap();
   });

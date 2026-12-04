@@ -1,7 +1,7 @@
 import { resolveSignedApiUrl } from './signedApiUrl';
 import { isExplicitAccountDenial } from './accountSessionRecovery';
-import { isSessionBootstrapLoginRequired } from './sessionBootstrap';
-import { invalidateAccountAccess, setAnonymousAccess } from './accountAccessSession';
+import { ensureSessionBootstrap, isSessionBootstrapLoginRequired, resetSessionBootstrap } from './sessionBootstrap';
+import { invalidateAccountAccess, refreshAccountAccess, setAnonymousAccess } from './accountAccessSession';
 import {
   isProxiedMediaUrl,
   isSameOriginMediaUrl,
@@ -84,7 +84,7 @@ export function isServiceHttpStatus(status: number): boolean {
   return SERVICE_HTTP_STATUSES.has(status);
 }
 
-type MediaProbeResult = { status: number; contentType: string };
+type MediaProbeResult = { status: number; contentType: string; sameOrigin: boolean; code?: string };
 
 function isKnownNonAudioContentType(contentType: string): boolean {
   const type = contentType.split(';', 1)[0].trim().toLowerCase();
@@ -99,33 +99,19 @@ function isKnownNonAudioContentType(contentType: string): boolean {
 }
 
 async function probeMediaUrl(url: string): Promise<MediaProbeResult | null> {
-  if (isSessionBootstrapLoginRequired()) {
-    return { status: 401, contentType: 'application/json' };
-  }
-  const signForProbe = async (rawUrl: string): Promise<{ url: string; authFailed: boolean }> => {
-    try {
-      return { url: (await resolveSignedApiUrl(rawUrl)) || rawUrl, authFailed: false };
-    } catch (error) {
-      if (isAuthPlaybackError(error) || isSessionBootstrapLoginRequired()) {
-        return { url: '', authFailed: true };
+  const probe = async (candidate: string): Promise<MediaProbeResult | null> => {
+    const sameOrigin = isSameOriginMediaUrl(candidate);
+    let probeUrl = candidate;
+    if (sameOrigin) {
+      try {
+        probeUrl = (await resolveSignedApiUrl(candidate)) || candidate;
+      } catch (error) {
+        if (isAuthPlaybackError(error)) {
+          return { status: 401, contentType: 'application/json', sameOrigin, code: 'ACCOUNT_AUTH_REQUIRED' };
+        }
+        return null;
       }
-      return { url: rawUrl, authFailed: false };
     }
-  };
-  const primary = await signForProbe(url);
-  if (primary.authFailed) return { status: 401, contentType: 'application/json' };
-  const candidates = [primary.url];
-  // 外链通常禁止 CORS，失败时改探测同源媒体代理；代理会透传上游 Content-Type。
-  if (!isSameOriginMediaUrl(url) && !isProxiedMediaUrl(url)) {
-    const proxied = toProxiedMediaUrl(url);
-    if (proxied && proxied !== url) {
-      const secondary = await signForProbe(proxied);
-      if (secondary.authFailed) return { status: 401, contentType: 'application/json' };
-      candidates.push(secondary.url);
-    }
-  }
-
-  for (const probeUrl of candidates) {
     const request = async (method: 'HEAD' | 'GET'): Promise<MediaProbeResult | null> => {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), URL_PROBE_TIMEOUT_MS);
@@ -135,18 +121,15 @@ async function probeMediaUrl(url: string): Promise<MediaProbeResult | null> {
           ...(method === 'GET' ? { headers: { Range: 'bytes=0-0' } } : {}),
           signal: controller.signal,
           cache: 'no-store',
-          credentials: 'include',
+          credentials: sameOrigin ? 'include' : 'omit',
         });
-        const result = {
-          status: response.status,
-          contentType: response.headers.get('content-type') || '',
-        };
-        try {
-          await response.body?.cancel?.();
-        } catch {
-          // 只读响应头，取消 Range body，避免探测请求占用连接。
+        const contentType = response.headers.get('content-type') || '';
+        if (sameOrigin && response.status === 401 && method === 'GET' && contentType.includes('application/json')) {
+          const body = await response.json().catch(() => null) as { code?: unknown } | null;
+          return { status: response.status, contentType, sameOrigin, code: typeof body?.code === 'string' ? body.code : undefined };
         }
-        return result;
+        await response.body?.cancel().catch(() => undefined);
+        return { status: response.status, contentType, sameOrigin };
       } catch {
         return null;
       } finally {
@@ -154,13 +137,16 @@ async function probeMediaUrl(url: string): Promise<MediaProbeResult | null> {
       }
     };
 
-    // Express 的媒体代理以 GET 路由处理 HEAD；跳过 HEAD 可避免上游被无 Range 拉取整段音频。
+    // 代理通过 GET 路由处理 HEAD，Range 探测可避免拉取整段音频。
     const head = isProxiedMediaUrl(probeUrl) ? null : await request('HEAD');
-    if (head) return head;
-    const ranged = await request('GET');
-    if (ranged) return ranged;
-  }
-  return null;
+    if (head && !(sameOrigin && head.status === 401)) return head;
+    return (await request('GET')) ?? head;
+  };
+
+  const primary = await probe(url);
+  if (primary || isSameOriginMediaUrl(url) || isProxiedMediaUrl(url)) return primary;
+  const proxied = toProxiedMediaUrl(url);
+  return proxied && proxied !== url ? probe(proxied) : null;
 }
 
 /** 拉取播放地址失败（API / 空链） */
@@ -218,6 +204,16 @@ export async function classifyMediaPlaybackError(audio: HTMLAudioElement): Promi
   ) {
     const probe = await probeMediaUrl(url);
     if (probe?.status === 401) {
+      if (!probe.sameOrigin || !probe.code?.startsWith('ACCOUNT_')) return 'service';
+      try {
+        if (await refreshAccountAccess()) {
+          resetSessionBootstrap();
+          await ensureSessionBootstrap(true);
+          return 'temporary';
+        }
+      } catch {
+        return 'temporary';
+      }
       setAnonymousAccess(false);
       invalidateAccountAccess();
       if (typeof window !== 'undefined') {

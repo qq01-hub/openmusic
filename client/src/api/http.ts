@@ -1,4 +1,4 @@
-import { createDeviceProof, setDeviceSession, syncDeviceClockFromServer } from '../lib/deviceProof';
+import { createDeviceProof, reloadDeviceKeysIfChanged, setDeviceSession, syncDeviceClockFromServer, syncDeviceSessionFromServer } from '../lib/deviceProof';
 import { isPublicCoverUrl, isPublicRoomCoverPath, needsApiSign } from '../lib/apiSign';
 import { createAccountSessionSupersededError } from '../lib/accountSessionRecovery';
 import { ensureSessionBootstrap, isSessionBootstrapLoginRequired, resetSessionBootstrap } from '../lib/sessionBootstrap';
@@ -102,6 +102,10 @@ export async function fetchWithTimeout(
     const sessionBoundAuthPath = pathname.startsWith('/api/auth/') && pathname !== '/api/auth/providers';
     const businessRequest = sameOriginApi && !pathname.startsWith('/api/auth/') && !pathname.startsWith('/api/admin/') && !pathname.startsWith('/api/setup/') && pathname !== '/api/session/bootstrap' && !(method === 'GET' && PUBLIC_GET_PATHS.has(pathname)) && !isPublicRoomCoverPath(pathname, method) && !isPublicCoverUrl(url, method);
     if (businessRequest) {
+      if (isSessionBootstrapLoginRequired()) {
+        window.dispatchEvent(new Event('openmusic:account-auth-required'));
+        return new Response(JSON.stringify({ code: 'ACCOUNT_AUTH_REQUIRED', error: '请先登录账户' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+      }
       const fresh = await ensureFreshAccountAccess();
       assertCurrent();
       if (!fresh) {
@@ -148,7 +152,11 @@ export async function fetchWithTimeout(
       const data = await res.clone().json().catch(() => ({})) as { code?: string };
       assertCurrent();
       if (data.code === 'ACCOUNT_AUTH_REQUIRED') setAnonymousAccess(false);
-      if (data.code === 'ACCOUNT_DEVICE_CLOCK_SKEW' && await syncDeviceClockFromServer(controller.signal)) {
+      const retryDeviceProof = data.code === 'ACCOUNT_DEVICE_PROOF_REPLAY'
+        || (data.code === 'ACCOUNT_DEVICE_CLOCK_SKEW' && await syncDeviceClockFromServer(controller.signal))
+        || (data.code === 'ACCOUNT_DEVICE_SESSION_MISMATCH' && await syncDeviceSessionFromServer(controller.signal))
+        || (data.code === 'ACCOUNT_DEVICE_PROOF_REQUIRED' && await reloadDeviceKeysIfChanged());
+      if (retryDeviceProof) {
         assertCurrent();
         res = await fetch(retryInput, { ...initFinal, headers: await signedHeaders(), signal: controller.signal });
         assertCurrent();
@@ -162,9 +170,9 @@ export async function fetchWithTimeout(
     }
     if (businessRequest && (res.status === 401 || res.status === 403)) {
       const data = await res.clone().json().catch(() => ({})) as { code?: string };
-      if (['ACCOUNT_AUTH_REQUIRED', 'ACCOUNT_SESSION_INVALID', 'ACCOUNT_IDENTITY_MISMATCH', 'ACCOUNT_RISK_BLOCKED', 'ACCOUNT_DEVICE_PROOF_REQUIRED', 'ACCOUNT_DEVICE_PROOF_REPLAY', 'ACCOUNT_DEVICE_CLOCK_SKEW'].includes(data.code || '')) {
+      if (['ACCOUNT_AUTH_REQUIRED', 'ACCOUNT_SESSION_INVALID', 'ACCOUNT_IDENTITY_MISMATCH', 'ACCOUNT_RISK_BLOCKED', 'ACCOUNT_DEVICE_PROOF_REQUIRED', 'ACCOUNT_DEVICE_PROOF_REPLAY', 'ACCOUNT_DEVICE_SESSION_MISMATCH'].includes(data.code || '')) {
         setAnonymousAccess(false);
-        if (['ACCOUNT_RISK_BLOCKED', 'ACCOUNT_DEVICE_PROOF_REQUIRED', 'ACCOUNT_DEVICE_PROOF_REPLAY'].includes(data.code || '')) {
+        if (data.code === 'ACCOUNT_RISK_BLOCKED') {
           updateAccountAccess(null);
         } else {
           invalidateAccountAccess();

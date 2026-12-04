@@ -365,3 +365,72 @@ test('verifyRequest 对同 /64 临时 IPv6 归并计数不误判会话共享，�
   assert.equal(activityHash.get('ipCount'), '3');
   assert.equal(activityHash.get('ipChanges'), '6');
 });
+
+test('verifyDeviceProof：合法私钥携带陈旧 sid 返回 ACCOUNT_DEVICE_SESSION_MISMATCH，伪造签名仍返回 ACCOUNT_DEVICE_PROOF_REQUIRED', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const expectedKey = publicKey.export({ format: 'jwk' });
+  const staleSid = 'staleSessionId1234567890';
+  const activeSid = 'activeSessionId123456789';
+  const now = 1_700_000_000_000;
+  const nonce = randomBytes(24).toString('base64url');
+  const req = { method: 'GET', originalUrl: '/api/meting?server=netease&type=url&id=1', rawBody: Buffer.alloc(0) };
+  const digest = createHash('sha256').update(req.rawBody).digest('base64url');
+  const message = ['openmusic-device-v1', staleSid, 'GET', req.originalUrl, digest, now, nonce].join('\n');
+  const sig = sign('sha256', Buffer.from(message), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+  const validStale = Buffer.from(JSON.stringify({ v: 1, sid: staleSid, ts: now, nonce, sig })).toString('base64url');
+
+  assert.throws(
+    () => verifyDeviceProof(req, validStale, expectedKey, activeSid, now),
+    (err) => err.code === 'ACCOUNT_DEVICE_SESSION_MISMATCH' && err.status === 401,
+  );
+
+  const forgedStale = Buffer.from(JSON.stringify({
+    v: 1,
+    sid: staleSid,
+    ts: now,
+    nonce,
+    sig: randomBytes(64).toString('base64url'),
+  })).toString('base64url');
+  assert.throws(
+    () => verifyDeviceProof(req, forgedStale, expectedKey, activeSid, now),
+    (err) => err.code === 'ACCOUNT_DEVICE_PROOF_REQUIRED' && err.status === 401,
+  );
+});
+
+test('inspectExpired 与 refresh 返回 account、proofStatus=0 返回 ACCOUNT_SESSION_INVALID', async () => {
+  const h = createHarness();
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const deviceKey = publicKey.export({ format: 'jwk' });
+  const issued = await h.service.issue(USER_ID, deviceKey);
+
+  // 未过期时 inspectExpired 返回 null
+  assert.equal(await h.service.inspectExpired(issued.accessToken), null);
+
+  // refresh 返回附带 account 且宽限期为 180 秒
+  assert.equal(ACCOUNT_REFRESH_GRACE_SEC, 180);
+  const rotated = await h.service.refresh(issued.refreshToken);
+  assert.equal(rotated.account?.id, USER_ID);
+
+  // access 过期后 inspectExpired 命中有效会话族；会话删除后返回 null
+  h.advanceMs((ACCOUNT_ACCESS_TTL_SEC + 60) * 1000);
+  const expired = await h.service.inspectExpired(rotated.accessToken);
+  assert.deepEqual(expired, { sessionId: rotated.sessionId, userId: USER_ID });
+
+  // CONSUME_DEVICE_PROOF 返回 0 时抛 ACCOUNT_SESSION_INVALID 而非 ACCOUNT_DEVICE_PROOF_REPLAY
+  const originalEval = h.store.eval.bind(h.store);
+  h.store.eval = async (script, options) => (script === CONSUME_DEVICE_PROOF ? 0 : originalEval(script, options));
+  const now = 1_700_000_000_000 + (ACCOUNT_ACCESS_TTL_SEC + 60) * 1000;
+  const nonce = randomBytes(24).toString('base64url');
+  const req = { method: 'POST', originalUrl: '/api/auth/refresh', rawBody: Buffer.alloc(0), headers: {} };
+  const digest = createHash('sha256').update(req.rawBody).digest('base64url');
+  const message = ['openmusic-device-v1', rotated.sessionId, 'POST', req.originalUrl, digest, now, nonce].join('\n');
+  const sig = sign('sha256', Buffer.from(message), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+  req.headers['x-openmusic-device'] = Buffer.from(JSON.stringify({ v: 1, sid: rotated.sessionId, ts: now, nonce, sig })).toString('base64url');
+  await assert.rejects(
+    () => h.service.verifyRequest(rotated.refreshToken, req, { refresh: true }),
+    (err) => err.code === 'ACCOUNT_SESSION_INVALID' && err.status === 401,
+  );
+
+  h.store.strings.delete(h.familyKey(rotated.sessionId));
+  assert.equal(await h.service.inspectExpired(rotated.accessToken), null);
+});

@@ -79,7 +79,12 @@ export default function AccountGate({ children, onReady, allowPreview = false }:
     };
     const onChange = () => { if (!retryTimer) void refresh(true); };
     const onPassiveChange = () => { if (!retryTimer) void refresh(false); };
-    const onOnline = () => { if (!retryTimer && !explicitlyDenied) void refresh(true); };
+    const onOnline = () => {
+      if (!explicitlyDenied) {
+        clearRetry();
+        void refresh(true);
+      }
+    };
     const onIdentityChange = () => {
       generation++; attempt = 0; lastVerifiedAt = 0; explicitlyDenied = false; clearRetry();
       setAuthenticated(null); setError(''); stopSharedAudio();
@@ -88,6 +93,7 @@ export default function AccountGate({ children, onReady, allowPreview = false }:
     const onStorage = (event: StorageEvent) => { if (isAccountSessionRevisionEvent(event)) onIdentityChange(); };
     const onRestart = () => {
       generation++;
+      queued = false;
       attempt = 0; lastVerifiedAt = 0; explicitlyDenied = false; clearRetry(); setError('服务正在更新，正在自动恢复连接'); setRetrying(true);
       retryTimer = window.setTimeout(() => { retryTimer = undefined; void refresh(true); }, 1500 + Math.floor(Math.random() * 1000));
     };

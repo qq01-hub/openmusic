@@ -1,4 +1,4 @@
-import { assertDeviceSession, createDeviceProof, reloadDeviceKeysIfChanged, reportCurrentDeviceKeyMismatch, resetDeviceKeyCache, setDeviceSession, syncDeviceClockFromServer } from './deviceProof';
+import { assertDeviceSession, createDeviceProof, reloadDeviceKeysIfChanged, reportCurrentDeviceKeyMismatch, resetDeviceKeyCache, setDeviceSession, syncDeviceClockFromServer, syncDeviceSessionFromServer } from './deviceProof';
 import { assertAccountSessionResponse, createAccountSessionSupersededError, isExplicitAccountDenial, isValidSessionMetadata } from './accountSessionRecovery';
 import { ACCOUNT_SESSION_REVISION_KEY, announceAccountTokenRefreshed, isAccountSessionRevisionEvent, notifyLocalAccountTokenRefreshed } from './accountSessionSignal';
 
@@ -7,15 +7,17 @@ export type AccountSessionMetadata = { sessionId?: string; deviceKeyId?: string 
 export const PROACTIVE_REFRESH_WINDOW_MS = 15 * 60_000;
 export const MIN_REFRESH_EXTEND_MS = 60_000;
 const SESSION_PRECHECK_TIMEOUT_MS = 8_000;
-const REFRESH_REQUEST_TIMEOUT_MS = 15_000;
+const REFRESH_REQUEST_TIMEOUT_MS = 25_000;
 const DEVICE_MIGRATE_TIMEOUT_MS = 12_000;
 
 let accessDeadline = 0;
 let refreshDeadline = 0;
 let accessExpiresAt = 0;
 let refreshPromise: Promise<boolean> | null = null;
+let refreshPromiseGeneration = '';
+let lastRefreshedProfile: { generation: string; account: unknown } | null = null;
 let generation = 0;
-let refreshAllowed = true;
+let refreshAllowed = false;
 let anonymousAccess = false;
 let sessionTask: Promise<unknown> = Promise.resolve();
 
@@ -92,6 +94,7 @@ export function invalidateAccountAccess(): void {
 
 export function forgetAccountAccess(): void {
   generation += 1;
+  lastRefreshedProfile = null;
   anonymousAccess = false;
   resetDeviceKeyCache();
   updateAccountAccess(null);
@@ -124,12 +127,21 @@ function runWithStageTimeout<Result>(timeoutMs: number, task: (signal: AbortSign
   return task(controller.signal).finally(() => { window.clearTimeout(timer); });
 }
 
+export function getLastRefreshedAccountProfile<T>(): T | null {
+  return lastRefreshedProfile?.generation === getAccountSessionGeneration() ? lastRefreshedProfile.account as T : null;
+}
+
 export function refreshAccountAccess(): Promise<boolean> {
-  if (refreshPromise) return refreshPromise;
-  if (!refreshAllowed) return Promise.resolve(false);
   const currentGeneration = getAccountSessionGeneration();
+  if (refreshPromise && refreshPromiseGeneration === currentGeneration) return refreshPromise;
+  if (!refreshAllowed) return Promise.resolve(false);
+  const assertCurrent = () => {
+    if (currentGeneration !== getAccountSessionGeneration()) throw createAccountSessionSupersededError('账户已变化，请重新验证');
+  };
   const request = async () => {
-    if (currentGeneration !== getAccountSessionGeneration() || !refreshAllowed) return false;
+    assertCurrent();
+    if (!refreshAllowed) return false;
+    lastRefreshedProfile = null;
     const previousExpiresAt = accessExpiresAt;
     if (typeof navigator !== 'undefined' && navigator.locks) {
       const { response: current, state } = await runWithStageTimeout(SESSION_PRECHECK_TIMEOUT_MS, async (signal) => {
@@ -146,7 +158,7 @@ export function refreshAccountAccess(): Promise<boolean> {
         return { response, state: parsed };
       });
       if (current.ok) assertAccountSessionResponse(state);
-      if (currentGeneration !== getAccountSessionGeneration()) return false;
+      assertCurrent();
       if (current.ok && !state.authenticated && state.deviceSessionId) {
         setDeviceSession(state.deviceSessionId, state.serverTime);
       } else if (current.ok && state.authenticated && state.session) {
@@ -155,10 +167,11 @@ export function refreshAccountAccess(): Promise<boolean> {
       }
       if (current.ok && state.authenticated && state.session?.deviceMigrationRequired) {
         state.session = await runWithStageTimeout(DEVICE_MIGRATE_TIMEOUT_MS, (signal) => migrateAccountDevice(signal));
-        if (currentGeneration !== getAccountSessionGeneration()) return false;
+        assertCurrent();
       }
       if (current.ok && state.authenticated && state.session && canSkipSessionRefresh(state.session)) {
         await assertDeviceSession(state.session.deviceKeyId);
+        assertCurrent();
         updateAccountAccess(state.session);
         if (didSessionExpiryAdvance(previousExpiresAt, state.session.expiresAt)) {
           notifyLocalAccountTokenRefreshed();
@@ -174,21 +187,30 @@ export function refreshAccountAccess(): Promise<boolean> {
           method: 'POST', credentials: 'include', cache: 'no-store',
           headers: { 'X-OpenMusic-Request': '1', 'X-OpenMusic-Device': proof }, signal,
         });
-        const data = await response.json().catch(() => ({})) as { ok?: boolean; session?: AccountSessionMetadata; error?: string; code?: string };
+        const data = await response.json().catch(() => ({})) as { ok?: boolean; session?: AccountSessionMetadata; account?: unknown; error?: string; code?: string };
         return { response, data };
       });
     };
     let { response, data } = await renew();
-    if (currentGeneration !== getAccountSessionGeneration()) return false;
+    assertCurrent();
     if (response.status === 401 && data.code === 'ACCOUNT_DEVICE_CLOCK_SKEW' && await syncDeviceClockFromServer()) {
-      if (currentGeneration !== getAccountSessionGeneration()) return false;
+      assertCurrent();
       ({ response, data } = await renew());
-      if (currentGeneration !== getAccountSessionGeneration()) return false;
+      assertCurrent();
+    }
+    if (response.status === 401 && data.code === 'ACCOUNT_DEVICE_SESSION_MISMATCH' && await syncDeviceSessionFromServer()) {
+      assertCurrent();
+      ({ response, data } = await renew());
+      assertCurrent();
+    }
+    if (response.status === 401 && data.code === 'ACCOUNT_DEVICE_PROOF_REPLAY') {
+      ({ response, data } = await renew());
+      assertCurrent();
     }
     if (response.status === 401 && data.code === 'ACCOUNT_DEVICE_PROOF_REQUIRED' && await reloadDeviceKeysIfChanged()) {
-      if (currentGeneration !== getAccountSessionGeneration()) return false;
+      assertCurrent();
       ({ response, data } = await renew());
-      if (currentGeneration !== getAccountSessionGeneration()) return false;
+      assertCurrent();
     }
     if (response.status === 401 && data.code === 'ACCOUNT_DEVICE_PROOF_REQUIRED') {
       // 旧访问令牌过期时，仍可用当前有效的刷新凭据完成绑定和续期
@@ -206,7 +228,7 @@ export function refreshAccountAccess(): Promise<boolean> {
         }
         throw migrateError;
       }
-      if (currentGeneration !== getAccountSessionGeneration()) return false;
+      assertCurrent();
       updateAccountAccess(session);
       announceAccountTokenRefreshed();
       return true;
@@ -217,20 +239,26 @@ export function refreshAccountAccess(): Promise<boolean> {
     }
     if (!response.ok || !data.ok || !isValidSessionMetadata(data.session)) throw new Error(data.error || '账户续期暂不可用，请稍后重试');
     await assertDeviceSession(data.session.deviceKeyId);
+    assertCurrent();
     updateAccountAccess(data.session);
+    if (data.account) lastRefreshedProfile = { generation: currentGeneration, account: data.account };
     if (didSessionExpiryAdvance(previousExpiresAt, data.session.expiresAt)) {
       announceAccountTokenRefreshed();
     }
     return true;
   };
-  refreshPromise = runAccountSessionTask(request).finally(() => { refreshPromise = null; });
-  return refreshPromise;
+  const pending = runAccountSessionTask(request).finally(() => {
+    if (refreshPromise === pending) refreshPromise = null;
+  });
+  refreshPromiseGeneration = currentGeneration;
+  refreshPromise = pending;
+  return pending;
 }
 
 export function ensureFreshAccountAccess(): Promise<boolean> {
   if (anonymousAccess) return Promise.resolve(true);
-  if (refreshPromise) return refreshPromise;
-  if (!accessDeadline) return Promise.resolve(false);
+  if (refreshPromise && refreshPromiseGeneration === getAccountSessionGeneration()) return refreshPromise;
+  if (!accessDeadline) return refreshAccountAccess();
   const now = Date.now();
   if (shouldProactivelyRefreshAccess(accessDeadline, refreshDeadline, now)) {
     return refreshAccountAccess();

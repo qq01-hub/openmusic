@@ -65,34 +65,53 @@ function withShortTimeout<T>(promise: Promise<T>, timeoutMs = 500): Promise<T | 
   ]);
 }
 
-async function loadDeviceKeys(forceReload = false): Promise<LoadedDeviceKeys> {
-  if (forceReload) keyPromise = undefined;
-  if (!keyPromise) keyPromise = (async () => {
+export function createCompatibleTimeoutSignal(timeoutMs: number): AbortSignal {
+  if (typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(timeoutMs);
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), timeoutMs);
+  return controller.signal;
+}
+
+async function readDeviceKeys(createIfMissing: boolean): Promise<LoadedDeviceKeys | undefined> {
+  const deadline = createCompatibleTimeoutSignal(5000);
+  const wait = <T>(operation: Promise<T>, cancel?: () => void): Promise<T> => new Promise((resolve, reject) => {
+    const onTimeout = () => {
+      reject(new Error('设备存储暂不可用，请稍后重试'));
+      cancel?.();
+    };
+    operation.then(resolve, reject).finally(() => deadline.removeEventListener('abort', onTimeout));
+    if (deadline.aborted) onTimeout();
+    else deadline.addEventListener('abort', onTimeout, { once: true });
+  });
     if (!window.isSecureContext || !crypto.subtle || !window.indexedDB) throw new Error('此环境不支持安全设备验证，请使用 HTTPS 和新版浏览器');
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const db = await wait(new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('openmusic-device-proof', 1);
       request.onupgradeneeded = () => request.result.createObjectStore('keys');
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        if (deadline.aborted) request.result.close();
+        else resolve(request.result);
+      };
       request.onerror = () => reject(new Error('无法读取设备密钥，请检查浏览器存储权限'));
       request.onblocked = () => reject(new Error('设备存储正在更新，请关闭其他本站页面后重试'));
-    });
+    }));
     try {
       const keyId = `primary:${window.location.origin}`;
-      const read = (id: string) => new Promise<DeviceKeys | undefined>((resolve, reject) => {
+      const read = (id: string) => wait(new Promise<DeviceKeys | undefined>((resolve, reject) => {
         const request = db.transaction('keys').objectStore('keys').get(id);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
-      });
+      }));
       const existing = await read(keyId);
       if (existing) {
         requestPersistentStorage();
         return { keys: existing, source: 'stored' as const };
       }
       const legacyRead = await read('primary');
-      const generated = legacyRead || await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+      if (!createIfMissing) return legacyRead ? { keys: legacyRead, source: 'migrated_legacy' } : undefined;
+      const generated = legacyRead || await wait(crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']));
       // 事务内再次读取，多个标签同时首登也只落一把密钥
-      const saved = await new Promise<LoadedDeviceKeys>((resolve, reject) => {
-        const tx = db.transaction('keys', 'readwrite');
+      const tx = db.transaction('keys', 'readwrite');
+      const saved = await wait(new Promise<LoadedDeviceKeys>((resolve, reject) => {
         const store = tx.objectStore('keys');
         const request = store.get(keyId);
         let selected = generated;
@@ -119,12 +138,31 @@ async function loadDeviceKeys(forceReload = false): Promise<LoadedDeviceKeys> {
         tx.oncomplete = () => resolve({ keys: selected, source });
         tx.onabort = () => reject(new Error('设备密钥保存失败，请检查浏览器存储权限'));
         tx.onerror = () => reject(tx.error);
+      }), () => {
+        try { tx.abort(); } catch { /* 事务已结束 */ }
       });
       requestPersistentStorage();
       return saved;
     } finally { db.close(); }
-  })().catch(error => { keyPromise = undefined; throw error; });
+}
+
+async function loadDeviceKeys(forceReload = false): Promise<LoadedDeviceKeys> {
+  if (forceReload) keyPromise = undefined;
+  if (!keyPromise) {
+    const pending = readDeviceKeys(true).then((loaded) => {
+      if (!loaded) throw new Error('无法读取设备密钥');
+      return loaded;
+    }).catch((error) => {
+      if (keyPromise === pending) keyPromise = undefined;
+      throw error;
+    });
+    keyPromise = pending;
+  }
   return keyPromise;
+}
+
+function readStoredDeviceKeys(forceReload = false): Promise<LoadedDeviceKeys | undefined> {
+  return (!forceReload && keyPromise) || readDeviceKeys(false);
 }
 
 function detectDisplayMode(): 'standalone' | 'browser' | 'unknown' {
@@ -206,21 +244,19 @@ async function reportDeviceKeyMismatch(
 export async function assertDeviceSession(expected?: string | null): Promise<void> {
   if (!expected) throw Object.assign(new Error('安全验证已升级，请重新登录一次'), { code: 'ACCOUNT_DEVICE_PROOF_REQUIRED', status: 401 });
   const usedCached = Boolean(keyPromise);
-  let loaded = await loadDeviceKeys(false);
-  let actual = await computePublicKeyId(loaded.keys.publicKey);
-  lastLoadedKeyId = actual;
-  if (loaded.source === 'created') createdKeyIdInPage = actual;
-  if (actual !== expected && usedCached) {
-    // 内存缓存的密钥可能已过时（如其他标签重建或存储被清），重读 IndexedDB 复核
-    loaded = await loadDeviceKeys(true);
-    actual = await computePublicKeyId(loaded.keys.publicKey);
-    lastLoadedKeyId = actual;
-    if (loaded.source === 'created') createdKeyIdInPage = actual;
+  let loaded = await readStoredDeviceKeys();
+  let actual = loaded ? await computePublicKeyId(loaded.keys.publicKey) : '';
+  if (!loaded || (actual !== expected && usedCached)) {
+    loaded = await readStoredDeviceKeys(true);
+    actual = loaded ? await computePublicKeyId(loaded.keys.publicKey) : '';
   }
   if (actual !== expected) {
-    void reportDeviceKeyMismatch(expected, actual, resolveMismatchKeyState(actual, loaded.source), 'session');
+    const keyState = loaded ? resolveMismatchKeyState(actual, loaded.source) : 'recreated';
+    void reportDeviceKeyMismatch(expected, actual || 'missing', keyState, 'session');
     throw Object.assign(new Error('本机设备密钥已变化，请重新登录'), { code: 'ACCOUNT_DEVICE_PROOF_REQUIRED', status: 401 });
   }
+  if (loaded) keyPromise = Promise.resolve(loaded);
+  lastLoadedKeyId = actual;
   cleanupLegacyDefaultAudioCacheIfIsolated();
 }
 
@@ -249,15 +285,32 @@ async function currentSession(): Promise<string> {
   if (sessionId) return sessionId;
   if (!contextPromise) contextPromise = (async () => {
     const revision = sessionRevision;
-    const response = await fetch('/api/auth/session', { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    const initialSessionId = sessionId;
+    const response = await fetch('/api/auth/session', { credentials: 'include', cache: 'no-store', signal: createCompatibleTimeoutSignal(8000) });
     const data = await response.json();
     if (!response.ok) throw Object.assign(new Error(data.error || '请重新登录以验证设备'), { code: data.code, status: response.status });
-    if (revision !== sessionRevision) throw createAccountSessionSupersededError('账户已变化，请重新操作');
-    setDeviceSession(data.session?.sessionId || data.deviceSessionId || '', data.session?.serverTime ?? data.serverTime);
+    const nextSid = data.session?.sessionId || data.deviceSessionId || '';
+    if (revision !== sessionRevision) {
+      if (!initialSessionId && sessionId && sessionId === nextSid) return sessionId;
+      throw createAccountSessionSupersededError('账户已变化，请重新操作');
+    }
+    setDeviceSession(nextSid, data.session?.serverTime ?? data.serverTime);
     if (!sessionId) throw Object.assign(new Error('请先登录账户'), { code: 'ACCOUNT_AUTH_REQUIRED', status: 401 });
     return sessionId;
   })().finally(() => { contextPromise = undefined; });
   return contextPromise;
+}
+
+export async function syncDeviceSessionFromServer(signal?: AbortSignal): Promise<boolean> {
+  const revision = sessionRevision;
+  const response = await fetch('/api/auth/session', { credentials: 'include', cache: 'no-store', signal: signal || createCompatibleTimeoutSignal(8000) });
+  if (!response.ok) return false;
+  const data = await response.json();
+  if (revision !== sessionRevision) throw createAccountSessionSupersededError('账户已变化，请重新操作');
+  const sid = data.session?.sessionId || data.deviceSessionId;
+  if (typeof sid !== 'string' || !/^[A-Za-z0-9_-]{24}$/.test(sid)) return false;
+  setDeviceSession(sid, data.session?.serverTime ?? data.serverTime);
+  return true;
 }
 
 async function getLoginProofTime(signal?: AbortSignal): Promise<number> {
@@ -265,7 +318,9 @@ async function getLoginProofTime(signal?: AbortSignal): Promise<number> {
   try {
     const response = await fetch('/api/auth/providers', {
       cache: 'no-store',
-      signal: AbortSignal.any([AbortSignal.timeout(3000), ...(signal ? [signal] : [])]),
+      signal: signal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([createCompatibleTimeoutSignal(3000), signal])
+        : createCompatibleTimeoutSignal(3000),
     });
     if (response.ok) {
       const { serverTime } = await response.json();

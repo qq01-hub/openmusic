@@ -9,7 +9,7 @@ export const ACCOUNT_ACCESS_TTL_SEC = 3 * 86_400;
 export const ACCOUNT_REFRESH_TTL_SEC = 30 * 86_400;
 export const ACCOUNT_REFRESH_COOKIE = 'openmusic_account_refresh';
 export const ACCOUNT_TOKEN_KEY_PREFIX = 'openmusic:account:auth:v2:';
-export const ACCOUNT_REFRESH_GRACE_SEC = 60;
+export const ACCOUNT_REFRESH_GRACE_SEC = 180;
 const REFRESH_GRACE_SEC = ACCOUNT_REFRESH_GRACE_SEC;
 const ACCOUNT_PATTERN = /^acct_[A-Za-z0-9_-]{16,64}$/u;
 const SESSION_PATTERN = /^[A-Za-z0-9_-]{24}$/u;
@@ -144,10 +144,10 @@ export function createAccountTokenService({ getStore, getAccount, now = () => Da
     return keyPromise;
   }
 
-  async function signedAccess(userId, sid, expiresAt) {
+  async function signedAccess(userId, sid, expiresAt, issuedAt) {
     const keys = await signingKeys();
     const header = Buffer.from(JSON.stringify({ alg: 'EdDSA', typ: 'at+jwt', kid: keys.kid })).toString('base64url');
-    const claims = Buffer.from(JSON.stringify({ iss: 'openmusic', aud: 'openmusic-account', sub: userId, sid, iat: timestamp(), exp: expiresAt, jti: randomBytes(16).toString('base64url') })).toString('base64url');
+    const claims = Buffer.from(JSON.stringify({ iss: 'openmusic', aud: 'openmusic-account', sub: userId, sid, iat: issuedAt, exp: expiresAt, jti: randomBytes(16).toString('base64url') })).toString('base64url');
     const payload = `${header}.${claims}`;
     return `${payload}.${sign(null, Buffer.from(payload), keys.privateKey).toString('base64url')}`;
   }
@@ -171,10 +171,11 @@ export function createAccountTokenService({ getStore, getAccount, now = () => Da
     if (!account || !ACCOUNT_PATTERN.test(account.id)) throw new AccountTokenError('ACCOUNT_NOT_FOUND', '账户不存在', 404);
     const sid = randomBytes(18).toString('base64url');
     const refreshToken = `${sid}.${randomBytes(32).toString('base64url')}`;
-    const expiresAt = timestamp() + ACCOUNT_ACCESS_TTL_SEC;
-    const refreshExpiresAt = timestamp() + ACCOUNT_REFRESH_TTL_SEC;
-    const accessToken = await signedAccess(account.id, sid, expiresAt);
-    const record = { version: 2, deviceKey, userId: account.id, createdAt: timestamp(), expiresAt: refreshExpiresAt, refreshHash: hash(refreshToken) };
+    const issuedAt = timestamp();
+    const expiresAt = issuedAt + ACCOUNT_ACCESS_TTL_SEC;
+    const refreshExpiresAt = issuedAt + ACCOUNT_REFRESH_TTL_SEC;
+    const accessToken = await signedAccess(account.id, sid, expiresAt, issuedAt);
+    const record = { version: 2, deviceKey, userId: account.id, createdAt: issuedAt, expiresAt: refreshExpiresAt, refreshHash: hash(refreshToken) };
     const saved = await run(client => evalRedisScript(client, `
       local account = redis.call('GET', KEYS[3])
       if not account or cjson.decode(account).deletedAt then return -2 end
@@ -212,6 +213,16 @@ export function createAccountTokenService({ getStore, getAccount, now = () => Da
       const account = await getAccount(record.userId);
       if (!account) return null;
       return { account, createdAt: record.createdAt * 1000, expiresAt: claims.exp * 1000, refreshExpiresAt: record.expiresAt * 1000, sessionId: claims.sid, deviceMigrationRequired: !record.deviceKey, deviceKeyId: record.deviceKey ? hash(JSON.stringify(normalizeDeviceKey(record.deviceKey))) : null, deviceKey: record.deviceKey };
+    });
+  }
+
+  async function inspectExpired(token) {
+    const claims = await verifiedClaims(token, true);
+    if (!claims || claims.exp > timestamp()) return null;
+    return run(async (client) => {
+      const record = parseSessionRecord(await client.get(familyKey(claims.sid)));
+      if (!record || record.version !== 2 || record.userId !== claims.sub || record.expiresAt <= timestamp()) return null;
+      return { sessionId: claims.sid, userId: claims.sub };
     });
   }
 
@@ -295,7 +306,7 @@ export function createAccountTokenService({ getStore, getAccount, now = () => Da
       const issuedAt = timestamp();
       const expiresAt = Math.min(issuedAt + ACCOUNT_ACCESS_TTL_SEC, record.expiresAt);
       const refreshToken = `${parsed.sid}.${randomBytes(32).toString('base64url')}`;
-      const pair = { deviceMigrationRequired: !record.deviceKey, deviceKeyId: record.deviceKey ? hash(JSON.stringify(normalizeDeviceKey(record.deviceKey))) : null, sessionId: parsed.sid, accessToken: await signedAccess(account.id, parsed.sid, expiresAt), refreshToken, expiresAt: expiresAt * 1000, refreshExpiresAt: record.expiresAt * 1000 };
+      const pair = { deviceMigrationRequired: !record.deviceKey, deviceKeyId: record.deviceKey ? hash(JSON.stringify(normalizeDeviceKey(record.deviceKey))) : null, sessionId: parsed.sid, accessToken: await signedAccess(account.id, parsed.sid, expiresAt, issuedAt), refreshToken, expiresAt: expiresAt * 1000, refreshExpiresAt: record.expiresAt * 1000 };
       const encrypted = encrypt(JSON.stringify(pair), graceKey(parsed.sid));
       if (!encrypted) throw new AccountTokenError('ACCOUNT_KEY_UNAVAILABLE', '账户续期凭证无法安全保存');
       const next = { ...record, refreshHash: hash(refreshToken), previousHash: record.refreshHash, graceUntil: issuedAt + REFRESH_GRACE_SEC };
@@ -304,7 +315,7 @@ export function createAccountTokenService({ getStore, getAccount, now = () => Da
       if (result[0] === 'replay') throw new AccountTokenError('ACCOUNT_REFRESH_REUSED', '检测到旧续期凭证重复使用，请重新登录', 401);
       if (result[0] === 'exhausted') throw new AccountTokenError('ACCOUNT_REFRESH_LIMIT_REACHED', '账户续期次数异常，请重新登录', 401);
       if (result[0] !== 'ok') throw invalid();
-      try { return JSON.parse(decrypt(String(result[1]), graceKey(parsed.sid))); }
+      try { return { ...JSON.parse(decrypt(String(result[1]), graceKey(parsed.sid))), account }; }
       catch { throw new AccountTokenError('ACCOUNT_KEY_UNAVAILABLE', '账户续期凭证不可读取'); }
     }
     throw new AccountTokenError('ACCOUNT_REFRESH_BUSY', '账户续期繁忙，请稍后重试');
@@ -360,6 +371,7 @@ export function createAccountTokenService({ getStore, getAccount, now = () => Da
       arguments: [String(now()), proof.nonce, String(proof.timestamp + 60001), normalizedIp, ipBucket],
     }));
     const proofStatus = Number(result);
+    if (proofStatus === 0) throw new AccountTokenError('ACCOUNT_SESSION_INVALID', '账户会话已失效，请重新登录', 401);
     if (proofStatus !== 1 && proofStatus !== 2) throw new DeviceProofError(proofStatus === -2 ? 'ACCOUNT_DEVICE_RATE_LIMITED' : 'ACCOUNT_DEVICE_PROOF_REPLAY', proofStatus === -2 ? 429 : 401);
     return proofStatus === 2 ? { ...current, sessionShared: true } : current;
   }
@@ -397,5 +409,5 @@ export function createAccountTokenService({ getStore, getAccount, now = () => Da
       arguments: [userId, sid, riskChallengeChannel(client)] }));
   }
 
-  return { issue, inspect, inspectRefresh, resolve, refresh, revoke, verifyRequest, bindDeviceKey, listSessions, revokeSessionById };
+  return { issue, inspect, inspectExpired, inspectRefresh, resolve, refresh, revoke, verifyRequest, bindDeviceKey, listSessions, revokeSessionById };
 }

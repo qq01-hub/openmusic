@@ -25,7 +25,7 @@ interface Props {
 type MenuPosition = { left: number; top: number };
 
 const PLAY_MODE_MENU_WIDTH = 280;
-const PLAY_MODE_MENU_HEIGHT = 400;
+const PLAY_MODE_MENU_HEIGHT = 440;
 const PLAY_MODE_MENU_GAP = 8;
 const MOBILE_DOUBLE_CLICK_DELAY = 280;
 
@@ -79,6 +79,7 @@ export default function PlayModeButton({
   const [artist, setArtist] = useState('');
   const [artistSource, setArtistSource] = useState<FmSource>('netease');
   const [includeCollaborations, setIncludeCollaborations] = useState(false);
+  const [includeAccompaniment, setIncludeAccompaniment] = useState(false);
   const [artistError, setArtistError] = useState('');
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -122,6 +123,7 @@ export default function PlayModeButton({
       setArtist(artistShuffle?.artist || '');
       setArtistSource(enabledSources[preferredSource] ? preferredSource : ((Object.keys(enabledSources) as FmSource[]).find((source) => enabledSources[source]) || preferredSource));
       setIncludeCollaborations(artistShuffle?.includeCollaborations === true);
+      setIncludeAccompaniment(artistShuffle?.includeAccompaniment === true);
       setArtistError('');
       setArtistEditorOpen(true);
       if (!menuOpen && buttonRef.current) setMenuPosition(getMenuPositionForButton(buttonRef.current));
@@ -155,7 +157,7 @@ export default function PlayModeButton({
     setArtistError('');
     setBusy(true);
     try {
-      const res = await setRoomPlayMode('artist-shuffle', { artist: artist.trim(), source: artistSource, includeCollaborations });
+      const res = await setRoomPlayMode('artist-shuffle', { artist: artist.trim(), source: artistSource, includeCollaborations, includeAccompaniment });
       if (!res.success) {
         setArtistError(res.error || '歌手无效，未找到可播放歌曲');
         return;
@@ -295,7 +297,11 @@ export default function PlayModeButton({
                 <input type="checkbox" checked={includeCollaborations} onChange={(event) => setIncludeCollaborations(event.target.checked)} disabled={!canControl || busy} className="h-4 w-4 accent-netease-red" />
                 包含其他歌手合唱
               </label>
-              <p className="text-xs leading-relaxed text-white/65">默认只选该歌手独唱，禁播歌曲自动排除，已播放歌曲降低权重，全部播过后重置</p>
+              <label className="flex min-h-10 cursor-pointer items-center gap-2 text-[13px] text-white/90">
+                <input type="checkbox" checked={includeAccompaniment} onChange={(event) => setIncludeAccompaniment(event.target.checked)} disabled={!canControl || busy} className="h-4 w-4 accent-netease-red" />
+                包含伴奏
+              </label>
+              <p className="text-xs leading-relaxed text-white/65">默认只选该歌手独唱并过滤伴奏，禁播歌曲自动排除，已播放歌曲降低权重，全部播过后重置</p>
               {artistError && <p id="artist-shuffle-error" role="alert" className="text-xs leading-relaxed text-red-300">{artistError}</p>}
               <button type="submit" disabled={!canControl || busy || !artist.trim() || !enabledSources[artistSource]} aria-busy={busy} className="min-h-10 w-full rounded-lg bg-netease-red px-3 text-sm font-medium text-white hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-not-allowed disabled:opacity-50">{busy ? '正在查找歌曲…' : '开启歌手随机'}</button>
             </form>

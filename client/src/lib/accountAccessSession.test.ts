@@ -616,3 +616,120 @@ test('无锁环境续期返回未延后的宽限期会话时，不广播 token-r
     env.restore();
   }
 });
+
+test('业务请求遇到 ACCOUNT_DEVICE_PROOF_REPLAY 与 ACCOUNT_DEVICE_SESSION_MISMATCH 自动重签重试且不清空 refreshAllowed', async () => {
+  const env = await setupBrowserEnv();
+  try {
+    const now = Date.now();
+    const newSessionId = 'ZyXwVuTsRqPoNmLkJiHgFeDc';
+    let metingCalls = 0;
+    const seenNonces: string[] = [];
+    const seenSids: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === '/api/session/bootstrap') {
+        return new Response(JSON.stringify({ clientId: 'user_retry_1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url === '/api/auth/session') {
+        return new Response(JSON.stringify({
+          authenticated: true,
+          account: { id: 'acct_retry_1' },
+          session: { sessionId: newSessionId, deviceKeyId: env.deviceKeyId, expiresAt: now + 3 * 86_400_000, refreshExpiresAt: now + 30 * 86_400_000, serverTime: now },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.startsWith('/api/meting')) {
+        metingCalls += 1;
+        const header = new Headers(init?.headers).get('X-OpenMusic-Device') || '';
+        const decoded = JSON.parse(Buffer.from(header, 'base64url').toString('utf8')) as { nonce: string; sid: string };
+        seenNonces.push(decoded.nonce);
+        seenSids.push(decoded.sid);
+        if (metingCalls === 1) {
+          return new Response(JSON.stringify({ code: 'ACCOUNT_DEVICE_PROOF_REPLAY', error: '设备验证失败' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (metingCalls === 3) {
+          return new Response(JSON.stringify({ code: 'ACCOUNT_DEVICE_SESSION_MISMATCH', error: '会话已更新' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    updateAccountAccess({ sessionId: SESSION_ID, deviceKeyId: env.deviceKeyId, expiresAt: now + 3 * 86_400_000, refreshExpiresAt: now + 30 * 86_400_000, serverTime: now });
+    const res1 = await fetchWithTimeout('/api/meting?server=netease&type=url&id=1');
+    assert.equal(res1.status, 200);
+    assert.notEqual(seenNonces[0], seenNonces[1]);
+
+    const res2 = await fetchWithTimeout('/api/meting?server=netease&type=url&id=2');
+    assert.equal(res2.status, 200);
+    assert.equal(seenSids[2], SESSION_ID);
+    assert.equal(seenSids[3], newSessionId);
+    assert.equal(env.dispatchedEvents.includes('openmusic:account-auth-required'), false);
+  } finally {
+    env.restore();
+  }
+});
+
+test('fetchAccountSession 临期预刷新遇临时网络错误保留有效会话，续期后遇 Cookie 落盘延迟不误返 null', async () => {
+  const env = await setupBrowserEnv();
+  try {
+    const now = Date.now();
+    const expiringSession = {
+      sessionId: SESSION_ID,
+      deviceKeyId: env.deviceKeyId,
+      expiresAt: now + 5 * 60_000,
+      refreshExpiresAt: now + 20 * 86_400_000,
+      serverTime: now,
+    };
+    const renewedSession = {
+      sessionId: SESSION_ID,
+      deviceKeyId: env.deviceKeyId,
+      expiresAt: now + 3 * 86_400_000,
+      refreshExpiresAt: now + 20 * 86_400_000,
+      serverTime: now,
+    };
+    const profile = { id: 'acct_keep_1', email: null, emailVerifiedAt: null, hasPassword: false, identities: [], createdAt: now };
+
+    // 场景 1：临期预刷新网络失败，仍保留尚有 5 分钟有效期的会话
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === '/api/auth/session') {
+        return new Response(JSON.stringify({ authenticated: true, account: profile, session: expiringSession }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url === '/api/auth/refresh') {
+        throw new TypeError('Failed to fetch');
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const kept = await fetchAccountSession();
+    assert.equal(kept?.id, 'acct_keep_1');
+
+    // 场景 2：续期成功但随后二次读 /api/auth/session 因 Cookie 落盘延迟返回 authenticated:false，兜底使用续期返回的 account
+    forgetAccountAccess();
+    let sessionReads = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === '/api/auth/session') {
+        sessionReads += 1;
+        return new Response(JSON.stringify({
+          authenticated: false,
+          account: null,
+          anonymousAllowed: false,
+          refreshAvailable: true,
+          deviceSessionId: SESSION_ID,
+          serverTime: now,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url === '/api/auth/refresh') {
+        return new Response(JSON.stringify({ ok: true, account: profile, session: renewedSession }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const recovered = await fetchAccountSession();
+    assert.equal(recovered?.id, 'acct_keep_1');
+    assert.ok(sessionReads >= 3);
+  } finally {
+    env.restore();
+  }
+});

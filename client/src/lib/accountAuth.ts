@@ -1,8 +1,9 @@
-import { assertDeviceSession } from './deviceProof';
+import { assertDeviceSession, createCompatibleTimeoutSignal } from './deviceProof';
 import {
   assertAccountSessionResponse,
   createAccountSessionSupersededError,
   isAccountSessionSupersededError,
+  isExplicitAccountDenial,
   isValidSessionMetadata,
   type AccountSessionResponse,
 } from './accountSessionRecovery';
@@ -13,6 +14,7 @@ import {
   ensureFreshAccountAccess,
   forgetAccountAccess,
   getAccountSessionGeneration,
+  getLastRefreshedAccountProfile,
   isSessionMetadataRefreshNeeded,
   migrateAccountDevice,
   refreshAccountAccess,
@@ -95,7 +97,7 @@ async function fetchAccountSessionInternal(): Promise<AccountProfile | null> {
         assertCurrent();
         await runAccountSessionTask(() => {
           assertCurrent();
-          return migrateAccountDevice(AbortSignal.timeout(10000));
+          return migrateAccountDevice(createCompatibleTimeoutSignal(10000));
         });
         assertCurrent();
         result = await fetchWithTimeout('/api/auth/session', { cache: 'no-store' }, 8000);
@@ -138,7 +140,18 @@ async function fetchAccountSessionInternal(): Promise<AccountProfile | null> {
   const needsRefresh = data.authenticated
     ? Boolean(data.session && isSessionMetadataRefreshNeeded(data.session))
     : Boolean(data.refreshAvailable);
-  if ((data.authenticated ? !await ensureFreshAccountAccess() : data.refreshAvailable && !await refreshAccountAccess())) {
+  let renewed = false;
+  let denied = false;
+  if (needsRefresh) {
+    try {
+      renewed = await refreshAccountAccess();
+      denied = !renewed;
+    } catch (error) {
+      if (!data.authenticated || !data.session || data.session.expiresAt <= data.session.serverTime
+        || isExplicitAccountDenial(error) || isAccountSessionSupersededError(error)) throw error;
+    }
+  }
+  if (denied) {
     assertCurrent();
     setAnonymousAccess(data.anonymousAllowed === true);
     useRoomStore.getState().bindAccountNickname(null, '');
@@ -149,21 +162,36 @@ async function fetchAccountSessionInternal(): Promise<AccountProfile | null> {
     assertCurrent();
     return null;
   }
-  if (needsRefresh) {
-    response = await read();
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({})) as { error?: string; code?: string };
-      throw Object.assign(new Error(error.error || '账户状态读取失败，请稍后重试'), { code: error.code, status: response.status });
+  let refreshedProfile: AccountProfile | null = null;
+  if (renewed) {
+    const readAfterRefresh = async () => {
+      const next = await read();
+      const body: unknown = await next.json().catch(() => null);
+      assertCurrent();
+      if (!next.ok) {
+        const error = body as { error?: string; code?: string } | null;
+        throw Object.assign(new Error(error?.error || '账户状态读取失败，请稍后重试'), { code: error?.code, status: next.status });
+      }
+      assertAccountSessionResponse(body);
+      return body;
+    };
+    data = await readAfterRefresh();
+    if (!data.authenticated) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      assertCurrent();
+      data = await readAfterRefresh();
     }
-    const nextData: unknown = await response.json().catch(() => null);
-    assertAccountSessionResponse(nextData);
-    data = nextData;
-    assertCurrent();
-    updateAccountAccess(data.session);
+    if (!data.authenticated) {
+      const profile = getLastRefreshedAccountProfile<AccountProfile>();
+      if (profile?.id && Array.isArray(profile.identities)) refreshedProfile = profile;
+      else throw Object.assign(new Error('账户服务暂未就绪，请稍后重试'), { code: 'ACCOUNT_SESSION_UNAVAILABLE', status: 503 });
+    } else {
+      updateAccountAccess(data.session, Boolean(data.refreshAvailable));
+    }
   }
   assertCurrent();
-  const account = data.authenticated && data.account ? data.account : null;
-  if (account) await assertDeviceSession(data.session?.deviceKeyId);
+  const account = data.authenticated && data.account ? data.account : refreshedProfile;
+  if (data.authenticated && account) await assertDeviceSession(data.session?.deviceKeyId);
   assertCurrent();
   setAnonymousAccess(!account && data.anonymousAllowed === true);
   if (account) {

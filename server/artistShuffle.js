@@ -10,10 +10,16 @@ export function normalizeArtistShuffleOptions(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)
     || typeof value.artist !== 'string' || !value.artist.trim() || value.artist.length > 80
     || /[\u0000-\u001f\u007f]/u.test(value.artist) || !SOURCES.has(value.source)
-    || (value.includeCollaborations !== undefined && typeof value.includeCollaborations !== 'boolean')) {
+    || (value.includeCollaborations !== undefined && typeof value.includeCollaborations !== 'boolean')
+    || (value.includeAccompaniment !== undefined && typeof value.includeAccompaniment !== 'boolean')) {
     return null;
   }
-  return { artist: value.artist.trim(), source: value.source, includeCollaborations: value.includeCollaborations === true };
+  return {
+    artist: value.artist.trim(),
+    source: value.source,
+    includeCollaborations: value.includeCollaborations === true,
+    includeAccompaniment: value.includeAccompaniment === true,
+  };
 }
 
 export function matchesShuffleArtist(song, options) {
@@ -24,6 +30,37 @@ export function matchesShuffleArtist(song, options) {
   if (credit === target) return true;
   return options.includeCollaborations === true
     && credit.split(/\s*(?:[/、,，;&＆]|\bfeat\.?\s+|\bft\.?\s+|\bfeaturing\s+)\s*/iu).includes(target);
+}
+
+const VERSION_TAG = /^(?:(?:(?:纯|原版|官方|消音|高清|无损|立体声|和声)\s*)?伴奏(?:版|版本|带|音轨)?|(?:ktv|卡拉\s*ok)(?:\s*(?:版|版本|伴奏|伴奏版))?|(?:消音|去人声|无人声)(?:版|版本|伴奏)?|(?:instrumental|inst\.?|off[\s-]*vocal|no[\s-]*vocal|without\s+vocals?|vocal[\s-]*less|karaoke|backing\s+track|minus\s+one)(?:\s+(?:ver\.?|version|mix|edit|track))?|オフボーカル|(?:オリジナル[・\s]*)?カラオケ)$/iu;
+const BRACKET_TAG = /\(([^()]*)\)|\[([^\[\]]*)\]|【([^【】]*)】|「([^「」]*)」|『([^『』]*)』/gu;
+const TRAILING_TAGS = /(?:\s*(?:\([^()]*\)|\[[^\[\]]*\]|【[^【】]*】|「[^「」]*」|『[^『』]*』))+$/u;
+const STRONG_SUFFIX = /(?:纯伴奏|原版伴奏|官方伴奏|消音伴奏|高清伴奏|无损伴奏|立体声伴奏|和声伴奏|伴奏版|伴奏带|ktv版|ktv伴奏|ktv伴奏版|卡拉ok版|消音版)$/iu;
+const SPACED_SUFFIX = /\s+(?:伴奏(?:版|版本)?|纯伴奏|消音伴奏|消音版|ktv版|ktv伴奏|off[\s-]*vocal|no[\s-]*vocal|inst\.|backing\s+track|minus\s+one|(?:instrumental|karaoke)\s+(?:ver\.?|version))$/iu;
+
+export function isAccompanimentSong(song) {
+  const name = String(song?.name || '').normalize('NFKC').trim().replace(/《[^》]*》/gu, '');
+  for (const [, ...groups] of name.matchAll(BRACKET_TAG)) {
+    const tag = groups.find((value) => value !== undefined) || '';
+    if (tag.split(/[/|、,;·+&–—~]|\s+-\s+/u).some((part) => {
+      const clean = part.trim();
+      if (/(?:非|不含|含|附|带)伴奏|with\s+vocals?/iu.test(clean)) return false;
+      return /(?<![的之为给无没不非含附爱来做当])伴奏(?:版|版本|带|音轨|纯音乐)?(?=$|\s)/u.test(clean) || VERSION_TAG.test(clean);
+    })) return true;
+  }
+  const title = name.replace(TRAILING_TAGS, '').trim();
+  for (const candidate of new Set([name, title])) {
+    const separated = candidate.match(/^(.+)\s*[-–—_~|/:]\s*(.+)$/u);
+    if (separated && VERSION_TAG.test(separated[2])) return true;
+    if (/\p{Script=Han}.*\s+instrumental$/iu.test(candidate)) return true;
+    const suffix = candidate.match(SPACED_SUFFIX) || candidate.match(STRONG_SUFFIX);
+    if (suffix && candidate.slice(0, suffix.index).trim() && !/[不非含附带无没]$/u.test(candidate.slice(0, suffix.index).trim())) return true;
+  }
+  return false;
+}
+
+export function matchesArtistShuffleSong(song, options) {
+  return matchesShuffleArtist(song, options) && (options?.includeAccompaniment === true || !isAccompanimentSong(song));
 }
 
 export function normalizeArtistShuffleSongs(value, source) {
@@ -78,7 +115,7 @@ export async function fetchArtistShuffleSongs(options, fetchProvider = fetchMeti
 
 /** 已播放歌曲权重为未播放的十分之一，全部播过后开始新一轮 */
 export function selectArtistShuffleSong(songs, options, currentSong, playedKeys = new Set(), random = Math.random) {
-  const usable = songs.filter((song) => matchesShuffleArtist(song, options));
+  const usable = songs.filter((song) => matchesArtistShuffleSong(song, options));
   if (!usable.length) return null;
   const currentKey = currentSong ? songKey(currentSong) : '';
   if (usable.every((song) => playedKeys.has(songKey(song)) || songKey(song) === currentKey)) {

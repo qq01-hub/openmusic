@@ -1057,11 +1057,13 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
             if (canProxy) {
               const proxied = toProxiedMediaUrl(currentSrc);
               if (proxied !== currentSrc) {
+                const signedProxied = await resolveSignedApiUrl(proxied).catch(() => null);
+                if (!signedProxied || useRoomStore.getState().room?.current?.queueId !== current.queueId) return;
                 const resumeAt = Number.isFinite(controller.audio.currentTime)
                   ? controller.audio.currentTime
                   : 0;
                 controller.audio.pause();
-                controller.audio.src = proxied;
+                controller.audio.src = signedProxied;
                 if (current) bindAudioQueueId(controller.audio, current.queueId);
                 controller.audio.load();
                 debugLog('audio_proxy_fallback', debugLine({

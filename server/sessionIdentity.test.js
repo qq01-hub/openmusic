@@ -14,7 +14,7 @@ import {
   GUEST_CLIENT_NETWORK_BINDING_TTL_SEC,
   createClientNetworkBindingStore,
 } from './clientIpBinding.js';
-import { shouldIssueGuestHandoff, shouldMigrateFavorites } from './sessionIdentity.js';
+import { shouldIssueGuestHandoff, shouldMigrateFavorites, shouldRefreshRoomIdentity } from './sessionIdentity.js';
 
 test('同一稳定房间身份重新登录时仍需签发游客收藏迁移凭证', () => {
   assert.equal(shouldIssueGuestHandoff({ userId: 'guest_same' }, 'guest_same', true), true);
@@ -313,3 +313,10 @@ test('客户端网络绑定支持账户 30 天与游客 3 天分级 TTL', async 
   assert.equal(writes[1].options.EX, GUEST_CLIENT_NETWORK_BINDING_TTL_SEC);
 });
 import { toIpBucket } from './clientIp.js';
+
+test('shouldRefreshRoomIdentity 在传入临期阈值时自动触发续签并兼容旧两参数调用', () => {
+  assert.equal(shouldRefreshRoomIdentity({ userId: 'u1', expiresAt: 1000 }, 'u1'), false);
+  assert.equal(shouldRefreshRoomIdentity({ userId: 'u1', expiresAt: 2000 }, 'u1', { nowSec: 1500, renewWithinSec: 600 }), true);
+  assert.equal(shouldRefreshRoomIdentity({ userId: 'u1', expiresAt: 3000 }, 'u1', { nowSec: 1500, renewWithinSec: 600 }), false);
+  assert.equal(shouldRefreshRoomIdentity({ userId: 'u1' }, 'u1', { nowSec: 1500, renewWithinSec: 600 }), true);
+});

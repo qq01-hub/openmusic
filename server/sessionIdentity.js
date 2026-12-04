@@ -1,5 +1,7 @@
-export function shouldRefreshRoomIdentity(currentIdentity, roomUserId) {
-  return currentIdentity?.userId !== roomUserId;
+export function shouldRefreshRoomIdentity(currentIdentity, roomUserId, { nowSec, renewWithinSec } = {}) {
+  if (currentIdentity?.userId !== roomUserId) return true;
+  return Number.isFinite(nowSec) && Number.isFinite(renewWithinSec) && renewWithinSec > 0
+    && (!Number.isFinite(currentIdentity?.expiresAt) || currentIdentity.expiresAt - nowSec <= renewWithinSec);
 }
 
 export function shouldIssueGuestHandoff(

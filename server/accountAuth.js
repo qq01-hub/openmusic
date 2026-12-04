@@ -365,7 +365,12 @@ export function createAccountAuthService({
     const id = normalizeAccountId(userId);
     if (!id) return null;
     const store = ensureStore(getStore, isStoreReady);
-    return normalizeAccountRecord(parseStoredJson(await store.get(accountKey(id))));
+    try {
+      return normalizeAccountRecord(parseStoredJson(await store.get(accountKey(id))));
+    } catch (error) {
+      if (error instanceof AccountAuthError) throw error;
+      throw new AccountAuthError('REDIS_UNAVAILABLE', '账户存储暂不可用，请稍后重试', 503);
+    }
   }
 
   async function updateNickname(userId, value, { initializeOnly = false } = {}) {
@@ -402,7 +407,10 @@ export function createAccountAuthService({
     const roomUserId = normalizeRoomUserId(userId);
     if (!roomUserId) return null;
     const store = ensureStore(getStore, isStoreReady);
-    const rawOwnerId = String(await store.get(roomIdentityKey(roomUserId)) || '').trim();
+    const rawOwnerId = String(await store.get(roomIdentityKey(roomUserId)).catch((error) => {
+      if (error instanceof AccountAuthError) throw error;
+      throw new AccountAuthError('REDIS_UNAVAILABLE', '账户存储暂不可用，请稍后重试', 503);
+    }) || '').trim();
     if (!rawOwnerId) return null;
     const ownerId = normalizeAccountId(rawOwnerId);
     if (!ownerId) {
@@ -983,6 +991,7 @@ export function createAccountAuthService({
     createSession: tokens.issue,
     resolveSession: tokens.resolve,
     inspectSession: tokens.inspect,
+    inspectExpiredSession: tokens.inspectExpired,
     inspectRefreshSession: tokens.inspectRefresh,
     refreshSession: tokens.refresh,
     revokeSession: tokens.revoke,
@@ -1009,6 +1018,7 @@ export const unbindExternalIdentity = defaultService.unbindExternalIdentity;
 export const createAccountSession = defaultService.createSession;
 export const resolveAccountSession = defaultService.resolveSession;
 export const inspectAccountSession = defaultService.inspectSession;
+export const inspectExpiredAccountSession = defaultService.inspectExpiredSession;
 export const inspectAccountRefreshSession = defaultService.inspectRefreshSession;
 export const refreshAccountSession = defaultService.refreshSession;
 export const revokeAccountSession = defaultService.revokeSession;
