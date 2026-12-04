@@ -51,7 +51,7 @@ export default function VolumeControl({
 
   useEffect(() => {
     const root = rootRef.current;
-    if (!root || (compact && !expanded)) return;
+    if (!root) return;
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.deltaY === 0) return;
       event.preventDefault();
@@ -61,7 +61,7 @@ export default function VolumeControl({
     };
     root.addEventListener('wheel', onWheel, { passive: false });
     return () => root.removeEventListener('wheel', onWheel);
-  }, [compact, expanded]);
+  }, [compact]);
 
   useEffect(() => {
     if (!compact || !expanded) return;
@@ -99,7 +99,7 @@ export default function VolumeControl({
   if (compact) {
     return (
       <div ref={rootRef} className={`relative z-30 flex shrink-0 items-center ${className}`}>
-        <Tooltip content={`音量 ${pct}（展开后滚轮调节，双击静音）`}>
+        <Tooltip content={`音量 ${pct}（滚轮调节，双击静音）`}>
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
