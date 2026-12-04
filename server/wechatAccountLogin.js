@@ -1,5 +1,6 @@
 import { evalRedisScript } from './redisScripts.js';
 import { createHash, randomBytes } from 'node:crypto';
+import { toIpBucket } from './clientIp.js';
 
 export const WECHAT_ACCOUNT_LOGIN_COOKIE = 'openmusic_wechat_account_login';
 export const WECHAT_ACCOUNT_LOGIN_TTL_SEC = 300;
@@ -152,7 +153,8 @@ export function createWechatAccountLogin({ getStore, request = fetch, now = () =
   }
 
   async function start(ip, previousToken = '') {
-    await limit(`${prefix}start-ip:${digest(String(ip))}`, 10);
+    const ipBucket = toIpBucket(ip) || String(ip || '');
+    await limit(`${prefix}start-ip:${digest(ipBucket)}`, 10);
     const params = new URLSearchParams({ appid: 'wx_webfilehelper', redirect_uri: LOGIN_PAGE, fun: 'new', lang: 'zh_CN', _: String(now()) });
     const result = await official(`https://login.wx2.qq.com/jslogin?${params}`);
     const uuid = scriptField(result.text, 'window.QRLogin.uuid');

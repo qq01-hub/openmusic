@@ -4,6 +4,7 @@ import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } fr
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { getRuntimeConfig } from './runtimeConfig.js';
+import { normalizeClientIp, toIpBucket } from './clientIp.js';
 import {
   migrateLegacyAdminEntryConfig,
   sanitizeAdminEntryPath,
@@ -121,7 +122,8 @@ export function isSetupRequired() {
 }
 
 function clientIp(req) {
-  return String(req.ip || req.socket?.remoteAddress || 'unknown');
+  const raw = req.ip || req.socket?.remoteAddress || '';
+  return toIpBucket(raw) || String(raw || 'unknown');
 }
 
 function readSetupTokenFile() {
@@ -199,7 +201,7 @@ export function extractSetupToken(req) {
 }
 
 export function isLoopbackRequest(req) {
-  const remote = String(req.socket?.remoteAddress || req.ip || '').replace(/^::ffff:/, '');
+  const remote = normalizeClientIp(req.socket?.remoteAddress || req.ip || '');
   return remote === '::1' || remote === '127.0.0.1' || remote.startsWith('127.');
 }
 

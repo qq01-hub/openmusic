@@ -1,5 +1,6 @@
 import { evalRedisScript } from './redisScripts.js';
 import { createHash } from 'node:crypto';
+import { toIpBucket } from './clientIp.js';
 
 const DISTRIBUTED_FIXED_WINDOW_SCRIPT = `
 local count = redis.call('INCR', KEYS[1])
@@ -100,7 +101,7 @@ export function getSocketEventRatePolicy(event) {
 export function buildSocketRatePrincipal({ userId, ip }) {
   const identity = String(userId || '').trim();
   if (identity) return `user:${identity}`;
-  const address = String(ip || '').trim();
+  const address = toIpBucket(ip) || String(ip || '').trim();
   return `ip:${address || 'unknown'}`;
 }
 

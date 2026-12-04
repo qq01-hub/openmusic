@@ -6,6 +6,7 @@
 
 import { getRuntimeConfig } from './runtimeConfig.js';
 import { SOFT_BLOCK_CODES, softBlockMessage } from './softBlock.js';
+import { toIpBucket } from './clientIp.js';
 
 const MAX_KEYS = 8_000;
 
@@ -65,8 +66,9 @@ export function checkRoomCreateCooldown({ ip, deviceId, userId } = {}) {
   const keys = cooldownKeys({ deviceId, userId });
   if (keys.length === 0) {
     // 无设备/用户标识时退化为按 IP 宽松限流（防裸刷）
-    if (ip && ipLooseCooldownMs > 0) {
-      const ipKey = `ip-loose:${ip}`;
+    const ipBucket = toIpBucket(ip) || String(ip || '').trim();
+    if (ipBucket && ipLooseCooldownMs > 0) {
+      const ipKey = `ip-loose:${ipBucket}`;
       const until = cooldownUntil.get(ipKey) || 0;
       if (until > now) {
         const retryAfterSec = Math.max(1, Math.ceil((until - now) / 1000));
@@ -114,7 +116,8 @@ function markCooldown({ ip, deviceId, userId }, now) {
     }
   } else if (ip && ipLooseCooldownMs > 0) {
     // 无 did/uid：IP 用更短冷却，降低 NAT 误伤面
-    rememberMapEntry(cooldownUntil, `ip-loose:${ip}`, now + ipLooseCooldownMs, MAX_KEYS);
+    const ipBucket = toIpBucket(ip) || String(ip || '').trim();
+    if (ipBucket) rememberMapEntry(cooldownUntil, `ip-loose:${ipBucket}`, now + ipLooseCooldownMs, MAX_KEYS);
   }
 }
 

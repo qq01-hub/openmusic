@@ -1,10 +1,10 @@
-import { isIP } from 'node:net';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { customAlphabet } from 'nanoid';
 import { getRedisClient } from './roomStorage.js';
 import { sanitizeDeviceId } from './deviceIdentity.js';
+import { matchesIpTarget, normalizeClientIp, normalizeIpTarget } from './clientIp.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** 旧版本地文件，仅启动时迁移进 Redis 后删除 */
@@ -17,23 +17,15 @@ const MAX_BANS = 500;
 /** @type {Array<{ id: string, type: 'ip'|'device', value: string, reason: string, source: 'manual', at: number }>} */
 let bans = [];
 
-function normalizeIp(raw) {
-  let ip = String(raw || '').replace(/^::ffff:/, '').trim();
-  if (!ip) return '';
-  if (ip.includes(',')) ip = ip.split(',')[0].trim();
-  const v4WithPort = ip.match(/^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/);
-  if (v4WithPort) ip = v4WithPort[1];
-  return isIP(ip) ? ip : '';
-}
-
 function normalizeBanValue(type, value) {
-  if (type === 'ip') return normalizeIp(value);
+  if (type === 'ip') return normalizeIpTarget(value);
   if (type === 'device') return sanitizeDeviceId(value);
   return '';
 }
 
 function sanitizeBanList(parsed) {
   if (!Array.isArray(parsed)) return [];
+  const seen = new Set();
   return parsed
     .map((item) => {
       const type = item?.type === 'device' ? 'device' : (item?.type === 'ip' ? 'ip' : '');
@@ -41,6 +33,9 @@ function sanitizeBanList(parsed) {
       if (!type || !value) return null;
       // 已废弃自动封禁：历史 auto 记录直接丢弃
       if (item?.source === 'auto') return null;
+      const key = `${type}:${value}`;
+      if (seen.has(key)) return null;
+      seen.add(key);
       return {
         id: String(item.id || generateBanId()).slice(0, 32),
         type,
@@ -111,10 +106,12 @@ export async function initSiteBans() {
       const rawCount = Array.isArray(parsed) ? parsed.length : 0;
       bans = sanitizeBanList(parsed);
       deleteLegacyLocalBans();
-      if (rawCount !== bans.length) {
+      const valuesChanged = Array.isArray(parsed) && parsed.length === bans.length
+        && parsed.some((item, index) => item?.value !== bans[index]?.value);
+      if (rawCount !== bans.length || valuesChanged) {
         try {
           await persistBans();
-          console.log(`site-ban: 已丢弃 ${rawCount - bans.length} 条历史自动封禁`);
+          if (rawCount !== bans.length) console.log(`site-ban: 已丢弃 ${rawCount - bans.length} 条历史自动封禁`);
         } catch (persistErr) {
           console.error('site-ban 清理自动封禁写回失败:', persistErr?.message || persistErr);
         }
@@ -147,10 +144,10 @@ export function listSiteBans() {
 }
 
 export function isSiteBanned({ ip, deviceId } = {}) {
-  const normalizedIp = normalizeIp(ip);
+  const normalizedIp = normalizeClientIp(ip);
   const normalizedDevice = sanitizeDeviceId(deviceId);
   for (const ban of bans) {
-    if (ban.type === 'ip' && normalizedIp && ban.value === normalizedIp) return ban;
+    if (ban.type === 'ip' && normalizedIp && matchesIpTarget(ban.value, normalizedIp)) return ban;
     if (ban.type === 'device' && normalizedDevice && ban.value === normalizedDevice) return ban;
   }
   return null;
@@ -161,7 +158,7 @@ export async function addSiteBan({ type, value, reason } = {}) {
   const normalized = normalizeBanValue(banType, value);
   if (!banType) return { success: false, error: '封禁类型无效（ip / device）' };
   if (!normalized) {
-    return { success: false, error: banType === 'ip' ? 'IP 地址无效' : 'deviceId 无效' };
+    return { success: false, error: banType === 'ip' ? 'IP 地址无效（支持 IPv4、IPv6 或 IPv6 /64 网段）' : 'deviceId 无效' };
   }
   if (bans.some((b) => b.type === banType && b.value === normalized)) {
     return { success: false, error: '该目标已在封禁列表中' };

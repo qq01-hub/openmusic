@@ -1,4 +1,4 @@
-import { isIP } from 'node:net';
+import { normalizeClientIp, toIpBucket } from './clientIp.js';
 import { riskChallengeChannel } from './riskChallengeBus.js';
 import { normalizeDeviceKey, verifyDeviceProof, DeviceProofError, CONSUME_DEVICE_PROOF } from './deviceProof.js';
 import { evalRedisScript } from './redisScripts.js';
@@ -353,9 +353,11 @@ export function createAccountTokenService({ getStore, getAccount, now = () => Da
       return { ...current, deviceMigrationRequired: true };
     }
     const proof = verifyDeviceProof(req, req.headers?.['x-openmusic-device'], current.deviceKey, current.sessionId, now());
+    const normalizedIp = normalizeClientIp(ip);
+    const ipBucket = toIpBucket(normalizedIp);
     const result = await run(client => evalRedisScript(client, CONSUME_DEVICE_PROOF, {
       keys: [familyKey(current.sessionId), proofKey(current.sessionId), activityKey(current.sessionId), networkKey(current.sessionId)],
-      arguments: [String(now()), proof.nonce, String(proof.timestamp + 60001), isIP(ip) ? ip : ''],
+      arguments: [String(now()), proof.nonce, String(proof.timestamp + 60001), normalizedIp, ipBucket],
     }));
     const proofStatus = Number(result);
     if (proofStatus !== 1 && proofStatus !== 2) throw new DeviceProofError(proofStatus === -2 ? 'ACCOUNT_DEVICE_RATE_LIMITED' : 'ACCOUNT_DEVICE_PROOF_REPLAY', proofStatus === -2 ? 429 : 401);

@@ -3,10 +3,10 @@ import { riskChallengeChannel } from './riskChallengeBus.js';
 import { getRuntimeConfig } from './runtimeConfig.js';
 import { evalRedisScript } from './redisScripts.js';
 import { createHash, randomBytes } from 'node:crypto';
-import { isIP } from 'node:net';
 import { getRedisClient } from './roomStorage.js';
 import { normalizeRiskError } from './riskErrors.js';
 import { normalizeMusicResponseEvent, summarizeMusicSamples } from './riskMusicResponse.js';
+import { normalizeClientIp, normalizeIpTarget, toIpBucket } from './clientIp.js';
 
 const DAY = 86_400_000;
 const CHINA_OFFSET = 8 * 60 * 60 * 1000;
@@ -74,20 +74,16 @@ function parseJsonRecords(entries) {
 }
 
 function cleanIp(value) {
-  const ip = String(value || '').trim();
-  if (isIP(ip) === 4) return ip;
-  if (isIP(ip) !== 6 || ip.includes('%')) return 'unknown';
-  const normalized = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
-  const mapped = normalized.match(/^::ffff:([0-9a-f]+):([0-9a-f]+)$/u);
-  if (!mapped) return normalized;
-  const high = Number.parseInt(mapped[1], 16);
-  const low = Number.parseInt(mapped[2], 16);
-  return [high >> 8, high & 255, low >> 8, low & 255].join('.');
+  return normalizeClientIp(value) || 'unknown';
+}
+
+function cleanIpBucket(value) {
+  return toIpBucket(value) || 'unknown';
 }
 
 export function latestRiskIp(entries) {
   return entries
-    .filter(entry => entry && typeof entry.ip === 'string' && isIP(entry.ip) && entry.ip !== 'unknown')
+    .filter(entry => entry && typeof entry.ip === 'string' && Boolean(normalizeClientIp(entry.ip)))
     .sort((left, right) => Number(right.lastSeenAt || 0) - Number(left.lastSeenAt || 0))[0]?.ip || '';
 }
 
@@ -271,6 +267,7 @@ ${HUMAN_GATE_LUA}
 local now = tonumber(ARGV[1])
 local id = ARGV[2]
 local ip = ARGV[3]
+local ipBucket = (ARGV[31] and ARGV[31] ~= '') and ARGV[31] or ip
 local kind = ARGV[4]
 redis.call('HSETNX', KEYS[1], 'firstSeenAt', ARGV[1])
 redis.call('HSETNX', KEYS[1], 'status', 'normal')
@@ -356,7 +353,8 @@ if code ~= '' then
   redis.call('HINCRBY', KEYS[4], 'denied', 1)
   redis.call('HSET', KEYS[1], 'lastDeniedAt', now, 'lastDeniedCode', code)
 end
-redis.call('ZADD', KEYS[6], now, ip)
+if ip ~= ipBucket then redis.call('ZREM', KEYS[6], ip) end
+redis.call('ZADD', KEYS[6], now, ipBucket)
 redis.call('ZREMRANGEBYSCORE', KEYS[6], '-inf', now - 86400000)
 redis.call('ZREMRANGEBYRANK', KEYS[6], 0, -501)
 redis.call('EXPIRE', KEYS[6], 172800)
@@ -370,13 +368,14 @@ if ip == 'unknown' then shared = 0 end
 local sequence = redis.call('HGET', KEYS[1], 'requests')
 local isMusic = kind == 'music' or ARGV[13] == '1'
 if isMusic and ip ~= 'unknown' then
-  local previous = redis.call('HMGET', KEYS[1], 'lastMusicIp', 'lastMusicAt', 'lastMusicChangeAt')
-  if previous[1] and previous[1] ~= ip and tonumber(previous[2] or '0') >= now - 600000 and now - tonumber(previous[3] or '0') >= 15000 then
+  local previous = redis.call('HMGET', KEYS[1], 'lastMusicBucket', 'lastMusicAt', 'lastMusicChangeAt')
+  if previous[1] and previous[1] ~= ipBucket and tonumber(previous[2] or '0') >= now - 600000 and now - tonumber(previous[3] or '0') >= 15000 then
     redis.call('ZADD', KEYS[16], now, ARGV[1] .. ':' .. sequence)
     redis.call('HSET', KEYS[1], 'lastMusicChangeAt', now)
   end
-  redis.call('HSET', KEYS[1], 'lastMusicIp', ip, 'lastMusicAt', now)
-  redis.call('ZADD', KEYS[15], now, ip)
+  redis.call('HSET', KEYS[1], 'lastMusicIp', ip, 'lastMusicBucket', ipBucket, 'lastMusicAt', now)
+  if ip ~= ipBucket then redis.call('ZREM', KEYS[15], ip) end
+  redis.call('ZADD', KEYS[15], now, ipBucket)
 end
 for _, key in ipairs({KEYS[15], KEYS[16]}) do
   redis.call('ZREMRANGEBYSCORE', key, '-inf', now - 600000)
@@ -474,6 +473,7 @@ return {'', 0}
 `;
 
 const LOGIN_SCRIPT = `${SCORE_LUA}
+local ipBucket = (ARGV[11] and ARGV[11] ~= '') and ARGV[11] or ARGV[3]
 redis.call('HSETNX', KEYS[1], 'firstSeenAt', ARGV[1])
 redis.call('HSETNX', KEYS[1], 'status', 'normal')
 redis.call('HSET', KEYS[1], 'lastSeenAt', ARGV[1], 'lastLoginAt', ARGV[1], 'lastLoginIp', ARGV[3], 'lastNetworkIp', ARGV[3], 'email', ARGV[4], 'createdAt', ARGV[5])
@@ -495,7 +495,8 @@ redis.call('ZADD', KEYS[3], ARGV[1], ARGV[3])
 redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', tonumber(ARGV[1]) - 7776000000)
 redis.call('ZREMRANGEBYRANK', KEYS[3], 0, -101)
 redis.call('EXPIRE', KEYS[3], 7776000)
-redis.call('ZADD', KEYS[4], ARGV[1], ARGV[3])
+if ARGV[3] ~= ipBucket then redis.call('ZREM', KEYS[4], ARGV[3]) end
+redis.call('ZADD', KEYS[4], ARGV[1], ipBucket)
 redis.call('ZREMRANGEBYSCORE', KEYS[4], '-inf', tonumber(ARGV[1]) - 86400000)
 redis.call('ZREMRANGEBYRANK', KEYS[4], 0, -501)
 redis.call('EXPIRE', KEYS[4], 172800)
@@ -573,7 +574,9 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
     }
   }
   const profileKey = (id) => `${prefix}account:${accountId(id)}`;
-  const ipKey = (ip) => `${prefix}ip:${createHash('sha256').update(cleanIp(ip)).digest('hex')}`;
+  const ipHashKey = (value) => `${prefix}ip:${createHash('sha256').update(value).digest('hex')}`;
+  const exactIpKey = (ip) => ipHashKey(cleanIp(ip));
+  const ipKey = (ip) => ipHashKey(cleanIpBucket(ip));
   const dateKey = riskDate;
   const dailyKey = (id, timestamp) => `${prefix}day-cn:${id}:${dateKey(timestamp)}`;
   const roomDayKey = (id, timestamp) => `${prefix}room-day:${id}:${dateKey(timestamp)}`;
@@ -621,6 +624,7 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
       const addresses = await run(client => client.hmGet(profileKey(id), ['lastNetworkIp', 'lastRequestIp', 'lastLoginIp']));
       const expected = addresses.find(Boolean) || '';
       const address = cleanIp(expected);
+      const bucket = cleanIpBucket(address);
       const result = await run(client => evalRedisScript(client, `${SCORE_LUA}
         if redis.call('HEXISTS', KEYS[1], 'firstSeenAt') == 0 then return 0 end
         local current = redis.call('HGET', KEYS[1], 'lastNetworkIp') or redis.call('HGET', KEYS[1], 'lastRequestIp') or redis.call('HGET', KEYS[1], 'lastLoginIp') or ''
@@ -640,7 +644,7 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
           redis.call('ZADD', KEYS[10], score, ARGV[3]); redis.call('ZADD', KEYS[11], seen, ARGV[3]); redis.call('ZREM', KEYS[12], ARGV[3]); redis.call('ZREM', KEYS[13], ARGV[3])
         end
         return score
-      `, { keys: [profileKey(id), dailyKey(id, timestamp), `${prefix}recent-ips:${id}`, ipKey(address), `${prefix}clients:${id}`, roomDayKey(id, timestamp), `${prefix}scores`, `${prefix}music-ips:${id}`, `${prefix}music-ip-changes:${id}`, `${prefix}main-scores`, `${prefix}main-recent`, `${prefix}blocked-scores`, `${prefix}blocked-recent`, `${prefix}day-scores:${dateKey(timestamp)}`], arguments: [String(timestamp), '', id, address, expected] }));
+      `, { keys: [profileKey(id), dailyKey(id, timestamp), `${prefix}recent-ips:${id}`, ipKey(address), `${prefix}clients:${id}`, roomDayKey(id, timestamp), `${prefix}scores`, `${prefix}music-ips:${id}`, `${prefix}music-ip-changes:${id}`, `${prefix}main-scores`, `${prefix}main-recent`, `${prefix}blocked-scores`, `${prefix}blocked-recent`, `${prefix}day-scores:${dateKey(timestamp)}`], arguments: [String(timestamp), '', id, bucket, expected] }));
       if (result !== -1) {
         if (!Number.isSafeInteger(result) || result < 0 || result > 100) throw new RiskControlError('RISK_STORAGE_UNAVAILABLE', '风险评分暂不可用，请稍后重试');
         return result;
@@ -719,10 +723,11 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
     const id = accountId(account?.id);
     const timestamp = now();
     const address = cleanIp(ip);
+    const bucket = cleanIpBucket(address);
     await ensureDaily(id, timestamp);
     const result = await run((client) => evalRedisScript(client, LOGIN_SCRIPT, {
       keys: [profileKey(id), `${prefix}accounts`, `${prefix}ips:${id}`, `${prefix}recent-ips:${id}`, ipKey(address), `${prefix}logins:${id}`, `${prefix}scores`, `${prefix}status:`, `${prefix}clients:${id}`, `${prefix}client-info:${id}`, `${prefix}main-scores`, `${prefix}main-recent`, `${prefix}blocked-scores`, `${prefix}blocked-recent`],
-      arguments: [String(timestamp), id, address, String(account.email || ''), String(account.createdAt || 0), registration ? '1' : '0', JSON.stringify({ at: timestamp, ip: address, method, userAgent: clientSignal(userAgent)[1] }), ...clientSignal(userAgent), Number.isSafeInteger(humanVerifiedAt) && humanVerifiedAt > 0 && humanVerifiedAt <= timestamp && humanVerifiedAt >= timestamp - 300000 ? '1' : '0'],
+      arguments: [String(timestamp), id, address, String(account.email || ''), String(account.createdAt || 0), registration ? '1' : '0', JSON.stringify({ at: timestamp, ip: address, method, userAgent: clientSignal(userAgent)[1] }), ...clientSignal(userAgent), Number.isSafeInteger(humanVerifiedAt) && humanVerifiedAt > 0 && humanVerifiedAt <= timestamp && humanVerifiedAt >= timestamp - 300000 ? '1' : '0', bucket],
     }));
     if (!result) throw new RiskControlError('RISK_STORAGE_UNAVAILABLE', '登录记录暂不可用，请稍后重试');
     await refreshScore(id);
@@ -732,21 +737,22 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
     const id = accountId(account?.id);
     const timestamp = now();
     const address = cleanIp(ip);
+    const bucket = cleanIpBucket(address);
     const requestId = randomBytes(16).toString('hex');
     const category = ['api', 'music', 'socket', 'image'].includes(kind) ? kind : 'api';
     const action = ['url', 'search', 'pic', 'lrc', 'song', 'playlist', 'search_playlist', 'fm', 'source', 'media', 'qr', 'queue', 'refresh'].includes(operation) ? operation : category;
     const [policy] = await Promise.all([getPolicy(), ensureDaily(id, timestamp)]);
-    const addressHash = createHash('sha256').update(address).digest('hex');
-    const addressIpKey = `${prefix}ip:${addressHash}`;
+    const bucketHash = createHash('sha256').update(bucket).digest('hex');
+    const bucketIpKey = `${prefix}ip:${bucketHash}`;
     const today = dateKey(timestamp);
     const minuteBucket = Math.floor(timestamp / 60_000);
     const runtimeConfig = getRuntimeConfig();
     const options = {
-      keys: [profileKey(id), `${prefix}accounts`, `${prefix}minute:${id}:${minuteBucket}`, `${prefix}day-cn:${id}:${today}`, `${addressIpKey}:minute:${minuteBucket}`, `${prefix}recent-ips:${id}`, addressIpKey, `${prefix}scores`, `${prefix}alert:${id}`, `${prefix}status:`, `${prefix}events`, `${prefix}room-day:${id}:${today}`, `${prefix}clients:${id}`, `${prefix}client-info:${id}`, `${prefix}music-ips:${id}`, `${prefix}music-ip-changes:${id}`, `${prefix}request-ips:${id}`, `${prefix}request-ip-counts:${id}`, `${prefix}request-events:${id}`, `${prefix}ips:${id}`, `${prefix}main-scores`, `${prefix}main-recent`, `${prefix}blocked-scores`, `${prefix}blocked-recent`, `${prefix}today-requests:${today}`, `${prefix}url-window:${id}:${addressHash}`, `${addressIpKey}:url-minute:${minuteBucket}`, `${prefix}day-scores:${today}`, `${prefix}decisions:${id}`],
+      keys: [profileKey(id), `${prefix}accounts`, `${prefix}minute:${id}:${minuteBucket}`, `${prefix}day-cn:${id}:${today}`, `${bucketIpKey}:minute:${minuteBucket}`, `${prefix}recent-ips:${id}`, bucketIpKey, `${prefix}scores`, `${prefix}alert:${id}`, `${prefix}status:`, `${prefix}events`, `${prefix}room-day:${id}:${today}`, `${prefix}clients:${id}`, `${prefix}client-info:${id}`, `${prefix}music-ips:${id}`, `${prefix}music-ip-changes:${id}`, `${prefix}request-ips:${id}`, `${prefix}request-ip-counts:${id}`, `${prefix}request-events:${id}`, `${prefix}ips:${id}`, `${prefix}main-scores`, `${prefix}main-recent`, `${prefix}blocked-scores`, `${prefix}blocked-recent`, `${prefix}today-requests:${today}`, `${prefix}url-window:${id}:${bucketHash}`, `${bucketIpKey}:url-minute:${minuteBucket}`, `${prefix}day-scores:${today}`, `${prefix}decisions:${id}`],
       arguments: [String(timestamp), id, address, category, String(account.email || ''), String(account.createdAt || 0), ...[policy.minuteLimit, policy.dayLimit, policy.musicMinuteLimit, policy.musicDayLimit, policy.ipMinuteLimit].map(String), action, music ? '1' : '0', String(policy.ipUrlMinuteLimit), ...clientSignal(userAgent), requestId, ['direct', 'trusted_proxy'].includes(network.route) ? network.route : '', network.untrustedForwarded === true ? '1' : '0', isAutomationUserAgent(userAgent) ? '1' : '0', runtimeConfig.riskChallengeEnabled && runtimeConfig.turnstileEnabled ? '1' : '0', today, randomBytes(24).toString('hex'), String(eventName || '').replace(/[\r\n\x00-\x1f\x7f]/gu, '').slice(0, 96)],
     };
     const result = await run(client => evalRedisScript(client, CONSUME_SCRIPT, {
-      ...options, arguments: [...options.arguments.slice(0, -1), riskChallengeChannel(client, prefix), String(policy.urlMinuteLimit), String(policy.urlBurstLimit), options.arguments.at(-1), inRoom ? '1' : '0', legacyUnbound ? '1' : '0', sessionShared ? '1' : '0'],
+      ...options, arguments: [...options.arguments.slice(0, -1), riskChallengeChannel(client, prefix), String(policy.urlMinuteLimit), String(policy.urlBurstLimit), options.arguments.at(-1), inRoom ? '1' : '0', legacyUnbound ? '1' : '0', sessionShared ? '1' : '0', bucket],
     }));
     if (!Array.isArray(result) || result.length !== 6 || !['', 'ACCOUNT_RISK_BLOCKED', 'ACCOUNT_RATE_LIMITED', 'ACCOUNT_HUMAN_CHECK_REQUIRED'].includes(result[0])
       || result.slice(1).some((value) => !Number.isSafeInteger(value) || value < 0)
@@ -764,13 +770,13 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
     const id = accountId(account?.id);
     const timestamp = now();
     const address = cleanIp(ip);
-    const addressHash = createHash('sha256').update(address).digest('hex');
-    const addressIpKey = `${prefix}ip:${addressHash}`;
+    const bucket = cleanIpBucket(address);
+    const bucketIpKey = ipHashKey(bucket);
     const minuteBucket = Math.floor(timestamp / 60_000);
     const runtimeConfig = getRuntimeConfig();
     const result = await run(client => evalRedisScript(client, MEDIA_CONTINUATION_SCRIPT, {
-      keys: [profileKey(id), `${prefix}media-cont:${id}:${minuteBucket}`, `${addressIpKey}:media-cont:${minuteBucket}`, `${prefix}status:`, `${prefix}main-scores`, `${prefix}main-recent`, `${prefix}blocked-scores`, `${prefix}blocked-recent`],
-      arguments: [String(timestamp), id, address, runtimeConfig.riskChallengeEnabled && runtimeConfig.turnstileEnabled ? '1' : '0', String(MEDIA_CONTINUATION_ACCOUNT_LIMIT), String(MEDIA_CONTINUATION_IP_LIMIT)],
+      keys: [profileKey(id), `${prefix}media-cont:${id}:${minuteBucket}`, `${bucketIpKey}:media-cont:${minuteBucket}`, `${prefix}status:`, `${prefix}main-scores`, `${prefix}main-recent`, `${prefix}blocked-scores`, `${prefix}blocked-recent`],
+      arguments: [String(timestamp), id, bucket, runtimeConfig.riskChallengeEnabled && runtimeConfig.turnstileEnabled ? '1' : '0', String(MEDIA_CONTINUATION_ACCOUNT_LIMIT), String(MEDIA_CONTINUATION_IP_LIMIT)],
     }));
     if (!Array.isArray(result) || result.length !== 2 || !['', 'ACCOUNT_RISK_BLOCKED', 'ACCOUNT_RATE_LIMITED', 'ACCOUNT_HUMAN_CHECK_REQUIRED'].includes(result[0])) {
       throw new RiskControlError('RISK_STORAGE_UNAVAILABLE', '风控存储暂不可用，请稍后重试');
@@ -861,13 +867,14 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
     const timestamp = now();
     if (!event || event.at < timestamp - DAY || event.at > timestamp) throw new RiskControlError('RISK_RESPONSE_INVALID', '歌曲响应摘要无效', 400);
     event.ip = cleanIp(input.ip);
+    const bucket = cleanIpBucket(event.ip);
     const returnedSong = event.songs?.[0];
     const targetSongId = returnedSong?.id || event.requestedSongId;
     const targetSource = returnedSong?.source || event.source;
     const songMember = targetSongId ? `${targetSource || event.operation}:${targetSongId}` : event.requestId;
     // 每个响应只执行一次固定规模脚本，去重和淘汰在同一原子操作完成
-    const recorded = await run(client => evalRedisScript(client, MUSIC_RESPONSE_SCRIPT, { keys: [profileKey(id), `${prefix}music-response-order:${id}`, `${prefix}music-responses:${id}`, dailyKey(id, event.at), `${prefix}url-window:${id}:${createHash('sha256').update(event.ip).digest('hex')}`, dailyKey(id, timestamp)],
-      arguments: [event.requestId, JSON.stringify(event), event.outcome, String(event.durationMs), event.operation, String(timestamp), event.ip, String(event.status), String(event.at), songMember] }));
+    const recorded = await run(client => evalRedisScript(client, MUSIC_RESPONSE_SCRIPT, { keys: [profileKey(id), `${prefix}music-response-order:${id}`, `${prefix}music-responses:${id}`, dailyKey(id, event.at), `${prefix}url-window:${id}:${createHash('sha256').update(bucket).digest('hex')}`, dailyKey(id, timestamp)],
+      arguments: [event.requestId, JSON.stringify(event), event.outcome, String(event.durationMs), event.operation, String(timestamp), bucket, String(event.status), String(event.at), songMember] }));
     if (recorded === 2) await refreshScore(id);
   }
 
@@ -1275,8 +1282,21 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
     let matches = null;
     let identityQuery = '';
     if (query) {
+      const ipQuery = normalizeIpTarget(query);
       if (ACCOUNT_PATTERN.test(query)) matches = [query];
-      else if (isIP(query)) matches = await run(client => client.zRange(ipKey(query), now() - HISTORY_SEC * 1000, '+inf', { BY: 'SCORE' }));
+      else if (ipQuery) {
+        const minAt = now() - HISTORY_SEC * 1000;
+        const primaryKey = ipQuery.endsWith('/64') ? ipHashKey(ipQuery) : ipKey(ipQuery);
+        const exactKey = ipQuery.endsWith('/64') ? primaryKey : exactIpKey(ipQuery);
+        matches = await run(async client => {
+          if (exactKey === primaryKey) return client.zRange(primaryKey, minAt, '+inf', { BY: 'SCORE' });
+          const [bucketIds, exactIds] = await Promise.all([
+            client.zRange(primaryKey, minAt, '+inf', { BY: 'SCORE' }),
+            client.zRange(exactKey, minAt, '+inf', { BY: 'SCORE' }),
+          ]);
+          return [...new Set([...bucketIds, ...exactIds])];
+        });
+      }
       else if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(query)) {
         const id = await run(client => client.get(`openmusic:account:email:${createHash('sha256').update(query.toLowerCase()).digest('hex')}`));
         matches = id && ACCOUNT_PATTERN.test(id) ? [id] : [];
@@ -1317,7 +1337,10 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
     const timestamp = now();
     const cnDates = Array.from({ length: 14 }, (_, index) => dateKey(timestamp - index * DAY));
     const utcDates = Array.from({ length: 14 }, (_, index) => new Date(timestamp - index * DAY).toISOString().slice(0, 10));
-    const hasNetworkIp = cleanIp(result.networkIp) !== 'unknown';
+    const networkIp = cleanIp(result.networkIp);
+    const networkBucket = cleanIpBucket(networkIp);
+    const hasNetworkIp = networkBucket !== 'unknown';
+    const hasLegacyExactIp = hasNetworkIp && networkBucket !== networkIp;
     const [policy, detailBatch] = await Promise.all([
       getPolicy({ fresh: true }),
       run(async (client) => {
@@ -1334,20 +1357,32 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
           for (const date of cnDates) batch.hGetAll(`${prefix}day-cn:${id}:${date}`);
           for (const date of utcDates) batch.hGetAll(`${prefix}day:${id}:${date}`);
           if (hasNetworkIp) {
-            batch.zRange(ipKey(result.networkIp), '+inf', timestamp - HISTORY_SEC * 1000, { BY: 'SCORE', REV: true, LIMIT: { offset: 0, count: 20 } });
+            batch.zRange(ipKey(networkIp), '+inf', timestamp - HISTORY_SEC * 1000, { BY: 'SCORE', REV: true, LIMIT: { offset: 0, count: 20 } });
+            if (hasLegacyExactIp) {
+              batch.zRange(exactIpKey(networkIp), '+inf', timestamp - HISTORY_SEC * 1000, { BY: 'SCORE', REV: true, LIMIT: { offset: 0, count: 20 } });
+            }
           }
           const values = await batch.exec();
           const [ips, logins, roomIds, clientIds, decisions, nicknames, ipRequests, requestEvents] = values;
           const days = cnDates.map((date, index) => ({ date, ...(values[8 + index] || {}) }));
           const legacyDays = utcDates.map((date, index) => ({ date, timeZone: 'UTC', ...(values[22 + index] || {}) }));
-          const related = hasNetworkIp ? (values[36] || []) : [];
+          const related = hasNetworkIp
+            ? [...new Set([...(values[36] || []), ...(hasLegacyExactIp ? (values[37] || []) : [])])].slice(0, 20)
+            : [];
           return { ips, logins, days, related, roomIds, clientIds, decisions, legacyDays, nicknames, ipRequests, requestEvents };
         }
         const [ips, logins, days, related, roomIds, clientIds, decisions, legacyDays, nicknames, ipRequests, requestEvents] = await Promise.all([
           client.zRangeWithScores(`${prefix}ips:${id}`, timestamp - HISTORY_SEC * 1000, '+inf', { BY: 'SCORE', REV: false }),
           client.lRange(`${prefix}logins:${id}`, 0, 99),
           Promise.all(cnDates.map(async (date) => ({ date, ...await client.hGetAll(`${prefix}day-cn:${id}:${date}`) }))),
-          hasNetworkIp ? client.zRange(ipKey(result.networkIp), '+inf', timestamp - HISTORY_SEC * 1000, { BY: 'SCORE', REV: true, LIMIT: { offset: 0, count: 20 } }) : [],
+          hasNetworkIp
+            ? Promise.all([
+              client.zRange(ipKey(networkIp), '+inf', timestamp - HISTORY_SEC * 1000, { BY: 'SCORE', REV: true, LIMIT: { offset: 0, count: 20 } }),
+              hasLegacyExactIp
+                ? client.zRange(exactIpKey(networkIp), '+inf', timestamp - HISTORY_SEC * 1000, { BY: 'SCORE', REV: true, LIMIT: { offset: 0, count: 20 } })
+                : [],
+            ]).then(([bucketIds, exactIds]) => [...new Set([...bucketIds, ...exactIds])].slice(0, 20))
+            : [],
           client.zRange(`${prefix}rooms:${id}`, timestamp - HISTORY_SEC * 1000, '+inf', { BY: 'SCORE' }),
           client.zRangeWithScores(`${prefix}clients:${id}`, timestamp - HISTORY_SEC * 1000, '+inf', { BY: 'SCORE' }),
           client.lRange(`${prefix}decisions:${id}`, 0, 99),
@@ -1492,7 +1527,7 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
             accounts += await run(() => evalRedisScript(client, `${checkLock}
               if redis.call('HEXISTS', KEYS[2], 'firstSeenAt') == 0 then return 0 end
               for index = 4, #KEYS do redis.call('DEL', KEYS[index]) end
-              redis.call('HDEL', KEYS[2], 'registrationIp', 'lastLoginIp', 'lastLoginAt', 'lastHumanVerifiedAt', 'lastNetworkRoute', 'lastRequestIp', 'lastNetworkIp', 'lastMusicIp', 'lastMusicAt', 'lastMusicChangeAt', 'lastRoomId', 'lastRoomAt', 'lastAuthFailureAt', 'lastDeniedAt', 'lastDeniedCode')
+              redis.call('HDEL', KEYS[2], 'registrationIp', 'lastLoginIp', 'lastLoginAt', 'lastHumanVerifiedAt', 'lastNetworkRoute', 'lastRequestIp', 'lastNetworkIp', 'lastMusicIp', 'lastMusicBucket', 'lastMusicAt', 'lastMusicChangeAt', 'lastRoomId', 'lastRoomAt', 'lastAuthFailureAt', 'lastDeniedAt', 'lastDeniedCode')
               redis.call('HSET', KEYS[2], 'loginCount', 0)
               for _, field in ipairs({'requests', 'musicRequests', 'socketRequests', 'imageRequests', 'apiRequests', 'denied', 'errors', 'authFailures', 'roomJoins', 'aiRequests', 'aiTextRequests', 'aiVisionRequests', 'lastAiRequestAt'}) do
                 local dailyField = field == 'musicRequests' and 'music' or field

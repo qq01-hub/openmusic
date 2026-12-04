@@ -86,7 +86,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { createHash, createHmac, randomBytes, timingSafeEqual, createCipheriv, createDecipheriv } from 'crypto';
-import { isIP } from 'net';
+import { normalizeClientIp, toIpBucket } from './clientIp.js';
 import {
   GUEST_ACTIVE_BINDING_TTL_SEC,
   GUEST_INITIAL_BINDING_TTL_SEC,
@@ -650,24 +650,8 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
   }
 }
 
-function normalizeClientIp(raw) {
-  let ip = String(raw || '').replace(/^::ffff:/, '').trim();
-  if (!ip) return '';
-
-  // 取逗号分隔链的首段（CDN 自定义头偶发带多值）
-  if (ip.includes(',')) {
-    ip = ip.split(',')[0].trim();
-  }
-
-  const v4WithPort = ip.match(/^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/);
-  if (v4WithPort) return v4WithPort[1];
-
-  return ip;
-}
-
 function normalizeReportedClientIp(raw) {
-  const ip = normalizeClientIp(String(raw || '').slice(0, 64));
-  return isIP(ip) ? ip : '';
+  return normalizeClientIp(String(raw || '').slice(0, 64));
 }
 
 function getHeaderIp(headers, name) {
@@ -675,8 +659,7 @@ function getHeaderIp(headers, name) {
   if (!key) return '';
   const raw = headers[key];
   const value = Array.isArray(raw) ? raw[0] : raw;
-  const ip = normalizeClientIp(value);
-  return isIP(ip) ? ip : '';
+  return normalizeClientIp(value);
 }
 
 /**
@@ -715,7 +698,7 @@ function getClientIpFromHeaders(headers = {}, remoteAddress = '') {
     // 可信代理追加在末尾；取最后一段
     if (parts.length > 0) {
       const ip = normalizeClientIp(parts[parts.length - 1]);
-      if (isIP(ip)) return ip;
+      if (ip) return ip;
     }
   }
 
@@ -740,6 +723,14 @@ function getRequestIp(req) {
   return ip;
 }
 
+function getIpRateBucket(ip) {
+  return toIpBucket(ip) || String(ip || '');
+}
+
+function getRequestIpBucket(req) {
+  return getIpRateBucket(getRequestIp(req));
+}
+
 function getClientIp(socket) {
   const headers = socket.request?.headers || socket.handshake.headers || {};
   const remoteAddress = socket.request?.socket?.remoteAddress || socket.handshake.address;
@@ -751,15 +742,16 @@ function getClientIp(socket) {
 function isPrivateIp(ip) {
   return (
     !ip
+    || ip === '::'
     || ip === '::1'
-    || ip === '127.0.0.1'
+    || ip.startsWith('127.')
     || ip === '0.0.0.0'
     || ip.startsWith('10.')
     || ip.startsWith('192.168.')
     || ip.startsWith('169.254.')
     || /^172\.(1[6-9]|2\d|3[0-1])\./.test(ip)
-    || /^fc|^fd/i.test(ip)
-    || /^fe80:/i.test(ip)
+    || /^f[cd][0-9a-f]{2}:/i.test(ip)
+    || /^fe[89ab][0-9a-f]:/i.test(ip)
   );
 }
 
@@ -1515,7 +1507,7 @@ app.post('/api/music-account-contribution/qr/create', async (req, res) => {
   if (!getRuntimeConfig().sharedMembershipEnabled) {
     return res.status(403).json({ success: false, error: '共享会员功能当前已关闭' });
   }
-  if (!limitContributionQr(`contribution-qr:${getRequestIp(req)}:${identity.userId}`)) {
+  if (!limitContributionQr(`contribution-qr:${getRequestIpBucket(req)}:${identity.userId}`)) {
     return res.status(429).json({ success: false, error: '操作有点频繁，请稍等一会儿再试' });
   }
   const platform = ['netease', 'tencent', 'kugou', 'qishui'].includes(req.body?.platform) ? req.body.platform : '';
@@ -1532,7 +1524,7 @@ app.post('/api/music-account-contribution/qr/create', async (req, res) => {
 app.post('/api/music-account-contribution/qr/check', async (req, res) => {
   const identity = requireSessionIdentity(req, res);
   if (!identity) return;
-  if (!limitContributionQr(`contribution-check:${getRequestIp(req)}:${identity.userId}`)) {
+  if (!limitContributionQr(`contribution-check:${getRequestIpBucket(req)}:${identity.userId}`)) {
     return res.status(429).json({ success: false, error: '查询有点频繁，请稍等一会儿再试' });
   }
   const result = await checkManagedMusicQrSession({
@@ -1600,7 +1592,7 @@ app.post('/api/music-account-contribution/bind', async (req, res) => {
   if (!getRuntimeConfig().sharedMembershipEnabled) {
     return res.status(403).json({ success: false, error: '共享会员功能当前已关闭' });
   }
-  if (!limitContributionBind(`contribution-bind:${getRequestIp(req)}:${identity.userId}`)) {
+  if (!limitContributionBind(`contribution-bind:${getRequestIpBucket(req)}:${identity.userId}`)) {
     return res.status(429).json({ success: false, error: '提交次数有点多，请稍后再试' });
   }
   const context = {
@@ -1638,7 +1630,7 @@ app.post('/api/music-account-contribution/bind', async (req, res) => {
 app.post('/api/music-account-contribution/revoke', async (req, res) => {
   const identity = requireSessionIdentity(req, res);
   if (!identity) return;
-  if (!limitContributionBind(`contribution-revoke:${getRequestIp(req)}:${identity.userId}`)) {
+  if (!limitContributionBind(`contribution-revoke:${getRequestIpBucket(req)}:${identity.userId}`)) {
     return res.status(429).json({ success: false, error: '操作频繁，请稍后再试' });
   }
   const result = await revokeMusicContribution(req.body?.revokeToken);
@@ -1890,7 +1882,7 @@ app.post('/api/music/lyrics/translate', async (req, res) => {
 
 app.get('/api/meting', async (req, res) => {
   if (req.publicMetingCover) {
-    const rate = await distributedSocketRateLimiter.consume({ scope: 'http:public-cover', principal: `ip:${getRequestIp(req)}`, windowMs: 60_000, max: 240 });
+    const rate = await distributedSocketRateLimiter.consume({ scope: 'http:public-cover', principal: `ip:${getRequestIpBucket(req)}`, windowMs: 60_000, max: 240 });
     if (!rate.allowed) {
       res.setHeader('Retry-After', String(Math.max(1, Math.ceil(rate.retryAfterMs / 1000))));
       return res.status(rate.unavailable ? 503 : 429).json({ error: '封面请求暂时繁忙，请稍后重试', code: rate.unavailable ? 'COVER_UNAVAILABLE' : 'COVER_RATE_LIMITED' });
@@ -2748,14 +2740,14 @@ function sendBootstrapResponse(res, userId, iat, token, deviceId = null) {
 
 function proxyLimitKey(kind, req) {
   const identity = resolveIdentityFromRequest(req);
-  return `${kind}:${getRequestIp(req)}:${identity?.userId || 'anon'}`;
+  return `${kind}:${getRequestIpBucket(req)}:${identity?.userId || 'anon'}`;
 }
 
 const SESSION_BLOCK_AUDIT_COOLDOWN_MS = 5 * 60 * 1000;
 const sessionBlockAuditAt = new Map();
 function appendThrottledSessionBlockAudit(detail, requestIp) {
   const nowMs = Date.now();
-  const key = `${requestIp || 'unknown'}:${detail?.reason || 'unknown'}`;
+  const key = `${getIpRateBucket(requestIp) || 'unknown'}:${detail?.reason || 'unknown'}`;
   const lastAt = sessionBlockAuditAt.get(key) || 0;
   if (nowMs - lastAt < SESSION_BLOCK_AUDIT_COOLDOWN_MS) return false;
   if (sessionBlockAuditAt.size >= 4096) {
@@ -2772,7 +2764,8 @@ function appendThrottledSessionBlockAudit(detail, requestIp) {
 /** 建立 HttpOnly 会话：身份凭证仅通过 Cookie 传递，不经 WebSocket 明文下发 */
 app.post('/api/session/bootstrap', async (req, res) => {
   const requestIp = getRequestIp(req);
-  if (!limitSessionBootstrap(`session:${requestIp}`)) {
+  const requestIpBucket = getIpRateBucket(requestIp);
+  if (!limitSessionBootstrap(`session:${requestIpBucket}`)) {
     const code = SOFT_BLOCK_CODES.SESSION_BOOTSTRAP_LIMIT;
     appendThrottledSessionBlockAudit({
       reason: 'bootstrap_rate_limit',
@@ -2829,7 +2822,7 @@ app.post('/api/session/bootstrap', async (req, res) => {
       }
     }
 
-    if (!limitNewSessionBootstrap(`session-new:${requestIp}`)) {
+    if (!limitNewSessionBootstrap(`session-new:${requestIpBucket}`)) {
       const code = SOFT_BLOCK_CODES.SESSION_NEW_LIMIT;
       appendThrottledSessionBlockAudit({
         reason: 'new_session_rate_limit',
@@ -2877,7 +2870,7 @@ function optionalLoginDeviceKey(req) {
 }
 
 app.post('/api/auth/device-login', (req, res) => {
-  if (!limitAccountRefresh(`device-login:${getRequestIp(req)}`)) return res.status(429).json({ code: 'ACCOUNT_DEVICE_RATE_LIMITED', error: '设备验证过于频繁，请稍后重试' });
+  if (!limitAccountRefresh(`device-login:${getRequestIpBucket(req)}`)) return res.status(429).json({ code: 'ACCOUNT_DEVICE_RATE_LIMITED', error: '设备验证过于频繁，请稍后重试' });
   try {
     const key = loginDeviceKey(req);
     const payload = Buffer.from(JSON.stringify({ key, at: Date.now() })).toString('base64url');
@@ -2888,7 +2881,7 @@ app.post('/api/auth/device-login', (req, res) => {
 });
 
 app.post('/api/auth/device-migrate', async (req, res) => {
-  if (!limitAccountRefresh(`device-migrate:${getRequestIp(req)}`)) return res.status(429).json({ code: 'ACCOUNT_DEVICE_RATE_LIMITED', error: '设备升级过于频繁，请稍后重试' });
+  if (!limitAccountRefresh(`device-migrate:${getRequestIpBucket(req)}`)) return res.status(429).json({ code: 'ACCOUNT_DEVICE_RATE_LIMITED', error: '设备升级过于频繁，请稍后重试' });
   try {
     const token = resolveAccountSessionToken(req);
     const deviceKey = loginDeviceKey(req);
@@ -2904,7 +2897,7 @@ app.post('/api/auth/device-migrate', async (req, res) => {
 
 app.post('/api/auth/device-mismatch', async (req, res) => {
   const ip = getRequestIp(req);
-  if (!limitDeviceMismatchIp(`device-mismatch-ip:${ip}`)) {
+  if (!limitDeviceMismatchIp(`device-mismatch-ip:${getIpRateBucket(ip)}`)) {
     res.setHeader('Retry-After', '600');
     return res.status(429).json({ code: 'ACCOUNT_DEVICE_RATE_LIMITED', error: '诊断上报过于频繁，请稍后重试' });
   }
@@ -2978,7 +2971,7 @@ async function verifyAccountChallenge(req, res) {
   if (!getRuntimeConfig().turnstileEnabled) return true;
   try {
     const ip = getRequestIp(req);
-    const rate = await distributedSocketRateLimiter.consume({ scope: 'human-check', principal: `ip:${ip}`, windowMs: 60000, max: 20 });
+    const rate = await distributedSocketRateLimiter.consume({ scope: 'human-check', principal: `ip:${getIpRateBucket(ip)}`, windowMs: 60000, max: 20 });
     if (!rate.allowed) {
       incrementMetric('human_check_total', { outcome: rate.unavailable ? 'unavailable' : 'rate_limited' });
       res.setHeader('Retry-After', '60');
@@ -2997,8 +2990,9 @@ async function verifyAccountChallenge(req, res) {
 
 app.post('/api/auth/email/code', async (req, res) => {
   const ip = getRequestIp(req);
+  const ipBucket = getIpRateBucket(ip);
   const email = normalizeEmail(req.body?.email);
-  if (!limitAccountEmailCodeIp(`account-email-code:${ip}`)) {
+  if (!limitAccountEmailCodeIp(`account-email-code:${ipBucket}`)) {
     recordAccountAuthMetric('email_code', 'rate_limited');
     return res.status(429).json({ error: '验证码发送过于频繁，请稍后重试', code: 'EMAIL_CODE_RATE_LIMITED' });
   }
@@ -3061,8 +3055,9 @@ app.post('/api/auth/email/register', async (req, res) => {
 app.post('/api/auth/email/password-reset/code', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const ip = getRequestIp(req);
+  const ipBucket = getIpRateBucket(ip);
   const email = normalizeEmail(req.body?.email);
-  if (!limitAccountEmailCodeIp(`account-email-code:${ip}`)
+  if (!limitAccountEmailCodeIp(`account-email-code:${ipBucket}`)
     || (email && !limitAccountEmailCodeEmail(`account-email-code:${email}`))) {
     recordAccountAuthMetric('password_reset_code', 'rate_limited');
     return res.status(429).json({ error: '验证码发送过于频繁，请稍后重试', code: 'EMAIL_CODE_RATE_LIMITED' });
@@ -3095,11 +3090,12 @@ app.post('/api/auth/email/password-reset/code', async (req, res) => {
 app.post('/api/auth/email/password-reset', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const ip = getRequestIp(req);
+  const ipBucket = getIpRateBucket(ip);
   const email = normalizeEmail(req.body?.email);
   const emailKey = accountLoginEmailKey(email);
-  if (!limitAccountLogin(`account-password-reset:${ip}`)
+  if (!limitAccountLogin(`account-password-reset:${ipBucket}`)
     || (emailKey && !limitAccountLoginEmail(`account-password-reset-email:${emailKey}`))
-    || (emailKey && !limitAccountLoginEmailIp(`account-password-reset-email-ip:${emailKey}:${ip}`))) {
+    || (emailKey && !limitAccountLoginEmailIp(`account-password-reset-email-ip:${emailKey}:${ipBucket}`))) {
     recordAccountAuthMetric('password_reset', 'rate_limited');
     return res.status(429).json({ error: '重置尝试过于频繁，请稍后重试', code: 'LOGIN_RATE_LIMITED' });
   }
@@ -3128,12 +3124,13 @@ app.post('/api/auth/email/password-reset', async (req, res) => {
 
 app.post('/api/auth/email/login', async (req, res) => {
   const ip = getRequestIp(req);
+  const ipBucket = getIpRateBucket(ip);
   const email = normalizeEmail(req.body?.email);
   const emailKey = accountLoginEmailKey(email);
   if (
-    !limitAccountLogin(`account-login:${ip}`)
+    !limitAccountLogin(`account-login:${ipBucket}`)
     || (emailKey && !limitAccountLoginEmail(`account-login-email:${emailKey}`))
-    || (emailKey && !limitAccountLoginEmailIp(`account-login-email-ip:${emailKey}:${ip}`))
+    || (emailKey && !limitAccountLoginEmailIp(`account-login-email-ip:${emailKey}:${ipBucket}`))
   ) {
     recordAccountAuthMetric('email_login', 'rate_limited');
     return res.status(429).json({ error: '登录尝试过于频繁，请稍后重试', code: 'LOGIN_RATE_LIMITED' });
@@ -3166,11 +3163,12 @@ app.post('/api/auth/email/login', async (req, res) => {
 app.post('/api/auth/email/bind/code', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const ip = getRequestIp(req);
+  const ipBucket = getIpRateBucket(ip);
   const email = normalizeEmail(req.body?.email);
   try {
     const account = await requireAccountSession(req, res);
     if (!account) return;
-    if (!limitAccountEmailCodeIp(`account-email-code:${ip}`)
+    if (!limitAccountEmailCodeIp(`account-email-code:${ipBucket}`)
       || (email && !limitAccountEmailCodeEmail(`account-email-code:${email}`))) {
       recordAccountAuthMetric('email_bind_code', 'rate_limited');
       return res.status(429).json({ error: '验证码发送过于频繁，请稍后重试', code: 'EMAIL_CODE_RATE_LIMITED' });
@@ -3198,14 +3196,15 @@ app.post('/api/auth/email/bind/code', async (req, res) => {
 app.post('/api/auth/email/bind', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const ip = getRequestIp(req);
+  const ipBucket = getIpRateBucket(ip);
   const email = normalizeEmail(req.body?.email);
   const emailKey = accountLoginEmailKey(email);
   try {
     const account = await requireAccountSession(req, res);
     if (!account) return;
-    if (!limitAccountLogin(`account-email-bind:${ip}`)
+    if (!limitAccountLogin(`account-email-bind:${ipBucket}`)
       || (emailKey && !limitAccountLoginEmail(`account-email-bind-email:${emailKey}`))
-      || (emailKey && !limitAccountLoginEmailIp(`account-email-bind-email-ip:${emailKey}:${ip}`))) {
+      || (emailKey && !limitAccountLoginEmailIp(`account-email-bind-email-ip:${emailKey}:${ipBucket}`))) {
       recordAccountAuthMetric('email_bind', 'rate_limited');
       return res.status(429).json({ error: '绑定尝试过于频繁，请稍后重试', code: 'LOGIN_RATE_LIMITED' });
     }
@@ -3268,7 +3267,7 @@ app.get('/api/auth/session', async (req, res) => {
 
 app.post('/api/auth/refresh', async (req, res) => {
   const ip = getRequestIp(req);
-  if (!limitAccountRefresh(`account-refresh:${ip}`)) {
+  if (!limitAccountRefresh(`account-refresh:${getIpRateBucket(ip)}`)) {
     res.setHeader('Retry-After', '60');
     recordAccountAuthMetric('refresh', 'rate_limited');
     return res.status(429).json({ error: '续期过于频繁，请稍后重试', code: 'ACCOUNT_REFRESH_RATE_LIMITED' });
@@ -3338,7 +3337,7 @@ app.post('/api/auth/delete', async (req, res) => {
     const account = await resolveAccountFromRequest(req);
     if (!account || account.anonymous) throw new AccountAuthError('ACCOUNT_AUTH_REQUIRED', '请先登录账户', 401);
     accountId = account.id;
-    if (!limitAccountDeletion(`self:${account.id}:${ip}`)) {
+    if (!limitAccountDeletion(`self:${account.id}:${getIpRateBucket(ip)}`)) {
       throw new AccountAuthError('ACCOUNT_DELETION_RATE_LIMITED', '注销尝试过于频繁，请稍后重试', 429);
     }
     validateAccountDeletion(req.body);
@@ -3473,7 +3472,7 @@ app.post('/api/auth/wechat/account', async (req, res) => {
   if (!WECHAT_ACCOUNT_AUTH_ENABLED) {
     return res.status(503).json({ error: '微信账户登录暂未开放', code: 'WECHAT_ACCOUNT_AUTH_DISABLED' });
   }
-  if (!limitWechatUinAuth(`wechat-account:${getRequestIp(req)}`)) {
+  if (!limitWechatUinAuth(`wechat-account:${getRequestIpBucket(req)}`)) {
     recordAccountAuthMetric('wechat', 'rate_limited');
     return res.status(429).json({ error: '微信登录请求过于频繁，请稍后再试', code: 'LOGIN_RATE_LIMITED' });
   }
@@ -3538,7 +3537,7 @@ app.get('/api/auth/linuxdo/status', async (req, res) => {
 
 app.get('/api/auth/linuxdo/start', async (req, res) => {
   if (!isLinuxdoConfigured()) return res.status(400).json({ error: 'Linux.do 登录未配置' });
-  if (!limitLinuxdoAuth(`linuxdo-start:${getRequestIp(req)}`)) {
+  if (!limitLinuxdoAuth(`linuxdo-start:${getRequestIpBucket(req)}`)) {
     return res.status(429).json({ error: '请求过于频繁，请稍后再试' });
   }
 
@@ -3604,7 +3603,7 @@ app.get('/api/auth/linuxdo/callback', async (req, res) => {
   const fail = (returnPath, reason) => res.redirect(`${sanitizeReturnPath(returnPath)}?linuxdo=${reason}`);
 
   if (!isLinuxdoConfigured()) { reportOAuthFailure('linuxdo', { stage: 'configuration', code: 'NOT_CONFIGURED' }); return fail('/', 'error'); }
-  if (!limitLinuxdoAuth(`linuxdo-callback:${getRequestIp(req)}`)) {
+  if (!limitLinuxdoAuth(`linuxdo-callback:${getRequestIpBucket(req)}`)) {
     return res.status(429).send('请求过于频繁，请稍后再试');
   }
 
@@ -3740,7 +3739,7 @@ app.get('/api/auth/github/status', async (req, res) => {
 
 app.get('/api/auth/github/start', async (req, res) => {
   if (!isGithubConfigured()) return res.status(400).json({ error: 'GitHub 登录未配置' });
-  if (!limitGithubAuth(`github-start:${getRequestIp(req)}`)) {
+  if (!limitGithubAuth(`github-start:${getRequestIpBucket(req)}`)) {
     return res.status(429).json({ error: '请求过于频繁，请稍后再试' });
   }
 
@@ -3803,7 +3802,7 @@ app.get('/api/auth/github/callback', async (req, res) => {
   const fail = (returnPath, reason) => res.redirect(`${sanitizeGithubReturnPath(returnPath)}?github=${reason}`);
 
   if (!isGithubConfigured()) { reportOAuthFailure('github', { stage: 'configuration', code: 'NOT_CONFIGURED' }); return fail('/', 'error'); }
-  if (!limitGithubAuth(`github-callback:${getRequestIp(req)}`)) {
+  if (!limitGithubAuth(`github-callback:${getRequestIpBucket(req)}`)) {
     return res.status(429).send('请求过于频繁，请稍后再试');
   }
 
@@ -3936,7 +3935,7 @@ app.get('/api/auth/wechat-uin/status', async (req, res) => {
 });
 
 app.post('/api/auth/wechat-uin/bind', async (req, res) => {
-  if (!limitWechatUinAuth(`wechat-uin-bind:${getRequestIp(req)}`)) {
+  if (!limitWechatUinAuth(`wechat-uin-bind:${getRequestIpBucket(req)}`)) {
     return res.status(429).json({ error: '微信绑定请求过于频繁，请稍后再试' });
   }
   const identity = requireSessionIdentity(req, res);
@@ -3967,7 +3966,7 @@ app.post('/api/auth/wechat-uin/bind', async (req, res) => {
 app.post('/api/auth/wechat-uin/recover', async (req, res) => {
   const roomId = String(req.body?.roomId || '').trim().toUpperCase();
   if (!roomId) return res.status(400).json({ error: '房间号不能为空' });
-  if (!limitWechatUinAuth(`wechat-uin-recover:${getRequestIp(req)}`)) {
+  if (!limitWechatUinAuth(`wechat-uin-recover:${getRequestIpBucket(req)}`)) {
     return res.status(429).json({ error: '微信找回请求过于频繁，请稍后再试' });
   }
   const proof = await consumeWechatLoginProof(req, res);
@@ -4007,7 +4006,7 @@ app.post('/api/error-reports', async (req, res) => {
     return res.status(401).json({ error: '会话未就绪，请刷新页面后重试' });
   }
   const ip = getRequestIp(req);
-  if (!limitErrorReport(`error-report:${ip}:${identity.userId}`)) {
+  if (!limitErrorReport(`error-report:${getIpRateBucket(ip)}:${identity.userId}`)) {
     return res.status(429).json({ error: '上报过于频繁，请稍后再试' });
   }
 
@@ -4080,7 +4079,7 @@ app.post('/api/permanent-decisions/:id/ack', async (req, res) => {
 
 app.get('/api/rooms', async (req, res) => {
   if (req.publicLobbyPreview) {
-    const rate = await distributedSocketRateLimiter.consume({ scope: 'http:public-lobby', principal: `ip:${getRequestIp(req)}`, windowMs: 60_000, max: 60 });
+    const rate = await distributedSocketRateLimiter.consume({ scope: 'http:public-lobby', principal: `ip:${getRequestIpBucket(req)}`, windowMs: 60_000, max: 60 });
     if (!rate.allowed) {
       res.setHeader('Retry-After', String(Math.max(1, Math.ceil(rate.retryAfterMs / 1000))));
       return res.status(rate.unavailable ? 503 : 429).json({ error: '大厅暂时繁忙，请稍后重试', code: rate.unavailable ? 'LOBBY_UNAVAILABLE' : 'LOBBY_RATE_LIMITED' });
@@ -4365,7 +4364,7 @@ app.post('/api/account/favorites/sync', async (req, res) => {
 app.get('/api/rooms/:id/cover', async (req, res) => {
   const rate = await distributedSocketRateLimiter.consume({
     scope: 'http:public-cover',
-    principal: `ip:${getRequestIp(req)}`,
+    principal: `ip:${getRequestIpBucket(req)}`,
     windowMs: 60_000,
     max: 240,
   });
@@ -4461,7 +4460,7 @@ app.post('/api/chat/upload-token', (req, res) => {
     return res.status(503).json({ error: '图片上传未配置' });
   }
 
-  if (!limitProxyRequest(`chat-upload:${getRequestIp(req)}`)) {
+  if (!limitProxyRequest(`chat-upload:${getRequestIpBucket(req)}`)) {
     return res.status(429).json({ error: '请求过于频繁，请稍后再试' });
   }
 
@@ -5046,7 +5045,7 @@ function monitorSocketAccountSession(socket) {
   issueOAuthState: issueAccountOAuthState,
   deleteAccount: async (id, input, ip) => {
     validateAccountDeletion(input, { admin: true });
-    if (!limitAccountDeletion(`admin:${ip}`)) throw new AccountAuthError('ACCOUNT_DELETION_RATE_LIMITED', '注销操作过于频繁，请稍后重试', 429);
+    if (!limitAccountDeletion(`admin:${getIpRateBucket(ip)}`)) throw new AccountAuthError('ACCOUNT_DELETION_RATE_LIMITED', '注销操作过于频繁，请稍后重试', 429);
     return accountDeletion.remove(id);
   },
 }));
@@ -5591,7 +5590,8 @@ io.on('connection', (socket) => {
     }
 
     const ip = getClientIp(socket);
-    if (!limitJoinAttempt(`join:${ip}:${id}`)) {
+    const ipBucket = getIpRateBucket(ip);
+    if (!limitJoinAttempt(`join:${ipBucket}:${id}`)) {
       callback?.({ success: false, error: '尝试过于频繁，请稍后再试' });
       return;
     }
@@ -5627,7 +5627,7 @@ io.on('connection', (socket) => {
       readOnly: Boolean(readOnly),
     });
     if (!auth.ok) {
-      if (!limitJoinPasswordFail(`joinfail:${ip}:${id}`)) {
+      if (!limitJoinPasswordFail(`joinfail:${ipBucket}:${id}`)) {
         callback?.({ success: false, error: '尝试过于频繁，请稍后再试' });
         return;
       }
@@ -6933,7 +6933,7 @@ io.on('connection', (socket) => {
     if (
       !limitOwnerDestroyRoom(`destroy:sid:${socket.id}`)
       || (actorId && !limitOwnerDestroyRoom(`destroy:uid:${actorId}`))
-      || (clientIp && !limitOwnerDestroyRoom(`destroy:ip:${clientIp}`))
+      || (clientIp && !limitOwnerDestroyRoom(`destroy:ip:${getIpRateBucket(clientIp)}`))
     ) {
       deny('操作过于频繁，请稍后再试', { reason: 'rate_limit' });
       return;

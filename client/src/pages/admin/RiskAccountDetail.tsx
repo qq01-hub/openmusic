@@ -198,7 +198,7 @@ export default function RiskAccountDetail({ detail, saving, onOpenAccount, onOpe
               },
               { key: 'roomUserId', label: '房间身份 ID', children: detail.roomUserId ? <code className="risk-code-pill">{detail.roomUserId}</code> : <Tag>未记录</Tag> },
               { key: 'created', label: '注册时间', children: <Tag>{time(detail.createdAt)}</Tag> },
-              { key: 'registrationIp', label: '注册 IP', children: detail.registrationIp ? <Tag color="cyan">{detail.registrationIp}</Tag> : <Tag>未记录</Tag> },
+              { key: 'registrationIp', label: '注册 IP', children: detail.registrationIp ? <Tag color="cyan" className="risk-ip-tag">{detail.registrationIp}</Tag> : <Tag>未记录</Tag> },
             ]}
           />
         </RiskSection>
@@ -366,7 +366,7 @@ export default function RiskAccountDetail({ detail, saving, onOpenAccount, onOpe
             { title: '最近入房昵称', dataIndex: 'nickname', width: 160, render: (value: string) => value ? <Tag color="blue">{value}</Tag> : <Tag>未记录</Tag> },
             { title: '次数', dataIndex: 'joins', render: (val: number) => <Tag color="geekblue">{count(val)} 次</Tag>, width: 90 },
             { title: '入房方式', dataIndex: 'readOnly', render: (value: boolean) => <Tag color={value ? 'default' : 'green'}>{value ? '只读' : '普通'}</Tag>, width: 110 },
-            { title: '最近入房 IP', dataIndex: 'ip', width: 170, render: (val: string) => val ? <Tag color="cyan" className="risk-clickable-tag" onClick={() => onOpenIp(val)}>{val}</Tag> : <Tag>未记录</Tag> },
+            { title: '最近入房 IP', dataIndex: 'ip', width: 170, render: (val: string) => val ? <Tag color="cyan" className="risk-clickable-tag risk-ip-tag" onClick={() => onOpenIp(val)}>{val}</Tag> : <Tag>未记录</Tag> },
             { title: '首次进入', dataIndex: 'firstSeenAt', render: time, width: 180 },
             { title: '最近进入', dataIndex: 'lastSeenAt', render: time, width: 180 },
           ]}
@@ -402,7 +402,7 @@ export default function RiskAccountDetail({ detail, saving, onOpenAccount, onOpe
               title: '访问 IP',
               dataIndex: 'ip',
               width: 190,
-              render: (ip: string) => ip === 'unknown' ? <Tag>未记录</Tag> : <Tag color="cyan" className="risk-clickable-tag" onClick={() => onOpenIp(ip)}>{ip} →</Tag>,
+              render: (ip: string) => ip === 'unknown' ? <Tag>未记录</Tag> : <Tag color="cyan" className="risk-clickable-tag risk-ip-tag" onClick={() => onOpenIp(ip)}>{ip} →</Tag>,
             },
             { title: '总请求', dataIndex: 'total', render: (val: number) => <Tag color="blue">{count(val)}</Tag> },
             { title: '歌曲请求', dataIndex: 'music', render: (val: number) => val > 0 ? <Tag color="purple">{count(val)}</Tag> : <span className="risk-muted">0</span> },
@@ -515,7 +515,7 @@ export default function RiskAccountDetail({ detail, saving, onOpenAccount, onOpe
           scroll={{ x: 850 }}
           columns={[
             { title: '北京时间', dataIndex: 'at', render: time, width: 185 },
-            { title: '可信来源 IP', dataIndex: 'ip', width: 160, render: (val: string) => <Tag color="cyan">{val || '—'}</Tag> },
+            { title: '可信来源 IP', dataIndex: 'ip', width: 160, render: (val: string) => <Tag color="cyan" className="risk-ip-tag">{val || '—'}</Tag> },
             { title: '方式', dataIndex: 'method', render: (value: string) => <Tag color="geekblue">{PROVIDERS[value] || value}</Tag>, width: 130 },
             { title: '客户端声明', dataIndex: 'userAgent', render: (value: string) => <span className="risk-wrap risk-ua">{value || '未记录'}</span> },
           ]}
@@ -530,7 +530,7 @@ export default function RiskAccountDetail({ detail, saving, onOpenAccount, onOpe
             pagination={{ defaultPageSize: 8, showSizeChanger: true, pageSizeOptions: [8, 20, 50] }}
             scroll={{ x: 360 }}
             columns={[
-              { title: 'IP', dataIndex: 'ip', width: 170, render: (val: string) => <Tag color="cyan" className="risk-clickable-tag" onClick={() => onOpenIp(val)}>{val}</Tag> },
+              { title: 'IP', dataIndex: 'ip', width: 170, render: (val: string) => <Tag color="cyan" className="risk-clickable-tag risk-ip-tag" onClick={() => onOpenIp(val)}>{val}</Tag> },
               { title: '最近使用', dataIndex: 'lastSeenAt', render: time, width: 180 },
             ]}
           />

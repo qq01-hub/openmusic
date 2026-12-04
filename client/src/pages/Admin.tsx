@@ -1333,7 +1333,7 @@ function AdminPage() {
     {
       title: '封禁值',
       dataIndex: 'value',
-      render: (v) => <Typography.Text code copyable={{ text: v }}>{v}</Typography.Text>,
+      render: (v) => <Typography.Text code copyable={{ text: v }} style={{ overflowWrap: 'anywhere' }}>{v}</Typography.Text>,
     },
     {
       title: '原因',
@@ -1802,7 +1802,7 @@ function AdminPage() {
                       <Input
                         value={banValue}
                         onChange={(e) => setBanValue(e.target.value)}
-                        placeholder={banType === 'ip' ? '例如 1.2.3.4' : '客户端设备 ID'}
+                        placeholder={banType === 'ip' ? '例如 1.2.3.4、2001:db8::1 或 2001:db8::/64' : '客户端设备 ID'}
                         style={{ fontFamily: 'monospace' }}
                       />
                     </Form.Item>

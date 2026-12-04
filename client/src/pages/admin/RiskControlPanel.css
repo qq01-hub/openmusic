@@ -124,7 +124,8 @@
 .risk-empty-tag-box { padding: 14px 0; }
 .risk-clickable-tag { cursor: pointer; transition: opacity 150ms ease, transform 150ms ease; }
 .risk-clickable-tag:hover { opacity: 0.85; transform: translateY(-1px); }
-.risk-code-pill { display: inline-block; padding: 1px 7px; font-size: 12px; line-height: 20px; color: #334155; background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; overflow-wrap: anywhere; }
+.risk-code-pill { display: inline-block; max-width: 100%; box-sizing: border-box; padding: 1px 7px; font-size: 12px; line-height: 20px; color: #334155; background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; overflow-wrap: anywhere; }
+.risk-panel .ant-tag.risk-ip-tag { white-space: normal; overflow-wrap: anywhere; max-width: 100%; height: auto; line-height: 1.5; padding-block: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 .risk-tag-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 10px 12px; margin-bottom: 12px; background: #f8fafc; border: 1px solid #e6ecf5; border-radius: 10px; }
 .risk-tag-bar-label { font-size: 13px; font-weight: 600; color: #475569; margin-right: 4px; }
 .risk-distribution-summary { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
@@ -217,6 +218,7 @@
 .risk-response-evidence { display: grid; gap: 6px; line-height: 1.7; overflow-wrap: anywhere; }
 .risk-response-error { color: #b42318; }
 .risk-review-links { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.risk-review-links > .ant-btn { max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
 .risk-request-statistics { order: 2; }
 .risk-detail .risk-section { padding: 22px; border-radius: 10px; box-shadow: none; }
 .risk-detail .risk-profile-metric { cursor: auto; box-shadow: none; background: #f8fafc; border-radius: 8px; }

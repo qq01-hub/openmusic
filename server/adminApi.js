@@ -1,4 +1,5 @@
 import { AccountAuthError, listAccountSessions, revokeAccountSessionById } from './accountAuth.js';
+import { toIpBucket } from './clientIp.js';
 import { trimExpiredListTail } from './redisListRetention.js';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
 import {
@@ -401,7 +402,7 @@ const MAX_LOGIN_GUARD_ENTRIES = 10_000;
 const MAX_GATE_ATTEMPT_ENTRIES = 10_000;
 
 function getLoginGuard(ip) {
-  const key = ip || 'unknown';
+  const key = toIpBucket(ip) || ip || 'unknown';
   let entry = loginGuard.get(key);
   if (!entry) {
     const now = Date.now();
@@ -485,8 +486,9 @@ function noteLoginSuccess(ip) {
 // 入口路径探测限流（防枚举）
 const gateAttempts = new Map();
 function isGateRateLimited(ip) {
+  const key = toIpBucket(ip) || ip || 'unknown';
   const now = Date.now();
-  const entry = gateAttempts.get(ip);
+  const entry = gateAttempts.get(key);
   if (!entry || now - entry.windowStart > 60_000) {
     if (!entry && gateAttempts.size >= MAX_GATE_ATTEMPT_ENTRIES) {
       for (const [oldIp, oldEntry] of gateAttempts.entries()) {
@@ -499,7 +501,7 @@ function isGateRateLimited(ip) {
         gateAttempts.delete(oldestIp);
       }
     }
-    gateAttempts.set(ip, { windowStart: now, count: 1 });
+    gateAttempts.set(key, { windowStart: now, count: 1 });
     return false;
   }
   entry.count += 1;

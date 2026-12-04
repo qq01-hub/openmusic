@@ -43,6 +43,7 @@ function guestBootstrapFixture({
   anonymousLoginEnabled = true,
   limitSession = () => true,
   limitNewSession = () => true,
+  getRequestIp = () => '127.0.0.1',
 } = {}) {
   const deviceId = 'guest_device_123';
   const originalUserId = 'guest_original_123';
@@ -128,7 +129,8 @@ function guestBootstrapFixture({
     evalRedisScript, getRedisClient: () => redis, isRedisEnabled: () => true,
     console: { error() {} },
     app: { post: (_path, handler) => { bootstrap = handler; } },
-    getRequestIp: () => '127.0.0.1',
+    getRequestIp,
+    getIpRateBucket: (ip) => toIpBucket(ip) || String(ip || ''),
     limitSessionBootstrap: limitSession, limitNewSessionBootstrap: limitNewSession,
     SOFT_BLOCK_CODES: { SESSION_BOOTSTRAP_LIMIT: 'E_BOOT', SESSION_NEW_LIMIT: 'E_NEW' },
     setSoftBlockHeaders: () => {},
@@ -247,6 +249,25 @@ test('bootstrap 限流审计按 IP 与原因 5 分钟节流，防止 session_blo
   assert.equal(fixture.audits[0].action, 'session_blocked');
 });
 
+test('bootstrap 对同 /64 IPv6 临时地址共享限流桶和审计节流，审计保留完整 /128 IP', async () => {
+  const seenKeys = [];
+  let currentIp = '2001:db8:1:2::11';
+  const fixture = guestBootstrapFixture({
+    anonymousLoginEnabled: false,
+    getRequestIp: () => currentIp,
+    limitSession: (key) => {
+      seenKeys.push(key);
+      return false;
+    },
+  });
+  await fixture.request({ headers: {} });
+  currentIp = '2001:db8:1:2:abcd::99';
+  await fixture.request({ headers: {} });
+  assert.deepEqual(seenKeys, ['session:2001:db8:1:2::/64', 'session:2001:db8:1:2::/64']);
+  assert.equal(fixture.audits.length, 1);
+  assert.equal(fixture.audits[0].ip, '2001:db8:1:2::11');
+});
+
 test('读取设备绑定默认不把 3 天游客静默续期为 180 天，且能修复 TTL=-1 与完整解绑', async () => {
   const fixture = guestBootstrapFixture();
   const uid = await fixture.context.getUserIdForDevice(fixture.deviceId, { authoritative: true });
@@ -291,3 +312,4 @@ test('客户端网络绑定支持账户 30 天与游客 3 天分级 TTL', async 
   assert.equal(writes[0].options.EX, CLIENT_NETWORK_BINDING_TTL_SEC);
   assert.equal(writes[1].options.EX, GUEST_CLIENT_NETWORK_BINDING_TTL_SEC);
 });
+import { toIpBucket } from './clientIp.js';

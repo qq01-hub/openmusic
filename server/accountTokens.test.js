@@ -7,7 +7,7 @@ import {
   ACCOUNT_ACCESS_TTL_SEC,
   ACCOUNT_REFRESH_GRACE_SEC,
 } from './accountTokens.js';
-import { verifyDeviceProof } from './deviceProof.js';
+import { CONSUME_DEVICE_PROOF, verifyDeviceProof } from './deviceProof.js';
 
 const USER_ID = 'acct_1234567890abcdef';
 const OTHER_USER_ID = 'acct_fedcba0987654321';
@@ -253,4 +253,115 @@ test('verifyDeviceProof：非登录会话验签通过但时钟偏差超过 60 �
     () => verifyDeviceProof(req, forgedSig, expectedKey, sid, now),
     (err) => err.code === 'ACCOUNT_DEVICE_PROOF_REQUIRED' && err.status === 401,
   );
+});
+
+test('verifyRequest 对同 /64 临时 IPv6 归并计数不误判会话共享，跨多个 /64 频繁切换正常检出', async () => {
+  const h = createHarness();
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const deviceKey = publicKey.export({ format: 'jwk' });
+  const issued = await h.service.issue(USER_ID, deviceKey);
+
+  const nonceSets = new Map();
+  const networkSets = new Map();
+  const capturedCalls = [];
+  const originalEval = h.store.eval.bind(h.store);
+  h.store.eval = async (script, options) => {
+    if (script === CONSUME_DEVICE_PROOF) {
+      const [familyKey, proofKey, activityKey, networkKey] = options.keys;
+      const [nowRaw, nonce, _expireAt, ip, bucketArg] = options.arguments;
+      capturedCalls.push({ ip, bucket: bucketArg });
+      if (!h.store.strings.has(familyKey)) return 0;
+      if (!nonceSets.has(proofKey)) nonceSets.set(proofKey, new Set());
+      if (nonceSets.get(proofKey).has(nonce)) return -1;
+      nonceSets.get(proofKey).add(nonce);
+
+      const nowMs = Number(nowRaw);
+      const bucket = bucketArg || ip;
+      let shared = false;
+      if (ip) {
+        if (!h.store.hashes.has(activityKey)) h.store.hashes.set(activityKey, new Map());
+        const activity = h.store.hashes.get(activityKey);
+        const lastIp = activity.get('lastIp') || '';
+        let lastBucket = activity.get('lastBucket') || '';
+        const seen = Number(activity.get('lastSeenAt') || '0');
+        const windowExpired = nowMs - Number(activity.get('windowAt') || '0') >= 600_000;
+        if (lastBucket !== bucket || lastIp !== ip || nowMs - seen >= 15_000 || windowExpired) {
+          if (windowExpired || !lastBucket) {
+            activity.set('windowAt', String(nowMs));
+            activity.set('ipChanges', '0');
+            networkSets.delete(networkKey);
+            lastBucket = '';
+          }
+          if (lastBucket && lastBucket !== bucket) {
+            activity.set('ipChanges', String(Number(activity.get('ipChanges') || '0') + 1));
+          }
+          if (!networkSets.has(networkKey)) networkSets.set(networkKey, new Map());
+          networkSets.get(networkKey).set(bucket, nowMs);
+          const count = networkSets.get(networkKey).size;
+          const changes = Number(activity.get('ipChanges') || '0');
+          activity.set('lastIp', ip);
+          activity.set('lastBucket', bucket);
+          activity.set('lastSeenAt', String(nowMs));
+          activity.set('ipCount', String(count));
+          if (count >= 3 && changes >= 6) {
+            activity.set('sharedAt', String(nowMs));
+            shared = true;
+          } else if (Number(activity.get('sharedAt') || '0') >= nowMs - 600_000) {
+            shared = true;
+          }
+        }
+      }
+      return shared ? 2 : 1;
+    }
+    return originalEval(script, options);
+  };
+
+  let ts = 1_700_000_000_000;
+  const signReq = (path) => {
+    const nonce = randomBytes(24).toString('base64url');
+    const req = { method: 'GET', originalUrl: path, rawBody: Buffer.alloc(0), headers: {} };
+    const digest = createHash('sha256').update(req.rawBody).digest('base64url');
+    const message = ['openmusic-device-v1', issued.sessionId, 'GET', path, digest, ts, nonce].join('\n');
+    const sig = sign('sha256', Buffer.from(message), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+    req.headers['x-openmusic-device'] = Buffer.from(JSON.stringify({ v: 1, sid: issued.sessionId, ts, nonce, sig })).toString('base64url');
+    return req;
+  };
+
+  assert.equal(CONSUME_DEVICE_PROOF.includes("local bucket = (ARGV[5] and ARGV[5] ~= '') and ARGV[5] or ip"), true);
+  assert.equal(CONSUME_DEVICE_PROOF.includes("redis.call('HSET', KEYS[3], 'lastIp', ip, 'lastBucket', bucket, 'lastSeenAt', now, 'ipCount', count)"), true);
+
+  // 同 /64 下轮换 8 个不同隐私临时地址，保留完整 lastIp 且不误判共享
+  for (let index = 1; index <= 8; index += 1) {
+    ts += 1_000;
+    h.advanceMs(1_000);
+    const rawIp = `2001:0DB8:0001:0002::${index.toString(16)}`;
+    const verified = await h.service.verifyRequest(issued.accessToken, signReq(`/api/meting?i=${index}`), { ip: rawIp });
+    assert.equal(Boolean(verified.sessionShared), false);
+  }
+  assert.equal(capturedCalls[0].ip, '2001:db8:1:2::1');
+  assert.equal(capturedCalls[0].bucket, '2001:db8:1:2::/64');
+  const activityHash = h.store.hashes.get(`${PREFIX}activity:${issued.sessionId}`);
+  assert.equal(activityHash.get('lastIp'), '2001:db8:1:2::8');
+  assert.equal(activityHash.get('lastBucket'), '2001:db8:1:2::/64');
+  assert.equal(activityHash.get('ipCount'), '1');
+  assert.equal(activityHash.get('ipChanges'), '0');
+
+  // 跨 3 个不同 /64 前缀连续切换 6 次后触发 sessionShared
+  const crossSubnets = [
+    '2001:db8:1:3::1',
+    '2001:db8:1:4::1',
+    '2001:db8:1:2::9',
+    '2001:db8:1:3::2',
+    '2001:db8:1:4::2',
+    '2001:db8:1:2::a',
+  ];
+  let lastVerified;
+  for (const [offset, address] of crossSubnets.entries()) {
+    ts += 1_000;
+    h.advanceMs(1_000);
+    lastVerified = await h.service.verifyRequest(issued.accessToken, signReq(`/api/meting?cross=${offset}`), { ip: address });
+  }
+  assert.equal(lastVerified.sessionShared, true);
+  assert.equal(activityHash.get('ipCount'), '3');
+  assert.equal(activityHash.get('ipChanges'), '6');
 });

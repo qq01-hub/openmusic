@@ -3,6 +3,7 @@
  * 供管理后台手动封禁与自动建房拉黑共用。
  */
 import { sanitizeDeviceId } from './deviceIdentity.js';
+import { matchesIpTarget } from './clientIp.js';
 
 function parseCookieHeader(header) {
   const out = {};
@@ -56,7 +57,7 @@ export function kickConnectionsMatchingBan(ban, ctx = {}) {
 
     let match = false;
     if (ban.type === 'ip') {
-      if ((sockIp && sockIp === ban.value) || (user?.clientIp && user.clientIp === ban.value)) {
+      if (matchesIpTarget(ban.value, sockIp) || matchesIpTarget(ban.value, user?.clientIp)) {
         match = true;
       }
     } else if (ban.type === 'device') {

@@ -59,24 +59,27 @@ redis.call('ZADD', KEYS[2], ARGV[3], ARGV[2])
 local lifetime = math.max(1, redis.call('TTL', KEYS[1]))
 redis.call('EXPIRE', KEYS[2], math.min(125, lifetime))
 local now = tonumber(ARGV[1])
-local ip = ARGV[4]
+local ip = ARGV[4] or ''
+local bucket = (ARGV[5] and ARGV[5] ~= '') and ARGV[5] or ip
 local shared = false
 if ip ~= '' then
-  local last = redis.call('HGET', KEYS[3], 'lastIp')
+  local lastIp = redis.call('HGET', KEYS[3], 'lastIp')
+  local lastBucket = redis.call('HGET', KEYS[3], 'lastBucket')
   local seen = tonumber(redis.call('HGET', KEYS[3], 'lastSeenAt') or '0')
-  if last ~= ip or now - seen >= 15000 then
-    if now - tonumber(redis.call('HGET', KEYS[3], 'windowAt') or '0') >= 600000 then
+  local windowExpired = now - tonumber(redis.call('HGET', KEYS[3], 'windowAt') or '0') >= 600000
+  if lastBucket ~= bucket or lastIp ~= ip or now - seen >= 15000 or windowExpired then
+    if windowExpired or not lastBucket then
       redis.call('HSET', KEYS[3], 'windowAt', now, 'ipChanges', 0)
       redis.call('DEL', KEYS[4])
-      last = false
+      lastBucket = false
     end
-    if last and last ~= ip then redis.call('HINCRBY', KEYS[3], 'ipChanges', 1) end
-    redis.call('ZADD', KEYS[4], now, ip)
+    if lastBucket and lastBucket ~= bucket then redis.call('HINCRBY', KEYS[3], 'ipChanges', 1) end
+    redis.call('ZADD', KEYS[4], now, bucket)
     redis.call('ZREMRANGEBYSCORE', KEYS[4], '-inf', now - 600000)
     redis.call('ZREMRANGEBYRANK', KEYS[4], 0, -9)
     local count = redis.call('ZCARD', KEYS[4])
     local changes = tonumber(redis.call('HGET', KEYS[3], 'ipChanges') or '0')
-    redis.call('HSET', KEYS[3], 'lastIp', ip, 'lastSeenAt', now, 'ipCount', count)
+    redis.call('HSET', KEYS[3], 'lastIp', ip, 'lastBucket', bucket, 'lastSeenAt', now, 'ipCount', count)
     if count >= 3 and changes >= 6 then
       redis.call('HSET', KEYS[3], 'sharedAt', now)
       shared = true
