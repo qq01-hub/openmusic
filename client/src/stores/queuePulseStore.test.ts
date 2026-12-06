@@ -6,10 +6,20 @@ import { useChatSystemToastStore } from './chatSystemToastStore';
 import { usePureModeStore } from './pureModeStore';
 import { useQueuePulseStore } from './queuePulseStore';
 
-// Socket 入口间接读取由 Vite 注入的版本说明
+// Socket 入口间接读取由 Vite 注入的版本说明；Node 20 无全局 navigator
 Object.defineProperty(globalThis, '__APP_VERSION_NOTES__', { configurable: true, value: [] });
+const stubbedNavigator = typeof globalThis.navigator === 'undefined';
+if (stubbedNavigator) {
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { userAgent: '', maxTouchPoints: 0 },
+  });
+}
 const { onRoomSongPulse } = await import('../hooks/useSocket');
 Reflect.deleteProperty(globalThis, '__APP_VERSION_NOTES__');
+if (stubbedNavigator) {
+  Reflect.deleteProperty(globalThis, 'navigator');
+}
 
 Object.defineProperty(globalThis, 'window', { configurable: true, value: globalThis });
 after(() => Reflect.deleteProperty(globalThis, 'window'));
