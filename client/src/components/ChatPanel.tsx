@@ -183,6 +183,11 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
     inputBarRef.current?.applyReplyMention(user.nickname);
   }, []);
 
+  const handlePrefillDraft = useCallback((text: string) => {
+    ensureComposerAboveMiniPlayer();
+    inputBarRef.current?.prefillDraft(text);
+  }, [ensureComposerAboveMiniPlayer]);
+
   const handleToggleReaction = useCallback(async (messageId: string, emoji: string) => {
     const res = await toggleChatReaction(messageId, emoji);
     if (!res.success && res.error) {
@@ -342,12 +347,12 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
         event.preventDefault();
       }}
     >
-      <div className="room-panel-divider flex flex-shrink-0 items-center justify-between gap-2 border-b px-4 py-2">
+      <div className="room-panel-divider flex flex-shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <MessageCircle className="h-4 w-4 text-netease-muted" />
-          <h3 className="text-sm font-medium">聊天室</h3>
+          <MessageCircle className="h-4 w-4 text-white/55" />
+          <h3 className="text-sm font-semibold tracking-tight text-white/95">聊天室</h3>
           {chatRoomSlice.muteAll && (
-            <span className="rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] text-amber-400/90">全体禁言</span>
+            <span className="rounded-full bg-amber-400/12 px-2 py-0.5 text-[10px] text-amber-300">全体禁言</span>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -356,7 +361,7 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
               type="button"
               disabled={clearingHistory}
               onClick={() => isOwner ? setShowClearPicker(true) : void clearHistory('self')}
-              className="rounded-lg p-1.5 text-netease-muted transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
+              className="om-press rounded-full p-1.5 text-netease-muted hover:bg-white/[0.09] hover:text-white disabled:opacity-40"
               aria-label="清空聊天记录"
             >
               <Trash2 className="h-4 w-4" />
@@ -367,7 +372,7 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
               <button
                 type="button"
                 onClick={() => setShowMutePicker(true)}
-                className="rounded-lg p-1.5 text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
+                className="om-press rounded-full p-1.5 text-netease-muted hover:bg-white/[0.09] hover:text-white"
                 aria-label="禁言管理"
               >
                 <MicOff className="h-4 w-4" />
@@ -400,6 +405,7 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
           cardActions={cardActions}
           loadChatHistory={loadChatHistory}
           onScrollRootChange={setChatScrollRoot}
+          onPrefillDraft={handlePrefillDraft}
         />
       </div>
 

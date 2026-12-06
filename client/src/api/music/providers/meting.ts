@@ -293,9 +293,16 @@ function createMetingProvider(
       return metingText(song.source, { type: 'lrc', id: song.id });
     },
     getCoverUrl(song) {
-      const pic = String(song.pic || '');
+      const pic = String(song.pic || '').trim();
       if (isDirectPlayableUrl(pic) || pic.startsWith('data:image/')) return pic;
-      return `${API_BASE}?server=${song.source}&type=pic&id=${song.id}`;
+      const parsedPic = parseMetingMediaQuery(pic);
+      if (parsedPic?.type === 'pic') {
+        return `${API_BASE}?server=${parsedPic.server}&type=pic&id=${encodeURIComponent(parsedPic.id)}`;
+      }
+      if (/^[A-Za-z0-9_-]{4,128}$/.test(pic)) {
+        return `${API_BASE}?server=${song.source}&type=pic&id=${encodeURIComponent(pic)}`;
+      }
+      return `${API_BASE}?server=${song.source}&type=pic&id=${encodeURIComponent(song.id)}`;
     },
   };
 }

@@ -71,36 +71,36 @@ function shortenLabel(label: string, source?: MusicSource | null): string {
 }
 
 const NETEASE_TIER_CLASS: Record<QualityTier, string> = {
-  standard: 'border-[#ec4141]/35 text-[#ec4141]/70',
-  high: 'border-[#ec4141]/50 text-[#ec4141]/85',
-  lossless: 'border-[#ec4141]/70 text-[#ec4141]',
-  hires: 'border-[#ec4141]/85 text-[#ec4141]',
-  vip: 'border-[#ec4141] text-[#ec4141]',
+  standard: 'border-[#ec4141]/30 bg-[#ec4141]/[0.08] text-[#ff7a7a]/85',
+  high: 'border-[#ec4141]/40 bg-[#ec4141]/[0.11] text-[#ff6b6b]/95',
+  lossless: 'border-[#ec4141]/55 bg-[#ec4141]/[0.14] text-[#ff626a]',
+  hires: 'border-[#ec4141]/65 bg-[#ec4141]/[0.16] text-[#ff5860]',
+  vip: 'border-[#ec4141]/75 bg-[#ec4141]/[0.18] text-[#ff5860]',
 };
 
 const TENCENT_TIER_CLASS: Record<QualityTier, string> = {
-  standard: 'border-[#31c27c]/35 text-[#31c27c]/70',
-  high: 'border-[#31c27c]/50 text-[#31c27c]/85',
-  lossless: 'border-[#31c27c]/70 text-[#31c27c]',
-  hires: 'border-[#31c27c]/85 text-[#31c27c]',
-  vip: 'border-[#31c27c] text-[#31c27c]',
+  standard: 'border-[#31c27c]/30 bg-[#31c27c]/[0.08] text-[#4ad391]/85',
+  high: 'border-[#31c27c]/40 bg-[#31c27c]/[0.11] text-[#3fd08a]/95',
+  lossless: 'border-[#31c27c]/55 bg-[#31c27c]/[0.14] text-[#36cf85]',
+  hires: 'border-[#31c27c]/65 bg-[#31c27c]/[0.16] text-[#36cf85]',
+  vip: 'border-[#31c27c]/75 bg-[#31c27c]/[0.18] text-[#36cf85]',
 };
 
 /** 酷狗：统一蓝边；无音质返回时按标准档展示 */
 const KUGOU_TIER_CLASS: Record<QualityTier, string> = {
-  standard: 'border-[#2688ee]/45 text-[#2688ee]/80',
-  high: 'border-[#2688ee]/60 text-[#2688ee]/90',
-  lossless: 'border-[#2688ee]/75 text-[#2688ee]',
-  hires: 'border-[#2688ee]/85 text-[#2688ee]',
-  vip: 'border-[#2688ee] text-[#2688ee]',
+  standard: 'border-[#2688ee]/35 bg-[#2688ee]/[0.09] text-[#66b0ff]/90',
+  high: 'border-[#2688ee]/48 bg-[#2688ee]/[0.12] text-[#55a7ff]',
+  lossless: 'border-[#2688ee]/60 bg-[#2688ee]/[0.15] text-[#4fa3ff]',
+  hires: 'border-[#2688ee]/70 bg-[#2688ee]/[0.17] text-[#4fa3ff]',
+  vip: 'border-[#2688ee]/80 bg-[#2688ee]/[0.2] text-[#4fa3ff]',
 };
 
 const QISHUI_TIER_CLASS: Record<QualityTier, string> = {
-  standard: 'border-[#f5c542]/35 text-[#f5c542]/70',
-  high: 'border-[#f5c542]/50 text-[#f5c542]/85',
-  lossless: 'border-[#f5c542]/70 text-[#f5c542]',
-  hires: 'border-[#f5c542]/85 text-[#f5c542]',
-  vip: 'border-[#f5c542] text-[#f5c542]',
+  standard: 'border-[#f5c542]/30 bg-[#f5c542]/[0.08] text-[#f7cf63]/85',
+  high: 'border-[#f5c542]/42 bg-[#f5c542]/[0.11] text-[#f7cd59]/95',
+  lossless: 'border-[#f5c542]/55 bg-[#f5c542]/[0.14] text-[#f5c542]',
+  hires: 'border-[#f5c542]/68 bg-[#f5c542]/[0.16] text-[#f5c542]',
+  vip: 'border-[#f5c542]/78 bg-[#f5c542]/[0.18] text-[#f5c542]',
 };
 
 function tierClassForSource(source: MusicSource | null | undefined, tier: QualityTier): string {
@@ -123,8 +123,8 @@ export default function PlaybackQualityTag({ label, source, className = '' }: Pr
     <Tooltip content={`实际音质：${raw}`}>
       <span
         className={
-          `inline-flex flex-shrink-0 items-center rounded-[2px] border px-[3px] py-px ` +
-          `text-[9px] font-medium leading-[1.2] tracking-wide ` +
+          `inline-flex flex-shrink-0 items-center whitespace-nowrap rounded-full border px-1.5 py-[1px] ` +
+          `text-[9px] font-medium leading-[1.25] tracking-wide ` +
           `${tierClass} ${className}`
         }
       >

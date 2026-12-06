@@ -1,11 +1,28 @@
 const THEME_COLOR_KEY = 'openmusic:room-theme-color';
+const THEME_MODE_KEY = 'openmusic:room-theme-mode';
 
 export const DEFAULT_THEME_COLOR = '#ff4d55';
+
+export type RoomThemeColorMode = 'cover' | 'custom';
 
 export interface ThemeRgb {
   r: number;
   g: number;
   b: number;
+}
+
+const listeners = new Set<() => void>();
+let dynamicCoverHex: string | null = null;
+
+function notifyListeners(): void {
+  listeners.forEach((listener) => listener());
+}
+
+export function subscribeRoomThemeColor(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 export function normalizeThemeColor(value: string): string | null {
@@ -14,7 +31,8 @@ export function normalizeThemeColor(value: string): string | null {
 }
 
 export function hexToThemeRgb(hex: string): ThemeRgb {
-  const raw = hex.slice(1);
+  const normalized = normalizeThemeColor(hex) ?? DEFAULT_THEME_COLOR;
+  const raw = normalized.slice(1);
   return {
     r: parseInt(raw.slice(0, 2), 16),
     g: parseInt(raw.slice(2, 4), 16),
@@ -35,7 +53,19 @@ function lightenHex(hex: string, amount: number): string {
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }
 
-export function readRoomThemeColor(): string {
+export function readRoomThemeMode(): RoomThemeColorMode {
+  try {
+    const mode = localStorage.getItem(THEME_MODE_KEY);
+    if (mode === 'cover' || mode === 'custom') return mode;
+    const legacyCustom = localStorage.getItem(THEME_COLOR_KEY);
+    if (legacyCustom && normalizeThemeColor(legacyCustom)) return 'custom';
+  } catch {
+    // localStorage may be unavailable.
+  }
+  return 'cover';
+}
+
+export function readCustomRoomThemeColor(): string {
   try {
     const stored = localStorage.getItem(THEME_COLOR_KEY);
     if (stored) {
@@ -48,17 +78,48 @@ export function readRoomThemeColor(): string {
   return DEFAULT_THEME_COLOR;
 }
 
+export function readRoomThemeColor(): string {
+  if (readRoomThemeMode() === 'cover') {
+    return dynamicCoverHex ?? DEFAULT_THEME_COLOR;
+  }
+  return readCustomRoomThemeColor();
+}
+
 export function writeRoomThemeColor(hex: string): void {
+  const normalized = normalizeThemeColor(hex) ?? DEFAULT_THEME_COLOR;
   try {
-    const normalized = normalizeThemeColor(hex);
-    if (!normalized || normalized === DEFAULT_THEME_COLOR) {
-      localStorage.removeItem(THEME_COLOR_KEY);
-    } else {
-      localStorage.setItem(THEME_COLOR_KEY, normalized);
-    }
+    localStorage.setItem(THEME_MODE_KEY, 'custom');
+    localStorage.setItem(THEME_COLOR_KEY, normalized);
   } catch {
     // localStorage may be unavailable.
   }
+  applyRoomThemeColor(normalized);
+  notifyListeners();
+}
+
+export function resetRoomThemeToCover(): void {
+  try {
+    localStorage.setItem(THEME_MODE_KEY, 'cover');
+    localStorage.removeItem(THEME_COLOR_KEY);
+  } catch {
+    // localStorage may be unavailable.
+  }
+  applyRoomThemeColor(dynamicCoverHex ?? DEFAULT_THEME_COLOR);
+  notifyListeners();
+}
+
+export function setDynamicCoverThemeColor(hex: string | null): void {
+  const next = hex ? normalizeThemeColor(hex) : null;
+  if (dynamicCoverHex === next) return;
+  dynamicCoverHex = next;
+  if (readRoomThemeMode() === 'cover') {
+    applyRoomThemeColor(dynamicCoverHex ?? DEFAULT_THEME_COLOR);
+  }
+  notifyListeners();
+}
+
+export function getDynamicCoverThemeColor(): string | null {
+  return dynamicCoverHex;
 }
 
 export function applyRoomThemeColor(hex: string): void {

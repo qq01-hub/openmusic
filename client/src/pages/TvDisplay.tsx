@@ -199,7 +199,7 @@ export default function TvDisplay() {
               name={current.name}
               artist={current.artist}
               source={current.source || 'netease'}
-              requestedBy={current.requestedBy}
+              requestedBy={current.requestedBy} blendLabel={current.blendLabel}
               size="large"
             />
             <SyncedLyricsPane lines={lyrics} variant="side" size="large" instantScroll />

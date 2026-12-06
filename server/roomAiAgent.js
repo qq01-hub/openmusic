@@ -1380,6 +1380,7 @@ async function executeTool(name, args, ctx) {
         shuffle: '随机播放',
         'user-round-robin': '用户轮播',
         'favorite-shuffle': '收藏随机',
+        'room-blend': '全房合拍',
         'artist-shuffle': '歌手随机',
         'loop-one': '单曲循环',
         'loop-all': '列表循环',

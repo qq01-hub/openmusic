@@ -24,13 +24,14 @@ interface Props {
 
 type MenuPosition = { left: number; top: number };
 
-const PLAY_MODE_MENU_WIDTH = 280;
-const PLAY_MODE_MENU_HEIGHT = 440;
+const PLAY_MODE_MENU_WIDTH = 216;
+const PLAY_MODE_EDITOR_WIDTH = 280;
+const PLAY_MODE_MENU_HEIGHT = 396;
 const PLAY_MODE_MENU_GAP = 8;
 const MOBILE_DOUBLE_CLICK_DELAY = 280;
 
-function clampMenuPosition(left: number, top: number): MenuPosition {
-  const maxLeft = Math.max(PLAY_MODE_MENU_GAP, window.innerWidth - PLAY_MODE_MENU_WIDTH - PLAY_MODE_MENU_GAP);
+function clampMenuPosition(left: number, top: number, width = PLAY_MODE_MENU_WIDTH): MenuPosition {
+  const maxLeft = Math.max(PLAY_MODE_MENU_GAP, window.innerWidth - width - PLAY_MODE_MENU_GAP);
   const maxTop = Math.max(PLAY_MODE_MENU_GAP, window.innerHeight - PLAY_MODE_MENU_HEIGHT - PLAY_MODE_MENU_GAP);
   return {
     left: Math.min(Math.max(left, PLAY_MODE_MENU_GAP), maxLeft),
@@ -38,22 +39,22 @@ function clampMenuPosition(left: number, top: number): MenuPosition {
   };
 }
 
-function getMenuPositionAtPoint(x: number, y: number): MenuPosition {
+function getMenuPositionAtPoint(x: number, y: number, width = PLAY_MODE_MENU_WIDTH): MenuPosition {
   const top = y + PLAY_MODE_MENU_HEIGHT + PLAY_MODE_MENU_GAP > window.innerHeight - PLAY_MODE_MENU_GAP
     ? y - PLAY_MODE_MENU_HEIGHT - PLAY_MODE_MENU_GAP
     : y + PLAY_MODE_MENU_GAP;
-  return clampMenuPosition(x, top);
+  return clampMenuPosition(x, top, width);
 }
 
-function getMenuPositionForButton(button: HTMLButtonElement): MenuPosition {
+function getMenuPositionForButton(button: HTMLButtonElement, width = PLAY_MODE_MENU_WIDTH): MenuPosition {
   const rect = button.getBoundingClientRect();
-  const left = rect.left + rect.width / 2 - PLAY_MODE_MENU_WIDTH / 2;
+  const left = rect.left + rect.width / 2 - width / 2;
   const below = rect.bottom + PLAY_MODE_MENU_GAP;
   const above = rect.top - PLAY_MODE_MENU_HEIGHT - PLAY_MODE_MENU_GAP;
   const top = below + PLAY_MODE_MENU_HEIGHT <= window.innerHeight - PLAY_MODE_MENU_GAP
     ? below
     : above;
-  return clampMenuPosition(left, top);
+  return clampMenuPosition(left, top, width);
 }
 
 function showPlayModeToast(message: string, type: 'success' | 'error'): void {
@@ -126,7 +127,7 @@ export default function PlayModeButton({
       setIncludeAccompaniment(artistShuffle?.includeAccompaniment === true);
       setArtistError('');
       setArtistEditorOpen(true);
-      if (!menuOpen && buttonRef.current) setMenuPosition(getMenuPositionForButton(buttonRef.current));
+      if (buttonRef.current) setMenuPosition(getMenuPositionForButton(buttonRef.current, PLAY_MODE_EDITOR_WIDTH));
       setMenuOpen(true);
       return;
     }
@@ -271,14 +272,16 @@ export default function PlayModeButton({
           role={artistEditorOpen ? 'dialog' : 'menu'}
           aria-label={artistEditorOpen ? '歌手随机设置' : '播放顺序选项'}
           tabIndex={-1}
-          className="om-glass-popover fixed z-[230] max-h-[calc(100vh-16px)] w-[280px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border p-1.5 text-white animate-fade-in"
+          className={`om-glass-popover fixed z-[230] max-h-[calc(100vh-16px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border p-1.5 text-white animate-fade-in ${
+            artistEditorOpen ? 'w-[280px]' : 'w-[216px]'
+          }`}
           style={{ left: menuPosition.left, top: menuPosition.top }}
           onContextMenu={(event) => event.preventDefault()}
         >
           {artistEditorOpen ? (
             <form className="space-y-3 p-2.5" onSubmit={(event) => { event.preventDefault(); void submitArtist(); }}>
               <div className="flex items-center gap-2">
-                <button type="button" aria-label="返回播放模式" disabled={busy} onClick={() => setArtistEditorOpen(false)} className="rounded-md p-1.5 text-white/70 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-netease-red disabled:opacity-50">
+                <button type="button" aria-label="返回播放模式" disabled={busy} onClick={() => { setArtistEditorOpen(false); if (buttonRef.current) setMenuPosition(getMenuPositionForButton(buttonRef.current, PLAY_MODE_MENU_WIDTH)); }} className="rounded-md p-1.5 text-white/70 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-netease-red disabled:opacity-50">
                   <ArrowLeft className="h-4 w-4" />
                 </button>
                 <p className="text-sm font-medium">歌手随机</p>
@@ -324,7 +327,7 @@ export default function PlayModeButton({
                   role="menuitemradio"
                   aria-checked={active}
                   disabled={!canControl || busy}
-                  className={`flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                  className={`flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                     active
                       ? 'bg-netease-red/15 text-white'
                       : 'text-white/75 hover:bg-white/10 hover:text-white'

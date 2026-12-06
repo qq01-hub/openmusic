@@ -237,9 +237,9 @@ export default memo(function MiniPlayer({
                 {trackLoading ? (
                   <Loader2 className="h-5 w-5 animate-spin" />
                 ) : isPlaying ? (
-                  <Pause className="h-5 w-5" />
+                  <Pause className="h-5 w-5 fill-current stroke-none" />
                 ) : (
-                  <Play className="ml-0.5 h-5 w-5" />
+                  <Play className="ml-0.5 h-5 w-5 fill-current" strokeWidth={1.5} />
                 )}
               </button>
             </Tooltip>
@@ -300,10 +300,10 @@ export default memo(function MiniPlayer({
   }
 
   const playerBarClass = barClassName
-    ? `room-player-bar fixed bottom-0 left-0 right-0 z-40 border-t pb-[env(safe-area-inset-bottom,0px)] ${barClassName}`
+    ? `room-player-bar fixed bottom-0 left-0 right-0 z-40 pb-[env(safe-area-inset-bottom,0px)] ${barClassName}`
     : transparentBar
-      ? 'room-player-bar fixed bottom-0 left-0 right-0 z-40 border-t border-white/10 bg-black/25 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-xl [-webkit-backdrop-filter:blur(24px)]'
-      : 'room-player-bar fixed bottom-0 left-0 right-0 z-40 glass border-t border-netease-border/50 pb-[env(safe-area-inset-bottom,0px)]';
+      ? 'room-player-bar fixed bottom-0 left-0 right-0 z-40 bg-black/25 pb-[env(safe-area-inset-bottom,0px)]'
+      : 'room-player-bar fixed bottom-0 left-0 right-0 z-40 glass pb-[env(safe-area-inset-bottom,0px)]';
 
   if (fmLoading || fmError) {
     return (
@@ -371,11 +371,11 @@ export default memo(function MiniPlayer({
           song={current}
           onSeek={handleSeek}
           disabled={!canSeek}
-          className="h-[3px] transition-[height] duration-150 group-hover:h-1"
-          trackClassName="bg-netease-border"
-          fillClassName="bg-netease-red"
+          className="h-[2px] transition-[height] duration-150 group-hover:h-1"
+          trackClassName="bg-white/[0.08]"
+          fillClassName="bg-netease-red shadow-[0_0_12px_rgb(var(--om-accent-rgb)/0.55)]"
           showThumb
-          thumbClassName="h-1.5 w-1.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+          thumbClassName="h-2.5 w-2.5 bg-white shadow-[0_0_10px_rgb(var(--om-accent-rgb)/0.85)] opacity-0 transition-opacity duration-150 group-hover:opacity-100"
         />
       </div>
 
@@ -385,32 +385,34 @@ export default memo(function MiniPlayer({
 
         <div className="room-player-content mx-auto flex w-full max-w-5xl items-center gap-2 px-3 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
 
-        <button onClick={onExpand} className="flex min-w-0 flex-1 items-center gap-2 text-left sm:max-w-[32%] sm:flex-shrink-0 sm:gap-2.5">
+        <button onClick={onExpand} className="om-press-sm group -mx-1.5 -my-1 flex min-w-0 flex-1 items-center gap-2 rounded-xl px-1.5 py-1 text-left hover:bg-white/[0.05] sm:max-w-[32%] sm:flex-shrink-0 sm:gap-2.5">
 
           <SongCover
             song={current}
             size="tiny"
             eager
-            className="hidden w-10 h-10 sm:block sm:w-11 sm:h-11 rounded-lg object-cover bg-netease-card flex-shrink-0"
+            className="hidden h-10 w-10 flex-shrink-0 rounded-lg bg-netease-card object-cover ring-1 ring-white/[0.12] shadow-md shadow-black/40 transition-transform duration-200 group-hover:scale-[1.04] sm:block sm:h-11 sm:w-11"
           />
 
-          <div className="min-w-0 block">
+          <div className="min-w-0 flex-1">
 
             <div className="flex min-w-0 items-center gap-1.5">
               <TruncateTip
                 text={current.name}
                 as="p"
-                className="min-w-0 truncate text-sm font-medium"
+                className="min-w-0 truncate text-[13px] font-medium text-white/95 sm:text-sm sm:font-semibold"
               />
               <PlaybackQualityTag label={qualityLabel} source={displaySource} />
             </div>
 
             <p className="truncate text-[11px] text-netease-muted sm:text-xs">
-              <span className="text-white/70">{current.artist}</span>
+              <span className="text-white/75">{current.artist}</span>
               <span>
                 {' · '}
                 {getSourceShortLabel(displaySource)}
-                {current.requestedBy ? ` · ${current.requestedBy}点的歌` : ''}
+                {current.blendLabel
+                  ? ` · ${current.blendLabel}`
+                  : current.requestedBy ? ` · ${current.requestedBy}点的歌` : ''}
               </span>
             </p>
 
@@ -420,11 +422,11 @@ export default memo(function MiniPlayer({
 
         <MiniPlayerLyricTicker song={current} />
 
-        <div className="ml-auto flex flex-shrink-0 items-center gap-1 sm:gap-2">
+        <div className="ml-auto flex flex-shrink-0 items-center gap-1 sm:gap-1.5">
 
         <PlaybackTimeLabel
           song={current}
-          className="hidden min-w-[4.5rem] text-right text-[10px] text-netease-muted sm:block"
+          className="hidden min-w-[4.5rem] text-right text-[10px] tabular-nums text-white/50 sm:block"
         />
 
 
@@ -433,15 +435,19 @@ export default memo(function MiniPlayer({
           <button
             onClick={canPause ? handlePlayPause : undefined}
             disabled={trackLoading || !canPause}
-            className={`w-9 h-9 flex items-center justify-center rounded-full transition-all disabled:opacity-70 ${canPause ? 'bg-white text-black hover:scale-105' : 'bg-white/10 text-white/70 cursor-not-allowed'}`}
+            className={`flex h-9 w-9 items-center justify-center rounded-full transition-[transform,opacity,background-color,box-shadow] duration-150 disabled:opacity-70 ${
+              canPause
+                ? 'bg-white text-black shadow-[0_4px_16px_rgba(255,255,255,0.2)] hover:scale-[1.06] active:scale-[0.93]'
+                : 'cursor-not-allowed bg-white/10 text-white/70'
+            }`}
             aria-label="播放控制"
           >
             {trackLoading ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : isPlaying ? (
-              <Pause className="w-4 h-4" />
+              <Pause className="h-4 w-4 fill-current stroke-none" />
             ) : (
-              <Play className="w-4 h-4 ml-0.5" />
+              <Play className="ml-0.5 h-4 w-4 fill-current" strokeWidth={1.5} />
             )}
           </button>
         </Tooltip>
@@ -451,7 +457,7 @@ export default memo(function MiniPlayer({
             <button
               onClick={handleSkip}
               disabled={trackLoading}
-              className="w-8 h-8 flex items-center justify-center text-netease-muted hover:text-white transition-colors disabled:opacity-50"
+              className="om-press flex h-8 w-8 items-center justify-center rounded-full text-white/60 hover:bg-white/[0.09] hover:text-white disabled:opacity-50"
               aria-label="切歌"
             >
               {trackLoading ? (
@@ -466,7 +472,7 @@ export default memo(function MiniPlayer({
             <button
               onClick={handleRequestSkip}
               disabled={hasPendingSkip}
-              className="w-8 h-8 flex items-center justify-center text-netease-muted hover:text-white transition-colors disabled:opacity-40"
+              className="om-press flex h-8 w-8 items-center justify-center rounded-full text-white/60 hover:bg-white/[0.09] hover:text-white disabled:opacity-40"
               aria-label="申请切歌"
             >
               <SkipForward className="w-4 h-4" />
@@ -474,17 +480,17 @@ export default memo(function MiniPlayer({
           </Tooltip>
         )}
 
-        <PlayModeButton className="h-10 w-10" iconClassName="h-4 w-4" />
+        <PlayModeButton className="h-9 w-9" iconClassName="h-4 w-4" />
 
         <VolumeControl compact className="flex-shrink-0" />
-            <FavoriteButton song={current} className="w-8 h-8 text-netease-muted hover:text-rose-300" />
+        <FavoriteButton song={current} className="h-8 w-8 text-white/60 hover:bg-rose-400/12 hover:text-rose-300" />
         {showDesktopLyrics && <DesktopLyricsPiP song={current} />}
         <Tooltip content="上报错误/提交意见">
           <button
             type="button"
             data-guide="room-report"
             onClick={() => setReportOpen(true)}
-            className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center text-netease-muted transition-colors hover:text-white"
+            className="om-press inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-white/55 hover:bg-white/[0.09] hover:text-white"
             aria-label="上报错误/提交意见"
           >
             <Flag className="h-3.5 w-3.5" />

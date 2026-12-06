@@ -7,7 +7,7 @@ import { useSongHistoryStore } from '../stores/songHistoryStore';
 import SourceBadge from './SourceBadge';
 
 const BADGE_CLASS =
-  'inline-flex h-[18px] flex-shrink-0 items-center justify-center rounded-md px-1.5 text-[10px] font-medium leading-none tracking-tight whitespace-nowrap select-none';
+  'inline-flex h-[18px] flex-shrink-0 items-center justify-center rounded-full px-2 text-[10px] font-medium leading-none tracking-tight whitespace-nowrap select-none';
 
 interface Props {
   song: Pick<SearchResult, 'source' | 'id'>;
@@ -17,29 +17,22 @@ interface Props {
 
 function SongRowBadgesContent({
   song,
-  inQueue,
   played,
 }: {
   song: Pick<SearchResult, 'source' | 'id'>;
-  inQueue: boolean;
   played: boolean;
 }) {
   return (
     <div className="flex flex-shrink-0 flex-row items-center gap-1.5">
-      {inQueue && (
-        <span className={`${BADGE_CLASS} bg-netease-red/[0.12] text-netease-red ring-1 ring-inset ring-netease-red/20`}>
-          已点歌
-        </span>
-      )}
       {played && (
-        <span className={`${BADGE_CLASS} bg-white/[0.045] text-white/45 ring-1 ring-inset ring-white/[0.07]`}>
+        <span className={`${BADGE_CLASS} bg-white/[0.045] text-white/42`}>
           已播放
         </span>
       )}
       <SourceBadge
         source={song.source}
         variant="muted"
-        className="hidden sm:inline-flex"
+        className="hidden min-w-[3.125rem] justify-center sm:inline-flex"
       />
     </div>
   );
@@ -69,13 +62,13 @@ function SongRowBadgesConnected({ song }: Pick<Props, 'song'>) {
   }));
   const played = !inQueue && (hasClientHistory ? inClientHistory : inRoomHistory);
 
-  return <SongRowBadgesContent song={song} inQueue={inQueue} played={played} />;
+  return <SongRowBadgesContent song={song} played={played} />;
 }
 
-/** 已点歌 / 已播放 / 平台标签 — 同一行、同一高度 */
+/** 已播放 / 平台色点标签 — 同一行、同一高度 */
 export default function SongRowBadges({ song, status }: Props) {
   if (status) {
-    return <SongRowBadgesContent song={song} inQueue={status.inQueue} played={status.played} />;
+    return <SongRowBadgesContent song={song} played={status.played} />;
   }
   return <SongRowBadgesConnected song={song} />;
 }

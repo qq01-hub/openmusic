@@ -2,15 +2,35 @@ import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, mem
 import { Music, Search, X } from 'lucide-react';
 import { songKey } from '../api/music';
 import { FixedSizeList, type ListChildComponentProps } from 'react-window';
-import QueueRow, { QUEUE_ITEM_SIZE, QUEUE_ROW_GAP, QUEUE_ROW_HEIGHT } from './queue/QueueRow';
+import QueueRow, { QUEUE_ITEM_SIZE, QUEUE_ROW_GAP, QUEUE_ROW_HEIGHT, areQueueRowPropsEqual } from './queue/QueueRow';
+import QueueCurrentHeroCard from './queue/QueueCurrentHeroCard';
 import QueueTip from './queue/QueueTip';
+import SongCover from './SongCover';
 import type { RoomMemberTier, QueueItem, FavoriteSong, Song } from '../types';
 import { useQueueRowActions, type QueueSourceStatus } from '../hooks/useQueueRowActions';
 import { filterQueueSongs, type QueueRowSong, type QueueSearchMatch } from '../lib/queueSearch';
+import { usePureModeStore } from '../stores/pureModeStore';
+import { useRoomStore } from '../stores/roomStore';
 
 const VISIBLE_ROWS = 3;
 const LIST_HEIGHT = VISIBLE_ROWS * QUEUE_ROW_HEIGHT + (VISIBLE_ROWS - 1) * QUEUE_ROW_GAP;
 const VIRTUAL_OVERSCAN_COUNT = 2;
+const QUEUE_FLOW_ANIM_ID = 'om-queue-flow';
+const QUEUE_HERO_ANIM_ID = 'om-queue-hero-flow';
+const QUEUE_ENTER_FLASH_MS = 700;
+const QUEUE_HERO_EXIT_MS = 380;
+const QUEUE_HERO_SHEEN_MS = 640;
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function cancelElementAnimById(el: HTMLElement, animId: string): void {
+  if (typeof el.getAnimations !== 'function') return;
+  for (const anim of el.getAnimations()) {
+    if (anim.id === animId) anim.cancel();
+  }
+}
 
 type RowData = {
   matches: QueueSearchMatch[];
@@ -28,6 +48,7 @@ type RowData = {
   favoriteIds: Set<string>;
   favoriteSongMap: Map<string, FavoriteSong>;
   favoriteCategories: string[];
+  pureMode: boolean;
   onLike: (queueId: string) => void;
   onDislike: () => void;
   onJump: (queueId: string) => void;
@@ -43,56 +64,71 @@ type RowData = {
   onSelectFavoriteCategory: (song: QueueRowSong, category: string) => Promise<void>;
 };
 
-const VirtualQueueRow = memo(function VirtualQueueRow({ index, style, data }: ListChildComponentProps<RowData>) {
+function getQueueRowProps(data: RowData, index: number) {
   const match = data.matches[index];
   if (!match) return null;
   const { song, queueIndex } = match;
-  const memberTier = song.requestedById ? data.memberTiers?.[song.requestedById] : undefined;
   const ss = data.sourceStatusMap.get(song.queueId);
   const sKey = songKey(song);
+  return {
+    song,
+    songKey: sKey,
+    index: queueIndex,
+    isFirstVisualRow: index === 0,
+    pureMode: data.pureMode,
+    memberTier: song.requestedById ? data.memberTiers?.[song.requestedById] : undefined,
+    mySocketId: data.mySocketId,
+    nickname: data.nickname,
+    canControlPlayback: data.canControlPlayback,
+    memberJumpEnabled: data.memberJumpEnabled,
+    dislikeSkipThreshold: data.dislikeSkipThreshold,
+    canReorder: data.canReorder,
+    likeOrderScope: data.likeOrderScope,
+    isDragOver: data.dragOverQueueId === song.queueId
+      && data.dragFromId !== song.queueId
+      && !song.isCurrent,
+    onLike: data.onLike,
+    onDislike: song.isCurrent ? data.onDislike : undefined,
+    onShare: data.onShareSong,
+    onJump: data.onJump,
+    onRemove: data.onRemove,
+    onBan: data.onBan,
+    onArtistClick: data.onArtistClick,
+    onDragStart: data.onDragStart,
+    onDragOver: data.onDragOver,
+    onDrop: data.onDrop,
+    onDragEnd: data.onDragEnd,
+    hasSourceError: ss?.error,
+    hasCrossSource: ss?.cross,
+    crossSourceFrom: ss?.crossFrom,
+    isFavorited: data.favoriteIds.has(sKey),
+    favoriteCategory: data.favoriteSongMap.get(sKey)?.category || '',
+    favoriteCategories: data.favoriteCategories,
+    onToggleFavorite: data.onToggleFavorite,
+    onSelectFavoriteCategory: data.onSelectFavoriteCategory,
+  };
+}
+
+const VirtualQueueRow = memo(function VirtualQueueRow({ index, style, data }: ListChildComponentProps<RowData>) {
+  const rowProps = getQueueRowProps(data, index);
+  if (!rowProps) return null;
   return (
-    <div style={style} data-queue-row={song.queueId}>
-      <div style={{ height: QUEUE_ITEM_SIZE, paddingBottom: QUEUE_ROW_GAP }}>
-        <QueueRow
-          song={song}
-          index={queueIndex}
-          memberTier={memberTier}
-          mySocketId={data.mySocketId}
-          nickname={data.nickname}
-          canControlPlayback={data.canControlPlayback}
-          memberJumpEnabled={data.memberJumpEnabled}
-          dislikeSkipThreshold={data.dislikeSkipThreshold}
-          canReorder={data.canReorder}
-          likeOrderScope={data.likeOrderScope}
-          isDragOver={Boolean(
-            data.dragOverQueueId
-            && data.dragOverQueueId === song.queueId
-            && data.dragFromId !== song.queueId
-            && !song.isCurrent
-          )}
-          onLike={data.onLike}
-          onDislike={song.isCurrent ? data.onDislike : undefined}
-          onShare={data.onShareSong}
-          onJump={data.onJump}
-          onRemove={data.onRemove}
-          onBan={data.onBan}
-          onArtistClick={data.onArtistClick}
-          onDragStart={data.onDragStart}
-          onDragOver={data.onDragOver}
-          onDrop={data.onDrop}
-          onDragEnd={data.onDragEnd}
-          hasSourceError={ss?.error}
-          hasCrossSource={ss?.cross}
-          crossSourceFrom={ss?.crossFrom}
-          isFavorited={data.favoriteIds.has(sKey)}
-          favoriteCategory={data.favoriteSongMap.get(sKey)?.category || ''}
-          favoriteCategories={data.favoriteCategories}
-          onToggleFavorite={data.onToggleFavorite}
-          onSelectFavoriteCategory={data.onSelectFavoriteCategory}
-        />
+    <div style={style} data-queue-row={rowProps.song.queueId} data-queue-visual-index={index}>
+      <div
+        data-queue-row-slot
+        className="om-queue-row-slot"
+        style={{ height: QUEUE_ITEM_SIZE, paddingBottom: QUEUE_ROW_GAP, paddingInline: 6 }}
+      >
+        <QueueRow {...rowProps} />
       </div>
     </div>
   );
+}, (prev, next) => {
+  if (prev.index !== next.index || prev.style !== next.style) return false;
+  if (prev.data === next.data) return true;
+  const prevRow = getQueueRowProps(prev.data, prev.index);
+  const nextRow = getQueueRowProps(next.data, next.index);
+  return prevRow && nextRow ? areQueueRowPropsEqual(prevRow, nextRow) : prevRow === nextRow;
 });
 
 interface Props {
@@ -111,7 +147,6 @@ export default memo(function QueuePanel({
   onShareSong,
 }: Props) {
   const {
-    queue,
     currentSong,
     allSongs,
     memberTiers,
@@ -138,16 +173,39 @@ export default memo(function QueuePanel({
   } = useQueueRowActions();
   const [dragFromId, setDragFromId] = useState<string | null>(null);
   const [dragOverQueueId, setDragOverQueueId] = useState<string | null>(null);
+  const pureMode = usePureModeStore((s) => s.enabled);
+  const roomId = useRoomStore((s) => s.room?.id ?? '');
   const listRef = useRef<FixedSizeList>(null);
   const scrollRootRef = useRef<HTMLDivElement>(null);
   const listContainerRef = useRef<HTMLDivElement>(null);
+  const heroInnerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [virtualListHeight, setVirtualListHeight] = useState(LIST_HEIGHT);
   const dragFromIdRef = useRef<string | null>(null);
   const [searchKeyword, setSearchKeyword] = useState('');
+  const [outgoingHero, setOutgoingHero] = useState<{ song: QueueRowSong; seq: number } | null>(null);
+  const [heroSheenSeq, setHeroSheenSeq] = useState(0);
+  const motionSeqRef = useRef(0);
+  const outgoingTimerRef = useRef<number | null>(null);
+  const heroSheenTimerRef = useRef<number | null>(null);
+  const flashTimersRef = useRef<Map<HTMLElement, number>>(new Map());
+  const prevSnapshotRef = useRef<{
+    initialized: boolean;
+    roomId: string;
+    keyword: string;
+    current: QueueRowSong | null;
+    waitingIndexById: Map<string, number>;
+    allIds: Set<string>;
+  }>({
+    initialized: false,
+    roomId: '',
+    keyword: '',
+    current: null,
+    waitingIndexById: new Map(),
+    allIds: new Set(),
+  });
 
   const currentKey = currentSong?.queueId || '';
-  const prevCurrentKeyRef = useRef(currentKey);
   const trimmedKeyword = searchOpen ? searchKeyword.trim() : '';
   const isFiltering = trimmedKeyword.length > 0;
 
@@ -158,7 +216,16 @@ export default memo(function QueuePanel({
     return allSongs.map((song, queueIndex) => ({ song, queueIndex, score: 1 }));
   }, [allSongs, isFiltering, trimmedKeyword]);
 
-  const hasDisplayedSongs = displayedMatches.length > 0;
+  const currentMatch = displayedMatches[0]?.song.isCurrent ? displayedMatches[0] : null;
+  const waitingMatches = useMemo(
+    () => (currentMatch ? displayedMatches.slice(1) : displayedMatches),
+    [currentMatch, displayedMatches],
+  );
+
+  const hasWaitingSongs = waitingMatches.length > 0;
+  const inlineWaitingHeight = currentMatch
+    ? Math.min(2, waitingMatches.length) * QUEUE_ITEM_SIZE - QUEUE_ROW_GAP
+    : LIST_HEIGHT;
 
   useEffect(() => {
     if (!searchOpen) {
@@ -176,7 +243,7 @@ export default memo(function QueuePanel({
   }, [trimmedKeyword]);
 
   useLayoutEffect(() => {
-    if (!fillHeight || !hasRoom || !hasDisplayedSongs) return;
+    if (!fillHeight || !hasRoom || !hasWaitingSongs) return;
     const container = listContainerRef.current;
     if (!container) return;
     const h = Math.floor(container.clientHeight);
@@ -187,17 +254,7 @@ export default memo(function QueuePanel({
     });
     ro.observe(container);
     return () => ro.disconnect();
-  }, [fillHeight, hasRoom, hasDisplayedSongs, searchOpen]);
-
-  // 仅在「当前曲目切换」时跟滚；点赞/插队等队列重排不要拽回顶部
-  useEffect(() => {
-    const switched = prevCurrentKeyRef.current !== currentKey;
-    prevCurrentKeyRef.current = currentKey;
-    if (!switched || !currentKey || isFiltering) return;
-
-    const idx = allSongs.findIndex((song) => song.isCurrent);
-    if (idx >= 0) listRef.current?.scrollToItem(idx, 'smart');
-  }, [currentKey, allSongs, isFiltering]);
+  }, [fillHeight, hasRoom, hasWaitingSongs, Boolean(currentMatch), searchOpen]);
 
   const handleSearchKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Escape') return;
@@ -228,7 +285,190 @@ export default memo(function QueuePanel({
 
   const autoScrollRef = useRef<number>(0);
 
-  useEffect(() => () => cancelAnimationFrame(autoScrollRef.current), []);
+  useEffect(() => () => {
+    cancelAnimationFrame(autoScrollRef.current);
+    if (outgoingTimerRef.current !== null) window.clearTimeout(outgoingTimerRef.current);
+    if (heroSheenTimerRef.current !== null) window.clearTimeout(heroSheenTimerRef.current);
+    for (const timer of flashTimersRef.current.values()) window.clearTimeout(timer);
+    flashTimersRef.current.clear();
+  }, []);
+
+  useLayoutEffect(() => {
+    const nextWaitingIndexById = new Map<string, number>();
+    const nextAllIds = new Set<string>();
+    const nextCurrent = currentMatch?.song ?? null;
+    if (nextCurrent?.queueId) nextAllIds.add(nextCurrent.queueId);
+    for (let i = 0; i < waitingMatches.length; i += 1) {
+      const id = waitingMatches[i]?.song.queueId;
+      if (!id) continue;
+      nextWaitingIndexById.set(id, i);
+      nextAllIds.add(id);
+    }
+
+    const prev = prevSnapshotRef.current;
+    prevSnapshotRef.current = {
+      initialized: hasRoom,
+      roomId,
+      keyword: trimmedKeyword,
+      current: nextCurrent,
+      waitingIndexById: nextWaitingIndexById,
+      allIds: nextAllIds,
+    };
+
+    const clearHeroOverlays = () => {
+      if (outgoingTimerRef.current !== null) {
+        window.clearTimeout(outgoingTimerRef.current);
+        outgoingTimerRef.current = null;
+      }
+      if (heroSheenTimerRef.current !== null) {
+        window.clearTimeout(heroSheenTimerRef.current);
+        heroSheenTimerRef.current = null;
+      }
+      setOutgoingHero((cur) => (cur ? null : cur));
+      setHeroSheenSeq((cur) => (cur ? 0 : cur));
+    };
+
+    if (
+      !hasRoom
+      || !prev.initialized
+      || prev.roomId !== roomId
+      || prev.keyword !== trimmedKeyword
+      || isFiltering
+      || pureMode
+      || prefersReducedMotion()
+    ) {
+      clearHeroOverlays();
+      return;
+    }
+
+    const prevCurrent = prev.current;
+    const prevCurrentId = prevCurrent?.queueId || '';
+    const nextCurrentId = nextCurrent?.queueId || '';
+
+    // 1) 在播歌曲切歌 / 首次入队起播动效
+    if (prevCurrentId !== nextCurrentId) {
+      if (outgoingTimerRef.current !== null) {
+        window.clearTimeout(outgoingTimerRef.current);
+        outgoingTimerRef.current = null;
+      }
+      if (heroSheenTimerRef.current !== null) {
+        window.clearTimeout(heroSheenTimerRef.current);
+        heroSheenTimerRef.current = null;
+      }
+
+      if (prevCurrent && nextCurrent) {
+        const seq = ++motionSeqRef.current;
+        setOutgoingHero({ song: prevCurrent, seq });
+        outgoingTimerRef.current = window.setTimeout(() => {
+          outgoingTimerRef.current = null;
+          setOutgoingHero((cur) => (cur?.seq === seq ? null : cur));
+        }, QUEUE_HERO_EXIT_MS);
+      } else {
+        setOutgoingHero((cur) => (cur ? null : cur));
+      }
+
+      if (nextCurrent) {
+        const promotedFromWaiting = prev.waitingIndexById.has(nextCurrentId);
+        const heroEl = heroInnerRef.current;
+        if (heroEl && typeof heroEl.animate === 'function') {
+          cancelElementAnimById(heroEl, QUEUE_HERO_ANIM_ID);
+          heroEl.animate(
+            promotedFromWaiting
+              ? [
+                  { transform: 'translate3d(0, 32px, 0) scale(0.974)', opacity: 0.2 },
+                  { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
+                ]
+              : [
+                  { transform: 'translate3d(0, 14px, 0) scale(0.984)', opacity: 0 },
+                  { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
+                ],
+            {
+              id: QUEUE_HERO_ANIM_ID,
+              duration: promotedFromWaiting ? 430 : 390,
+              easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+              fill: 'backwards',
+            },
+          );
+        }
+
+        const sheenSeq = ++motionSeqRef.current;
+        setHeroSheenSeq(sheenSeq);
+        heroSheenTimerRef.current = window.setTimeout(() => {
+          heroSheenTimerRef.current = null;
+          setHeroSheenSeq((cur) => (cur === sheenSeq ? 0 : cur));
+        }, QUEUE_HERO_SHEEN_MS);
+      } else {
+        setHeroSheenSeq((cur) => (cur ? 0 : cur));
+      }
+    }
+
+    // 2) 待播列表：点歌入队滑入 + 高亮扫光，及切歌/插队/移除时的顺滑 FLIP 补位
+    const container = listContainerRef.current;
+    if (!container || waitingMatches.length === 0) return;
+
+    const rowHosts = container.querySelectorAll<HTMLElement>('[data-queue-row]');
+    let enterRank = 0;
+    for (const host of rowHosts) {
+      const id = host.dataset.queueRow;
+      if (!id) continue;
+      const nextIdx = nextWaitingIndexById.get(id);
+      if (nextIdx === undefined) continue;
+      const slot = host.querySelector<HTMLElement>('[data-queue-row-slot]');
+      if (!slot || typeof slot.animate !== 'function') continue;
+
+      if (!prev.allIds.has(id)) {
+        const delay = Math.min(enterRank, 5) * 32;
+        enterRank += 1;
+        cancelElementAnimById(slot, QUEUE_FLOW_ANIM_ID);
+        slot.animate(
+          [
+            { transform: 'translate3d(0, 16px, 0) scale(0.972)', opacity: 0, offset: 0 },
+            { transform: 'translate3d(0, -1.5px, 0) scale(1.003)', opacity: 1, offset: 0.68 },
+            { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1, offset: 1 },
+          ],
+          {
+            id: QUEUE_FLOW_ANIM_ID,
+            duration: 420,
+            delay,
+            easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+            fill: 'backwards',
+          },
+        );
+        const prevTimer = flashTimersRef.current.get(slot);
+        if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+        slot.classList.remove('om-queue-row-slot--entering');
+        // 强制重排以重启高亮微光（仅在真正新入队行上触发）
+        void slot.offsetWidth;
+        slot.classList.add('om-queue-row-slot--entering');
+        const clearTimer = window.setTimeout(() => {
+          slot.classList.remove('om-queue-row-slot--entering');
+          flashTimersRef.current.delete(slot);
+        }, QUEUE_ENTER_FLASH_MS + delay);
+        flashTimersRef.current.set(slot, clearTimer);
+        continue;
+      }
+
+      const prevIdx = prev.waitingIndexById.get(id);
+      if (prevIdx !== undefined && prevIdx !== nextIdx) {
+        const clampedDelta = Math.max(-4, Math.min(4, nextIdx - prevIdx));
+        const fromY = -clampedDelta * QUEUE_ITEM_SIZE;
+        cancelElementAnimById(slot, QUEUE_FLOW_ANIM_ID);
+        slot.animate(
+          [
+            { transform: `translate3d(0, ${fromY}px, 0)` },
+            { transform: 'translate3d(0, 0, 0)' },
+          ],
+          {
+            id: QUEUE_FLOW_ANIM_ID,
+            duration: 380,
+            delay: Math.min(nextIdx, 5) * 20,
+            easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+            fill: 'backwards',
+          },
+        );
+      }
+    }
+  }, [hasRoom, roomId, trimmedKeyword, isFiltering, pureMode, currentMatch, waitingMatches]);
 
   const handleDragEnd = useCallback(() => {
     dragFromIdRef.current = null;
@@ -265,7 +505,8 @@ export default memo(function QueuePanel({
     setDragOverQueueId(null);
     if (!fromId || fromId === targetQueueId || !canControlPlayback) return;
 
-    const queueIds = (queue || []).map((s) => s.queueId).filter(Boolean);
+    const queue = useRoomStore.getState().room?.queue || [];
+    const queueIds = queue.map((s) => s.queueId).filter(Boolean);
     const fromIndex = queueIds.indexOf(fromId);
     const toIndex = queueIds.indexOf(targetQueueId);
     if (fromIndex < 0 || toIndex < 0) return;
@@ -278,10 +519,10 @@ export default memo(function QueuePanel({
     if (!res.success) {
       showQueueMessage(res.error || '排序失败');
     }
-  }, [canControlPlayback, queue, reorderQueue, showQueueMessage]);
+  }, [canControlPlayback, reorderQueue, showQueueMessage]);
 
   const rowData = useMemo<RowData>(() => ({
-    matches: displayedMatches,
+    matches: waitingMatches,
     memberTiers,
     mySocketId,
     nickname,
@@ -296,6 +537,7 @@ export default memo(function QueuePanel({
     favoriteIds,
     favoriteSongMap,
     favoriteCategories,
+    pureMode,
     onLike: handleLike,
     onDislike: handleDislike,
     onJump: handleJumpRequest,
@@ -310,7 +552,7 @@ export default memo(function QueuePanel({
     onToggleFavorite: toggleFavorite,
     onSelectFavoriteCategory: handleSelectFavoriteCategory,
   }), [
-    displayedMatches,
+    waitingMatches,
     memberTiers,
     mySocketId,
     nickname,
@@ -325,6 +567,7 @@ export default memo(function QueuePanel({
     favoriteIds,
     favoriteSongMap,
     favoriteCategories,
+    pureMode,
     handleLike,
     handleDislike,
     handleJumpRequest,
@@ -344,7 +587,7 @@ export default memo(function QueuePanel({
 
   const searchBarNode = searchOpen ? (
     <div className="mb-2 flex shrink-0 items-center gap-1.5" data-queue-inline-search>
-      <div className="relative flex min-w-0 flex-1 items-center rounded-xl border border-white/10 bg-black/25 px-2.5 py-1.5 transition-colors focus-within:border-netease-red/60">
+      <div className="relative flex min-w-0 flex-1 items-center rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 transition-colors focus-within:border-netease-red/55">
         <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-netease-muted" />
         <input
           ref={searchInputRef}
@@ -386,6 +629,70 @@ export default memo(function QueuePanel({
     </div>
   ) : null;
 
+  const currentHeroNode = currentMatch ? (() => {
+    const heroSong = currentMatch.song;
+    const heroKey = songKey(heroSong);
+    const ss = sourceStatusMap.get(heroSong.queueId);
+    return (
+      <div className="relative mb-2 flex-shrink-0" data-queue-hero-stage>
+        {outgoingHero && outgoingHero.song.queueId !== heroSong.queueId && (
+          <div
+            key={`hero-out-${outgoingHero.seq}`}
+            aria-hidden="true"
+            data-queue-hero-exiting={outgoingHero.song.queueId}
+            className="om-queue-hero-exit om-queue-hero-card absolute inset-x-0 top-0 z-0 flex items-center gap-3 overflow-hidden rounded-2xl border p-2.5 sm:gap-3.5 sm:p-3"
+          >
+            <SongCover
+              song={outgoingHero.song}
+              size="thumb"
+              lazy={false}
+              className="h-14 w-14 flex-shrink-0 rounded-xl bg-netease-card object-cover shadow-lg shadow-black/45 ring-1 ring-white/[0.14] sm:h-[58px] sm:w-[58px]"
+            />
+            <div className="flex min-w-0 flex-1 flex-col justify-center gap-1.5">
+              <p className="truncate text-[15px] font-semibold leading-5 tracking-tight text-white/90 sm:text-base">
+                {outgoingHero.song.name}
+              </p>
+              <p className="truncate text-xs leading-4 text-white/55">
+                {outgoingHero.song.artist}
+                {outgoingHero.song.requestedBy ? ` · ${outgoingHero.song.requestedBy} 点的歌` : ' · 漫游播放'}
+              </p>
+            </div>
+          </div>
+        )}
+        <div ref={heroInnerRef} className="relative z-[1]">
+          <QueueCurrentHeroCard
+            key={currentKey || heroSong.queueId}
+            song={heroSong}
+            songKey={heroKey}
+            memberTier={heroSong.requestedById ? memberTiers?.[heroSong.requestedById] : undefined}
+            mySocketId={mySocketId}
+            dislikeSkipThreshold={dislikeSkipThreshold}
+            onLike={handleLike}
+            onDislike={handleDislike}
+            onShare={onShareSong}
+            onArtistClick={onArtistClick}
+            hasSourceError={ss?.error}
+            hasCrossSource={ss?.cross}
+            crossSourceFrom={ss?.crossFrom}
+            isFavorited={favoriteIds.has(heroKey)}
+            favoriteCategory={favoriteSongMap.get(heroKey)?.category || ''}
+            favoriteCategories={favoriteCategories}
+            pureMode={pureMode}
+            onToggleFavorite={toggleFavorite}
+            onSelectFavoriteCategory={handleSelectFavoriteCategory}
+          />
+          {heroSheenSeq > 0 && (
+            <div
+              key={`hero-sheen-${heroSheenSeq}`}
+              aria-hidden="true"
+              className="om-queue-hero-sheen absolute inset-0 z-20 rounded-2xl"
+            />
+          )}
+        </div>
+      </div>
+    );
+  })() : null;
+
   return (
     <div className={`flex flex-col ${fillHeight ? 'h-full min-h-0' : ''}`}>
       {searchBarNode}
@@ -396,8 +703,8 @@ export default memo(function QueuePanel({
           }`}
           style={fillHeight ? undefined : { height: LIST_HEIGHT }}
         >
-          <Music className="w-7 h-7 mb-2 opacity-30" />
-          <p className="text-xs text-center">队列为空，搜索或双击点歌</p>
+          <Music className="mb-2 h-7 w-7 opacity-30" />
+          <p className="text-center text-xs">队列为空，搜索或双击点歌</p>
         </div>
       ) : displayedMatches.length === 0 ? (
         <div
@@ -412,33 +719,42 @@ export default memo(function QueuePanel({
           <button
             type="button"
             onClick={handleClearSearch}
-            className="mt-2.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+            className="mt-2.5 rounded-lg bg-white/[0.06] px-2.5 py-1 text-[11px] text-white/80 transition-colors hover:bg-white/12 hover:text-white"
           >
             清空搜索
           </button>
         </div>
       ) : (
-        <div
-          ref={listContainerRef}
-          className={`pr-0.5 ${fillHeight ? 'flex-1 min-h-0' : ''}`}
-          style={fillHeight ? undefined : { height: LIST_HEIGHT }}
-          onDragOver={handleContainerDragOver}
-        >
-          <FixedSizeList
-            className="queue-scroll-viewport"
-            ref={listRef}
-            outerRef={scrollRootRef}
-            height={fillHeight ? virtualListHeight : LIST_HEIGHT}
-            width="100%"
-            itemCount={displayedMatches.length}
-            itemSize={QUEUE_ITEM_SIZE}
-            itemData={rowData}
-            itemKey={(index, data) => data.matches[index]?.song.queueId ?? index}
-            overscanCount={VIRTUAL_OVERSCAN_COUNT}
-          >
-            {VirtualQueueRow}
-          </FixedSizeList>
-        </div>
+        <>
+          {currentHeroNode}
+          {hasWaitingSongs ? (
+            <div
+              ref={listContainerRef}
+              className={`-mx-1.5 ${fillHeight ? 'flex-1 min-h-0' : ''}`}
+              style={fillHeight ? undefined : { height: inlineWaitingHeight }}
+              onDragOver={handleContainerDragOver}
+            >
+              <FixedSizeList
+                className="queue-scroll-viewport"
+                ref={listRef}
+                outerRef={scrollRootRef}
+                height={fillHeight ? virtualListHeight : inlineWaitingHeight}
+                width="100%"
+                itemCount={waitingMatches.length}
+                itemSize={QUEUE_ITEM_SIZE}
+                itemData={rowData}
+                itemKey={(index, data) => data.matches[index]?.song.queueId ?? index}
+                overscanCount={VIRTUAL_OVERSCAN_COUNT}
+              >
+                {VirtualQueueRow}
+              </FixedSizeList>
+            </div>
+          ) : fillHeight ? (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 text-center">
+              <p className="text-xs text-white/40">暂无待播歌曲 · 搜索或从热榜点歌接力</p>
+            </div>
+          ) : null}
+        </>
       )}
     </div>
   );

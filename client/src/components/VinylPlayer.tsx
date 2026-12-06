@@ -1,5 +1,7 @@
 import { memo, useId } from 'react';
 import { useSignedApiUrl } from '../lib/signedApiUrl';
+import { useQueuePulseStore } from '../stores/queuePulseStore';
+import { usePureModeStore } from '../stores/pureModeStore';
 
 interface Props {
   coverUrl: string;
@@ -21,6 +23,9 @@ const ARM_PIVOT = `${(HINGE_CX / 140) * 100}% ${(HINGE_CY / 100) * 100}%`;
 function VinylPlayer({ coverUrl, isPlaying, className = '', size = 'default' }: Props) {
   const gradId = useId().replace(/:/g, '');
   const signedCover = useSignedApiUrl(coverUrl);
+  const pureMode = usePureModeStore((s) => s.enabled);
+  const currentPulse = useQueuePulseStore((s) => s.latestCurrentPulse);
+  const ringToneClass = 'border-netease-red/35';
 
   return (
     <div className={`relative pt-[10%] sm:pt-[12%] lg:pt-[14%] ${className}`}>
@@ -55,6 +60,13 @@ function VinylPlayer({ coverUrl, isPlaying, className = '', size = 'default' }: 
 
       {/* 黑胶唱片 */}
       <div className={`relative ${SIZE_CLASS[size]}`}>
+        {!pureMode && currentPulse && (
+          <div
+            key={currentPulse.seq}
+            className={`om-vinyl-pulse-ring pointer-events-none absolute -inset-1 rounded-full border ${ringToneClass}`}
+            aria-hidden="true"
+          />
+        )}
         <div
           className={`vinyl-disc w-full h-full rounded-full relative shadow-[0_8px_40px_rgba(0,0,0,0.6)]${isPlaying ? ' vinyl-disc--playing' : ''}`}
           style={{

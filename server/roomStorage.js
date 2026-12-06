@@ -8,9 +8,11 @@ import { createLogger, incrementMetric } from './logger.js';
 import { createRoomChatStore, roomChatKey, ROOM_CHAT_STORAGE_VERSION } from './roomChatStorage.js';
 import { appendMissingFavoriteSongs } from './favoritesSync.js';
 import { expireMigratedFavoriteSource } from './favoriteRetention.js';
+import { invalidateUserFavoritesCache } from './roomBlend.js';
 
 export const ROOM_IDS_KEY = 'openmusic:room_ids';
 export const roomKey = (id) => `openmusic:room:${id}`;
+export const roomHighlightsKey = (id) => `openmusic:room_highlights:${String(id || '').trim().toUpperCase()}`;
 const accountRoomsKey = (accountId) => `openmusic:account:rooms:${accountId}`;
 const log = createLogger('room-storage');
 
@@ -280,7 +282,11 @@ export async function deleteRoomFromStorage(roomId, accountId = '') {
   return enqueueRoomStorageOperation(roomId, async () => {
     roomChatStore.forget(roomId);
     try {
-      const transaction = redisClient.multi().del(roomKey(roomId)).del(roomChatKey(roomId)).sRem(ROOM_IDS_KEY, roomId);
+      const transaction = redisClient.multi()
+        .del(roomKey(roomId))
+        .del(roomChatKey(roomId))
+        .del(roomHighlightsKey(roomId))
+        .sRem(ROOM_IDS_KEY, roomId);
       if (accountId) transaction.sRem(accountRoomsKey(accountId), String(roomId || '').trim().toUpperCase());
       await transaction.exec();
     } catch (err) {
@@ -723,6 +729,7 @@ export async function setFavoriteSong(userId, song, favorite) {
       }
       return { items: next };
     });
+    invalidateUserFavoritesCache(id);
     return { favorites: mutation.items, favorite: Boolean(favorite) };
   } catch (err) {
     return { error: err.message || '收藏保存失败' };
@@ -891,6 +898,7 @@ export async function importFavoriteSongs(userId, songs, options = {}) {
         dropped: candidates.length - accepted.length,
       };
     });
+    invalidateUserFavoritesCache(id);
     return {
       favorites: mutation.items,
       imported: mutation.imported,

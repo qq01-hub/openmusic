@@ -7,9 +7,16 @@ interface Props {
   type?: 'success' | 'error';
   onClose: () => void;
   duration?: number;
+  offsetClassName?: string;
 }
 
-export default function Toast({ message, type = 'success', onClose, duration = 3000 }: Props) {
+export default function Toast({
+  message,
+  type = 'success',
+  onClose,
+  duration = 3000,
+  offsetClassName = 'top-[max(0.75rem,env(safe-area-inset-top))]',
+}: Props) {
   const timerRef = useRef<ReturnType<typeof setTimeout>>();
   const onCloseRef = useRef(onClose);
 
@@ -27,7 +34,7 @@ export default function Toast({ message, type = 'success', onClose, duration = 3
 
   return createPortal(
     <div
-      className="pointer-events-none fixed inset-x-0 top-[max(0.75rem,env(safe-area-inset-top))] z-[130] flex justify-center px-4"
+      className={`pointer-events-none fixed inset-x-0 z-[130] flex justify-center px-4 ${offsetClassName}`}
       role="status"
       aria-live="polite"
     >

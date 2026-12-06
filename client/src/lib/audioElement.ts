@@ -14,6 +14,9 @@ type AudioOutputNode = {
 
 let sharedAudio: HTMLAudioElement | null = null;
 let loudnessMultiplier = 1;
+let fadeMultiplier = 1;
+let fadeIntervalTimer: number | null = null;
+let fadeInActive = false;
 let outputContext: AudioContext | null = null;
 let output: AudioOutputNode | null = null;
 const independentOutputs = new WeakMap<HTMLAudioElement, AudioOutputNode>();
@@ -30,11 +33,11 @@ function getAudioContextClass(): (typeof AudioContext) | undefined {
     || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
 }
 
-export function applyAudioVolume(volume: number): void {
+function writeSharedEffectiveVolume(volume: number): void {
   const audio = sharedAudio;
   if (!audio) return;
   const userVolume = Math.min(1, Math.max(0, volume));
-  const effectiveVolume = Math.min(1, Math.max(0, userVolume * loudnessMultiplier));
+  const effectiveVolume = Math.min(1, Math.max(0, userVolume * loudnessMultiplier * fadeMultiplier));
   if (!output && isIOS() && outputContext?.state === 'running') {
     getSharedAudioOutput();
   }
@@ -47,6 +50,103 @@ export function applyAudioVolume(volume: number): void {
   } else {
     audio.muted = false;
     audio.volume = effectiveVolume;
+  }
+}
+
+export function cancelAudioFade(restore = true): void {
+  if (fadeIntervalTimer !== null) {
+    window.clearInterval(fadeIntervalTimer);
+    fadeIntervalTimer = null;
+  }
+  fadeInActive = false;
+  if (output && outputContext) {
+    try {
+      output.gain.gain.cancelScheduledValues(outputContext.currentTime);
+    } catch {
+      // ignore
+    }
+  }
+  fadeMultiplier = 1;
+  if (restore) {
+    writeSharedEffectiveVolume(useAudioStore.getState().volume);
+  }
+}
+
+export function applyAudioVolume(volume: number): void {
+  cancelAudioFade(false);
+  writeSharedEffectiveVolume(volume);
+}
+
+/** 切歌起播时的柔和淡入（兼容直链 audio.volume 与 Web Audio GainNode，无 CORS 风险） */
+export function fadeInSharedAudio(durationMs = 650): void {
+  const audio = sharedAudio;
+  const state = useAudioStore.getState();
+  if (!audio || !state.smoothTransition || state.volume <= 0 || audio.paused) return;
+  // iOS 原生 audio.volume 为只读，仅在 Web Audio 管线就绪时做渐变
+  if (isIOS() && !output) return;
+
+  cancelAudioFade(false);
+  const clampedMs = Math.min(1500, Math.max(150, durationMs));
+  const targetEffective = Math.min(1, Math.max(0.00001, state.volume * loudnessMultiplier));
+
+  if (output && outputContext && outputContext.state === 'running') {
+    const now = outputContext.currentTime;
+    try {
+      output.gain.gain.cancelScheduledValues(now);
+      output.gain.gain.setValueAtTime(Math.max(0.00001, targetEffective * 0.08), now);
+      output.gain.gain.linearRampToValueAtTime(targetEffective, now + clampedMs / 1000);
+      fadeMultiplier = 1;
+      return;
+    } catch {
+      // 回退到定时器渐变
+    }
+  }
+
+  const startedAt = performance.now();
+  fadeInActive = true;
+  fadeMultiplier = 0.08;
+  writeSharedEffectiveVolume(state.volume);
+
+  fadeIntervalTimer = window.setInterval(() => {
+    if (!sharedAudio || sharedAudio.paused || !useAudioStore.getState().smoothTransition) {
+      cancelAudioFade(true);
+      return;
+    }
+    const progress = Math.min(1, (performance.now() - startedAt) / clampedMs);
+    const eased = 1 - ((1 - progress) ** 2);
+    fadeMultiplier = 0.08 + 0.92 * eased;
+    writeSharedEffectiveVolume(useAudioStore.getState().volume);
+    if (progress >= 1) {
+      cancelAudioFade(true);
+    }
+  }, 32);
+}
+
+const TAIL_FADE_WINDOW_SEC = 1.35;
+const TAIL_FADE_MIN_GAIN = 0.16;
+
+/** 歌曲自然播至尾声（最后 ~1.35s）时柔和淡出，避免硬切感 */
+export function applyTailFadeForTime(currentTimeSec: number, durationSec: number): void {
+  const state = useAudioStore.getState();
+  if (!state.smoothTransition || state.volume <= 0) {
+    if (fadeMultiplier !== 1 && !fadeInActive) cancelAudioFade(true);
+    return;
+  }
+  if (fadeInActive) return;
+  if (isIOS() && !output) return;
+  if (!Number.isFinite(currentTimeSec) || !Number.isFinite(durationSec) || durationSec < 15) {
+    if (fadeMultiplier !== 1) cancelAudioFade(true);
+    return;
+  }
+
+  const remaining = durationSec - currentTimeSec;
+  if (remaining > 0 && remaining <= TAIL_FADE_WINDOW_SEC) {
+    const ratio = Math.max(0, Math.min(1, remaining / TAIL_FADE_WINDOW_SEC));
+    fadeMultiplier = TAIL_FADE_MIN_GAIN + (1 - TAIL_FADE_MIN_GAIN) * ratio;
+    writeSharedEffectiveVolume(state.volume);
+  } else if (fadeMultiplier !== 1) {
+    fadeMultiplier = 1;
+    writeSharedEffectiveVolume(state.volume);
   }
 }
 
@@ -234,6 +334,7 @@ export function getSharedAudio(): HTMLAudioElement {
  * 在离开房间或从频谱/代理模式切回直链播放时必须调用，否则可能永久无声。
  */
 export function resetSharedAudioElement(): HTMLAudioElement {
+  cancelAudioFade(false);
   getAudioController().clearQueue();
   if (sharedAudio) {
     sharedAudio.pause();

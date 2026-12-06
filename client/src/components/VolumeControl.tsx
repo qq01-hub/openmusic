@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Volume2, Volume1, VolumeX } from 'lucide-react';
+import { Volume2, Volume1, VolumeX, AudioLines } from 'lucide-react';
 import { useAudioStore } from '../stores/audioStore';
 import { applyAllAudioVolume } from '../lib/audioVolume';
 import Tooltip from './Tooltip';
@@ -31,6 +31,8 @@ export default function VolumeControl({
 }: Props) {
   const volume = useAudioStore((s) => s.volume);
   const setVolume = useAudioStore((s) => s.setVolume);
+  const smoothTransition = useAudioStore((s) => s.smoothTransition);
+  const setSmoothTransition = useAudioStore((s) => s.setSmoothTransition);
   const [expanded, setExpanded] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -104,7 +106,7 @@ export default function VolumeControl({
             type="button"
             onClick={() => setExpanded((v) => !v)}
             onDoubleClick={(e) => { e.preventDefault(); toggleMute(); }}
-            className={`flex items-center justify-center transition-colors ${buttonClassName}`}
+            className={`om-press flex items-center justify-center rounded-full hover:bg-white/[0.09] ${buttonClassName}`}
             aria-label="音量"
             aria-expanded={expanded}
           >
@@ -112,9 +114,26 @@ export default function VolumeControl({
           </button>
         </Tooltip>
         {expanded && (
-          <div className="pointer-events-auto absolute bottom-full left-1/2 z-[60] mb-2 flex w-14 -translate-x-1/2 flex-col items-center rounded-lg border border-netease-border/60 bg-netease-card px-2.5 py-3 shadow-lg">
+          <div className="om-glass-popover pointer-events-auto absolute bottom-full left-1/2 z-[60] mb-2.5 flex w-14 -translate-x-1/2 flex-col items-center rounded-2xl border px-2.5 py-3 shadow-2xl">
             <span className="mb-2 w-full whitespace-nowrap text-center text-xs tabular-nums text-white/80">{pct}</span>
             {slider}
+            <div className="mt-2.5 flex w-full justify-center border-t border-white/10 pt-2">
+              <Tooltip content={smoothTransition ? '平滑切歌已开启（淡入淡出）' : '平滑切歌已关闭（点击开启淡入淡出）'}>
+                <button
+                  type="button"
+                  onClick={() => setSmoothTransition(!smoothTransition)}
+                  aria-label="平滑切歌淡入淡出"
+                  aria-pressed={smoothTransition}
+                  className={`om-press inline-flex h-7 w-7 items-center justify-center rounded-full ${
+                    smoothTransition
+                      ? 'bg-netease-red/18 text-netease-red hover:bg-netease-red/25'
+                      : 'text-netease-muted hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <AudioLines className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+            </div>
           </div>
         )}
       </div>

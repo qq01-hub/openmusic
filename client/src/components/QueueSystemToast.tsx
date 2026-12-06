@@ -1,11 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Loader2 } from 'lucide-react';
-import { useChatSystemToastStore } from '../stores/chatSystemToastStore';
+import { Heart, Loader2, Sparkles, ThumbsUp } from 'lucide-react';
+import { useChatSystemToastStore, type SystemToastTone } from '../stores/chatSystemToastStore';
 import { useRoomStore } from '../stores/roomStore';
 import QueueTip from './queue/QueueTip';
 
 const VISIBLE_MS = 2800;
 const FADE_MS = 320;
+
+function ToneIcon({ tone }: { tone: SystemToastTone }) {
+  if (tone === 'like') return <ThumbsUp className="h-3 w-3 flex-shrink-0 text-white/70" />;
+  if (tone === 'favorite' || tone === 'coincidence') return <Heart className="h-3 w-3 flex-shrink-0 fill-current text-netease-red" />;
+  if (tone === 'blend') return <Sparkles className="h-3 w-3 flex-shrink-0 text-white/70" />;
+  return null;
+}
 
 export function UpcomingSongNotice() {
   const next = useRoomStore((s) => s.room?.upcomingSong);
@@ -29,6 +36,7 @@ export function UpcomingSongNotice() {
 /** 队列操作提示与重连状态，居中覆盖在播放队列标题栏 */
 export default function QueueSystemToast() {
   const text = useChatSystemToastStore((s) => s.text);
+  const tone = useChatSystemToastStore((s) => s.tone);
   const seq = useChatSystemToastStore((s) => s.seq);
   const clear = useChatSystemToastStore((s) => s.clear);
   const isReconnecting = useRoomStore((s) => s.isReconnecting);
@@ -55,7 +63,7 @@ export default function QueueSystemToast() {
   return (
     <>
       {isReconnecting ? (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-2">
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-3">
           <p
             className="om-glass-popover flex max-w-full items-center gap-1.5 truncate rounded-full border px-3 py-1 text-center text-[11px] leading-4 text-white"
             role="status"
@@ -66,15 +74,17 @@ export default function QueueSystemToast() {
           </p>
         </div>
       ) : showOperation ? (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-2">
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-3">
           <p
-            className={`om-glass-popover max-w-full truncate rounded-full border px-3 py-1 text-center text-[11px] leading-4 text-white transition-opacity duration-300 ${
-              phase === 'exit' ? 'opacity-0' : 'opacity-100 animate-fade-in'
+            key={seq}
+            className={`om-glass-popover inline-flex max-w-full items-center gap-1.5 truncate rounded-full border px-3 py-1 text-center text-[11px] leading-4 text-white/90 transition-opacity duration-300 motion-reduce:transition-none ${
+              phase === 'exit' ? 'opacity-0' : 'opacity-100 motion-safe:animate-fade-in'
             }`}
             role="status"
             aria-live="polite"
           >
-            {text}
+            <ToneIcon tone={tone} />
+            <span className="truncate">{text}</span>
           </p>
         </div>
       ) : null}

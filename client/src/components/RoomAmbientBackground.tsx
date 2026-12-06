@@ -6,6 +6,12 @@ import { roomVisualFxLive, subscribeRoomVisualFx } from '../lib/roomVisualFxLive
 import { effectiveBackgroundColor } from '../lib/roomVisualAppearance';
 import { syncGalaxyHandGestureMode } from './galaxy/lib/galaxyHandGesture';
 import AmbientCoverLayers from './AmbientCoverLayers';
+import {
+  applyRoomAmbientPaletteCssVars,
+  peekCoverBackdropTuning,
+  sampleCoverBackdropTuning,
+} from '../lib/coverBackdrop';
+import { setDynamicCoverThemeColor } from '../lib/roomThemeColor';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { LOCAL_BACKGROUND_MEDIA_REF, readLocalBackgroundMedia } from '../lib/localBackgroundMedia';
 import { isHostPageHidden, subscribeHostVisibility } from '../hooks/useVisualRenderPolicy';
@@ -36,6 +42,30 @@ export default memo(function RoomAmbientBackground({
   const isTopography = effectiveVisualMode === 'topography';
   const isSonicWorkshop = effectiveVisualMode === 'topography-we';
   const showCoverUnderlay = effectiveVisualMode === 'cover-bg' && Boolean(coverUrl);
+
+  useEffect(() => {
+    if (!coverUrl) {
+      applyRoomAmbientPaletteCssVars(null);
+      setDynamicCoverThemeColor(null);
+      return undefined;
+    }
+    const cached = peekCoverBackdropTuning(coverUrl);
+    applyRoomAmbientPaletteCssVars(cached);
+    let cancelled = false;
+    void sampleCoverBackdropTuning(coverUrl).then((tuning) => {
+      if (cancelled) return;
+      applyRoomAmbientPaletteCssVars(tuning);
+      setDynamicCoverThemeColor(tuning.accentHex);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [coverUrl]);
+
+  useEffect(() => () => {
+    applyRoomAmbientPaletteCssVars(null);
+    setDynamicCoverThemeColor(null);
+  }, []);
 
   const [bgStyle, setBgStyle] = useState(() => {
     const fx = roomVisualFxLive.current;
@@ -210,7 +240,15 @@ export default memo(function RoomAmbientBackground({
         </Suspense>
       ) : null}
       {effectiveVisualMode === 'cover-bg' && !coverUrl && !hasCustomMedia ? (
-        <div className="absolute inset-0 bg-[#08090b]" />
+        <div
+          className="absolute inset-0 bg-[#09090b]"
+          style={{
+            backgroundImage: [
+              'radial-gradient(60% 52% at 50% 34%, rgb(var(--om-accent-rgb) / 0.12), transparent 72%)',
+              'radial-gradient(50% 48% at 18% 76%, rgba(255, 255, 255, 0.04), transparent 70%)',
+            ].join(', '),
+          }}
+        />
       ) : null}
     </div>
   );

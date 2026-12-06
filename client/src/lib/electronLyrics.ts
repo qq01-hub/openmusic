@@ -8,11 +8,18 @@ export interface ElectronLyricsPayload {
   nextText?: string;
 }
 
+export interface ElectronLyricsPulsePayload {
+  kind: 'like' | 'favorite' | 'coincidence' | 'info';
+  text: string;
+}
+
 export interface ElectronLyricsAPI {
   openLyrics: () => Promise<void>;
   closeLyrics: () => Promise<void>;
   updateLyrics: (payload: ElectronLyricsPayload) => void;
+  sendLyricsPulse?: (payload: ElectronLyricsPulsePayload) => void;
   onLyricsClosed?: (listener: () => void) => () => void;
+  onGlobalToggleFavorite?: (listener: () => void) => () => void;
   onWindowVisibilityChange?: (listener: (visible: boolean) => void) => () => void;
 }
 

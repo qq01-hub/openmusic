@@ -7,11 +7,15 @@ import { io, Socket } from 'socket.io-client';
 import { useRoomStore } from '../stores/roomStore';
 import { useChatStore } from '../stores/chatStore';
 import { useChatSystemToastStore } from '../stores/chatSystemToastStore';
+import { usePureModeStore } from '../stores/pureModeStore';
+import { useQueuePulseStore } from '../stores/queuePulseStore';
 import { useSongHistoryStore } from '../stores/songHistoryStore';
 import { useAudioStore } from '../stores/audioStore';
 import { songKey } from '../api/music';
+import { invalidateRoomHighlightsCache } from '../api/music/toplist';
+import { isElectronRenderer } from '../lib/electronLyrics';
 
-import type { ChatMention, ChatReplyRef, ChatMessage, FavoriteSong, PlaybackMediaShare, PlaybackState, QueueItem, RoomAiConfig, RoomState, Song, SongHistoryItem } from '../types';
+import type { ChatMention, ChatReplyRef, ChatMessage, FavoriteSong, PlaybackMediaShare, PlaybackState, QueueItem, RoomAiConfig, RoomSongPulse, RoomState, Song, SongHistoryItem } from '../types';
 import { sanitizeIncomingChatMessage } from '../lib/chatAi';
 
 import { stopSharedAudio } from '../lib/audioElement';
@@ -435,6 +439,7 @@ function cleanupRoomRuntimeSession() {
   useRoomStore.getState().setReconnecting(false);
   useChatStore.getState().clear();
   useChatSystemToastStore.getState().clear();
+  useQueuePulseStore.getState().clear();
   useSongHistoryStore.getState().clear();
   resetChatCardPlayback();
   resetSongPreview();
@@ -555,6 +560,16 @@ function applyRoomSnapshot(room: RoomState, force = false) {
   useRoomStore.getState().setRoom(merged);
   useRoomStore.getState().syncRolesFromRoom(merged);
 
+  if (
+    current
+    && current.id === merged.id
+    && merged.current?.queueId
+    && merged.current.queueId !== current.current?.queueId
+    && merged.current.blendLabel
+  ) {
+    useChatSystemToastStore.getState().show(`全房合拍 · ${merged.current.blendLabel}`, 'blend');
+  }
+
   // 房主开启「进房可看历史」后，放开本地聊天截断，允许上滑拉取更早消息
   if (
     merged.chatHistoryVisibleOnJoin
@@ -574,6 +589,7 @@ function applyJoinSnapshot(room: RoomState, playbackState?: PlaybackState) {
 
 function applyJoinChat(room: RoomState, messages?: ChatMessage[], chatHasMore?: boolean) {
   useChatSystemToastStore.getState().clear();
+  useQueuePulseStore.getState().clear();
   useChatStore.getState().reset(
     room.id,
     messages || [],
@@ -823,6 +839,30 @@ function handleSocketDisconnect(reason: string) {
 
 
 
+export function onRoomSongPulse(pulse: RoomSongPulse) {
+  if (!pulse || typeof pulse !== 'object') return;
+  if (pulse.kind !== 'like' && pulse.kind !== 'favorite' && pulse.kind !== 'coincidence') return;
+  if (!usePureModeStore.getState().enabled) {
+    useQueuePulseStore.getState().trigger(pulse);
+  }
+  if (pulse.toastText) {
+    useChatSystemToastStore.getState().show(pulse.toastText, pulse.kind);
+  }
+  const activeRoomId = useRoomStore.getState().room?.id;
+  if (activeRoomId) {
+    invalidateRoomHighlightsCache(activeRoomId);
+  }
+  if (pulse.isCurrent && isElectronRenderer()) {
+    const microText = pulse.kind === 'coincidence'
+      ? (pulse.bubbleText || `${pulse.actorNickname} 同频了`)
+      : `${pulse.actorNickname} ${pulse.kind === 'like' ? '点赞了这首' : '收藏了这首'}`;
+    window.electronAPI?.sendLyricsPulse?.({
+      kind: pulse.kind,
+      text: microText,
+    });
+  }
+}
+
 export function useSocket() {
 
   const setConnectionInfo = useRoomStore((s) => s.setConnectionInfo);
@@ -1056,6 +1096,7 @@ export function useSocket() {
     s.on('queue_snapshot', onQueueSnapshot);
 
     s.on('chat_message', onChatMessage);
+    s.on('room_song_pulse', onRoomSongPulse);
     s.on('chat_history_cleared', ({ roomId, clearedAt }: { roomId: string; clearedAt: number }) => {
       useChatStore.getState().clearHistory(roomId, clearedAt);
     });

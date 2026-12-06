@@ -46,6 +46,7 @@ function queueItemEqual(a: QueueItem, b: QueueItem): boolean {
     && a.requestedById === b.requestedById
     && a.ownerPriority === b.ownerPriority
     && a.priorityBy === b.priorityBy
+    && a.blendLabel === b.blendLabel
     && a.manualOrder === b.manualOrder
     && stringArraysEqual(a.likedByIds, b.likedByIds)
     && stringArraysEqual(a.currentLikedByIds, b.currentLikedByIds)

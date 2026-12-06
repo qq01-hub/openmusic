@@ -8,15 +8,18 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Palette, RotateCcw, X } from 'lucide-react';
+import { Palette, RotateCcw, Sparkles, X } from 'lucide-react';
 import Tooltip from './Tooltip';
 import {
   DEFAULT_THEME_COLOR,
-  applyRoomThemeColor,
   hexToThemeRgb,
   readRoomThemeColor,
+  readRoomThemeMode,
+  resetRoomThemeToCover,
+  subscribeRoomThemeColor,
   themeRgbToHex,
   writeRoomThemeColor,
+  type RoomThemeColorMode,
   type ThemeRgb,
 } from '../lib/roomThemeColor';
 
@@ -95,7 +98,7 @@ function drawColorWheel(canvas: HTMLCanvasElement, value: number) {
         data[index + 3] = 0;
         continue;
       }
-      const h = (Math.atan2(dy, dx) * 180 / Math.PI + 90 + 360) % 360;
+      const h = ((Math.atan2(dy, dx) * 180) / Math.PI + 90 + 360) % 360;
       const s = distance / radius;
       const { r, g, b } = hsvToRgb({ h, s, v: value });
       data[index] = r;
@@ -114,7 +117,14 @@ export default function RoomThemeColorPicker() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [open, setOpen] = useState(false);
   const [panelPos, setPanelPos] = useState<{ top: number; left: number } | null>(null);
+  const [mode, setMode] = useState<RoomThemeColorMode>(() => readRoomThemeMode());
   const [hsv, setHsv] = useState<HsvColor>(() => rgbToHsv(hexToThemeRgb(readRoomThemeColor())));
+
+  useEffect(() => subscribeRoomThemeColor(() => {
+    setMode(readRoomThemeMode());
+    setHsv(rgbToHsv(hexToThemeRgb(readRoomThemeColor())));
+  }), []);
+
   const rgb = hsvToRgb(hsv);
   const color = themeRgbToHex(rgb);
 
@@ -173,10 +183,22 @@ export default function RoomThemeColorPicker() {
   }, [open, computePanelPos]);
 
   const updateColor = (next: HsvColor) => {
+    setMode('custom');
     setHsv(next);
     const hex = themeRgbToHex(hsvToRgb(next));
-    applyRoomThemeColor(hex);
     writeRoomThemeColor(hex);
+  };
+
+  const handleEnableCoverSync = () => {
+    resetRoomThemeToCover();
+  };
+
+  const handleLockCurrent = () => {
+    writeRoomThemeColor(color);
+  };
+
+  const handleResetBrandRed = () => {
+    updateColor(rgbToHsv(hexToThemeRgb(DEFAULT_THEME_COLOR)));
   };
 
   const updateFromWheel = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -185,7 +207,7 @@ export default function RoomThemeColorPicker() {
     const dx = event.clientX - (rect.left + radius);
     const dy = event.clientY - (rect.top + radius);
     const distance = Math.min(Math.hypot(dx, dy), radius);
-    const h = (Math.atan2(dy, dx) * 180 / Math.PI + 90 + 360) % 360;
+    const h = ((Math.atan2(dy, dx) * 180) / Math.PI + 90 + 360) % 360;
     updateColor({ ...hsv, h, s: distance / radius });
   };
 
@@ -210,25 +232,31 @@ export default function RoomThemeColorPicker() {
     updateColor(next);
   };
 
-  const reset = () => updateColor(rgbToHsv(hexToThemeRgb(DEFAULT_THEME_COLOR)));
-  const markerAngle = (hsv.h - 90) * Math.PI / 180;
+  const markerAngle = ((hsv.h - 90) * Math.PI) / 180;
   const markerLeft = 50 + Math.cos(markerAngle) * hsv.s * 50;
   const markerTop = 50 + Math.sin(markerAngle) * hsv.s * 50;
   const brightHue = themeRgbToHex(hsvToRgb({ ...hsv, v: 1 }));
 
   return (
     <div ref={rootRef} className="relative shrink-0">
-      <Tooltip side="bottom" content="修改主题色" disabled={open}>
+      <Tooltip side="bottom" content={mode === 'cover' ? '主题色：正在跟随专辑封面' : '修改主题色'} disabled={open}>
         <button
           type="button"
           onClick={() => setOpen((value) => !value)}
-          className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-white/[0.08] min-[1200px]:px-2.5 ${
-            open ? 'bg-white/[0.08] text-netease-red' : 'text-netease-muted hover:text-white'
+          className={`om-press flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs hover:bg-white/[0.09] min-[1200px]:px-3 ${
+            open ? 'bg-white/[0.1] text-white' : 'text-white/65 hover:text-white'
           }`}
           aria-label="修改主题色"
           aria-expanded={open}
         >
-          <Palette className="h-4 w-4 shrink-0" />
+          <span className="relative inline-flex items-center justify-center">
+            <Palette className="h-4 w-4 shrink-0" />
+            <span
+              aria-hidden="true"
+              className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-1 ring-black/60 transition-colors duration-300"
+              style={{ backgroundColor: color }}
+            />
+          </span>
           <span className="hidden min-[1200px]:inline">主题色</span>
         </button>
       </Tooltip>
@@ -239,7 +267,7 @@ export default function RoomThemeColorPicker() {
           className="om-glass-popover fixed z-[75] max-h-[calc(100dvh-16px)] w-[calc(220px+1.5rem)] overflow-y-auto rounded-2xl border py-3"
           style={{ top: panelPos.top, left: panelPos.left }}
         >
-          <div className="mb-2 flex items-center justify-between px-3">
+          <div className="mb-2.5 flex items-center justify-between px-3">
             <h2 className="text-sm font-medium text-white">房间主题色</h2>
             <button
               type="button"
@@ -249,6 +277,34 @@ export default function RoomThemeColorPicker() {
             >
               <X className="h-4 w-4" />
             </button>
+          </div>
+
+          <div className="mb-3 px-3">
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.05] p-1">
+              <button
+                type="button"
+                onClick={handleEnableCoverSync}
+                className={`om-press-sm inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-medium ${
+                  mode === 'cover'
+                    ? 'bg-white/[0.14] text-white shadow-sm'
+                    : 'text-white/55 hover:text-white'
+                }`}
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>跟随封面</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleLockCurrent}
+                className={`om-press-sm inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-medium ${
+                  mode === 'custom'
+                    ? 'bg-white/[0.14] text-white shadow-sm'
+                    : 'text-white/55 hover:text-white'
+                }`}
+              >
+                <span>锁定单色</span>
+              </button>
+            </div>
           </div>
 
           <div
@@ -277,12 +333,19 @@ export default function RoomThemeColorPicker() {
           <div className="mt-3 px-3">
             <div className="flex items-center gap-2.5">
               <span
-                className="h-8 w-8 flex-shrink-0 rounded-lg border border-white/20 shadow"
+                className="h-8 w-8 flex-shrink-0 rounded-lg border border-white/20 shadow transition-colors duration-300"
                 style={{ backgroundColor: color }}
               />
               <div className="min-w-0 text-xs text-netease-muted">
-                <span className="font-mono uppercase text-white">{color}</span>
-                <span className="ml-2">RGB({rgb.r}, {rgb.g}, {rgb.b})</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono uppercase text-white">{color}</span>
+                  {mode === 'cover' && (
+                    <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 text-[10px] text-white/75">
+                      随歌律动
+                    </span>
+                  )}
+                </div>
+                <span className="text-[11px]">RGB({rgb.r}, {rgb.g}, {rgb.b})</span>
               </div>
             </div>
 
@@ -305,11 +368,11 @@ export default function RoomThemeColorPicker() {
 
             <button
               type="button"
-              onClick={reset}
+              onClick={mode === 'custom' ? handleEnableCoverSync : handleResetBrandRed}
               className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/10 py-2 text-xs text-netease-muted transition-colors hover:bg-white/5 hover:text-white"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              恢复默认红色
+              {mode === 'custom' ? '恢复跟随专辑封面' : '锁定经典红'}
             </button>
           </div>
         </div>,

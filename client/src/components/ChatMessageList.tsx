@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, MessageCircle } from 'lucide-react';
 import { useChatStore } from '../stores/chatStore';
 import type { ChatMessage, RoomUser } from '../types';
 import type { ChatCardActions } from './chatCardActions';
@@ -50,6 +50,7 @@ interface Props {
     error?: string;
   }>;
   onScrollRootChange?: (root: HTMLDivElement | null) => void;
+  onPrefillDraft?: (text: string) => void;
 }
 
 export interface ChatMessageListHandle {
@@ -209,8 +210,10 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
   cardActions,
   loadChatHistory,
   onScrollRootChange,
+  onPrefillDraft,
 }, ref) {
   const messages = useChatStore((s) => s.messages);
+  const currentSongName = useRoomStore((s) => s.room?.current?.name || '');
   const aiProcessing = useChatStore((s) => s.aiProcessing);
   const processingMessages = useMemo(
     () => new Map(aiProcessing.map((task) => [task.sourceMessageId, {
@@ -622,7 +625,31 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
         </p>
       )}
       {messages.length === 0 ? (
-        <p className="py-8 text-center text-xs text-netease-muted">暂无消息，打个招呼吧</p>
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-5 py-10 text-center">
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.05] text-white/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
+            <MessageCircle className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div className="max-w-[15rem] space-y-1">
+            <p className="truncate text-xs font-medium text-white/72">
+              {currentSongName ? `正在一起听《${currentSongName}》` : '暂无消息，打个招呼吧'}
+            </p>
+            <p className="text-[11px] text-white/38">支持表情、图片，输入 @ 可提醒房友</p>
+          </div>
+          {!chatMuted && !pureMode && onPrefillDraft && (
+            <div className="mt-0.5 flex flex-wrap items-center justify-center gap-1.5">
+              {(['这首好听', '求推同款风格', '大家好呀'] as const).map((phrase) => (
+                <button
+                  key={phrase}
+                  type="button"
+                  onClick={() => onPrefillDraft(phrase)}
+                  className="om-press-sm rounded-full bg-white/[0.055] px-2.5 py-1 text-[11px] text-white/62 transition-colors hover:bg-white/[0.12] hover:text-white"
+                >
+                  {phrase}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       ) : (
         <div
           ref={listContainerRef}

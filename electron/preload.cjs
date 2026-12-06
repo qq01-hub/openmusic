@@ -3,7 +3,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openLyrics: () => ipcRenderer.invoke('lyrics-open'),
   closeLyrics: () => ipcRenderer.invoke('lyrics-close'),
   updateLyrics: (payload) => ipcRenderer.send('lyrics-update', payload),
+  sendLyricsPulse: (payload) => ipcRenderer.send('lyrics-pulse', payload),
   onLyricsClosed: (listener) => { const handler = () => listener(); ipcRenderer.on('lyrics-closed', handler); return () => ipcRenderer.removeListener('lyrics-closed', handler); },
+  onGlobalToggleFavorite: (listener) => { const handler = () => listener(); ipcRenderer.on('global-toggle-favorite', handler); return () => ipcRenderer.removeListener('global-toggle-favorite', handler); },
   onWindowVisibilityChange: (listener) => {
     const handler = (_event, visible) => listener(Boolean(visible));
     ipcRenderer.on('window-visibility-change', handler);

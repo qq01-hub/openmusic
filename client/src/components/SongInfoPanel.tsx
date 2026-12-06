@@ -8,6 +8,7 @@ interface Props {
   artist: string;
   source?: MusicSource;
   requestedBy?: string;
+  blendLabel?: string;
   qualityLabel?: string | null;
   size?: 'default' | 'large';
   mobileCentered?: boolean;
@@ -18,6 +19,7 @@ function SongInfoPanel({
   artist,
   source = 'netease',
   requestedBy,
+  blendLabel,
   qualityLabel,
   size = 'default',
   mobileCentered = false,
@@ -26,7 +28,7 @@ function SongInfoPanel({
   const metaParts = [
     `歌手：${artist}`,
     getSourceShortLabel(source),
-    requestedBy ? `${requestedBy} 点的歌` : '',
+    blendLabel || (requestedBy ? `${requestedBy} 点的歌` : ''),
   ].filter(Boolean);
 
   return (

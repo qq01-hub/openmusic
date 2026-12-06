@@ -215,10 +215,10 @@ function SearchInputWithSuggestions({
 
       {/* 搜索建议下拉框 */}
       {isActiveOwner && showHistory && !value.trim() && searchHistory.length > 0 && (
-        <div className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-xl border border-netease-border bg-netease-card shadow-2xl">
-          <div className="flex items-center justify-between px-4 py-2 text-[11px] text-netease-muted">
+        <div className="om-glass-popover absolute left-0 right-0 top-full z-50 mt-2.5 overflow-hidden rounded-2xl border p-1.5 shadow-2xl">
+          <div className="flex items-center justify-between px-3 py-1.5 text-[11px] text-white/45">
             <span>搜索历史</span>
-            <span>最近 {searchHistory.length} 条</span>
+            <span className="tabular-nums">最近 {searchHistory.length} 条</span>
           </div>
           {searchHistory.map((keyword, index) => (
             <button
@@ -226,20 +226,20 @@ function SearchInputWithSuggestions({
               type="button"
               onPointerDown={preserveSearchFocusOnSuggestionPointerDown}
               onClick={() => handleHistoryClick(keyword)}
-              className={`flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors ${
-                index === selectedIndex ? 'bg-netease-red/15 text-white' : 'text-white/90 hover:bg-white/5'
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors ${
+                index === selectedIndex ? 'bg-netease-red/16 text-white' : 'text-white/88 hover:bg-white/[0.07]'
               }`}
             >
-              <History className="h-4 w-4 flex-shrink-0 text-netease-muted" />
+              <History className="h-3.5 w-3.5 flex-shrink-0 text-white/45" />
               <span className="min-w-0 flex-1 truncate">{keyword}</span>
             </button>
           ))}
         </div>
       )}
       {isActiveOwner && showSuggestions && suggestions.length > 0 && (
-        <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-80 overflow-y-auto rounded-xl border border-netease-border bg-netease-card shadow-2xl">
+        <div className="om-glass-popover absolute left-0 right-0 top-full z-50 mt-2.5 max-h-80 overflow-y-auto rounded-2xl border p-1.5 shadow-2xl">
           {loading && (
-            <div className="flex items-center justify-center gap-2 px-4 py-3 text-xs text-netease-muted">
+            <div className="flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-white/50">
               <Loader2 className="h-3 w-3 animate-spin" />
               加载中...
             </div>
@@ -250,19 +250,19 @@ function SearchInputWithSuggestions({
               type="button"
               onPointerDown={preserveSearchFocusOnSuggestionPointerDown}
               onClick={() => handleSuggestionClick(suggestion)}
-              className={`flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors ${
+              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-colors ${
                 index === selectedIndex
-                  ? 'bg-netease-red/15 text-white'
-                  : 'hover:bg-white/5 text-white/90'
+                  ? 'bg-netease-red/16 text-white'
+                  : 'text-white/90 hover:bg-white/[0.07]'
               }`}
             >
-              <Search className="h-4 w-4 flex-shrink-0 text-netease-muted" />
+              <Search className="h-3.5 w-3.5 flex-shrink-0 text-white/45" />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{suggestion.name}</p>
                 <p className="truncate text-xs text-netease-muted">{suggestion.artist}</p>
               </div>
               {getMusicSuggestionSourceLabel(suggestion.source) && (
-                <span className="rounded px-1.5 py-0.5 text-[10px] text-netease-muted">
+                <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] text-white/55">
                   {getMusicSuggestionSourceLabel(suggestion.source)}
                 </span>
               )}

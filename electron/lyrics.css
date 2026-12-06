@@ -1,8 +1,12 @@
 :root { color-scheme: dark; font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; --active-color: #a7ffb8; --active-size: 22px; --translation-color: #fff; --translation-size: 18px; }
 * { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
-.lyrics-shell { position: relative; width: 100%; height: 100%; border: 1px solid transparent; border-radius: 12px; background: transparent; box-shadow: none; cursor: move; transition: background .16s ease, border-color .16s ease, box-shadow .16s ease; -webkit-app-region: no-drag; }
+.lyrics-shell { position: relative; width: 100%; height: 100%; border: 1px solid transparent; border-radius: 12px; background: transparent; box-shadow: none; cursor: move; transition: background .16s ease, border-color .22s ease, box-shadow .22s ease; -webkit-app-region: no-drag; }
 .lyrics-shell.is-hovered { border-color: rgba(255,255,255,.34); background: linear-gradient(90deg, rgba(12,12,16,.64), rgba(22,26,36,.70)); box-shadow: 0 4px 16px rgba(0,0,0,.30), inset 0 1px 0 rgba(255,255,255,.12); }
+.lyrics-pulse { position: absolute; top: 3px; left: 10px; z-index: 5; max-width: 240px; padding: 1px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,.16); background: rgba(14,14,17,.93); backdrop-filter: blur(8px); color: rgba(255,255,255,.88); font-size: 11px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; opacity: 0; transition: opacity .18s cubic-bezier(.2,.6,.35,1); }
+.lyrics-pulse.is-visible { opacity: 1; }
+.lyrics-pulse.is-accent { border-color: rgba(255,77,85,.24); }
+@media (prefers-reduced-motion: reduce) { .lyrics-pulse { transition: none; } }
 .lyrics-stage { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; padding: 5px 78px 5px 16px; text-align: center; user-select: none; }
 .lyrics-shell.has-translation .lyrics-stage { flex-direction: column; gap: 2px; }
 .active, .translation { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

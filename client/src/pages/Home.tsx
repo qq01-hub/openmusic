@@ -243,6 +243,15 @@ const RoomCard = memo(function RoomCard({
               <p className="self-start mt-0.5 rounded-lg bg-black/25 px-2.5 py-1 shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.55),0_1px_0_rgba(255,255,255,0.06)] text-[13px] text-white/30 italic group-hover:text-white/50 transition-colors">等待点播...</p>
             )}
 
+            {!hardLocked && room.tasteMatch && (
+              <div className="mt-2 flex items-center">
+                <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] text-white/75 px-2.5 py-0.5 text-[11px] font-medium leading-4 backdrop-blur-sm">
+                  <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0 text-white/45" />
+                  <span className="truncate">{room.tasteMatch.reason}</span>
+                </span>
+              </div>
+            )}
+
             <div className="flex items-center gap-2 sm:gap-5 mt-4 pt-3.5 border-t border-black/40 [box-shadow:inset_0_1px_0_rgba(255,255,255,0.08)] transition-colors">
               <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
                 <span className="inline-flex flex-shrink-0 items-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-lg px-1.5 sm:px-2 py-1 text-xs font-semibold text-white/55 group-hover:text-white/85 transition-colors bg-gradient-to-b from-white/[0.09] to-white/[0.02] border border-white/10 shadow-[0_2px_4px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)]">

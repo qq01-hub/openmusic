@@ -257,6 +257,7 @@ export default memo(function PlayerPage({ onClose }: Props) {
             artist={current.artist}
             source={displaySource}
             requestedBy={current.requestedBy}
+            blendLabel={current.blendLabel}
             qualityLabel={qualityLabel}
             size="large"
             mobileCentered

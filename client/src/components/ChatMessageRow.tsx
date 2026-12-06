@@ -503,8 +503,16 @@ function ChatMessageRow({
   const isPhotoOnly = Boolean(
     msg.imageUrl && !msg.text && !isStickerImage && (!pureMode || pureImageRevealed),
   );
-  const bubbleClass = `min-w-0 max-w-full rounded-2xl text-sm leading-7 break-words [overflow-wrap:anywhere] ${isPhotoOnly ? 'p-1' : 'px-3.5 py-2'} ${isMe ? 'rounded-tr-none bg-netease-red/20 text-white' : 'rounded-tl-none bg-netease-dark/80 text-white/90'}`;
-  const replyBubbleClass = `min-w-0 max-w-full rounded-2xl px-3 py-1.5 text-sm ${isMe ? 'rounded-tr-none bg-netease-red/20 text-white' : 'rounded-tl-none bg-netease-dark/80 text-white/90'}`;
+  const bubbleClass = `min-w-0 max-w-full rounded-2xl text-sm leading-7 break-words [overflow-wrap:anywhere] ${isPhotoOnly ? 'p-1' : 'px-3.5 py-2'} ${
+    isMe
+      ? 'rounded-tr-sm border border-netease-red/25 bg-netease-red/[0.17] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.09)]'
+      : 'rounded-tl-sm border border-white/[0.065] bg-white/[0.065] text-white/92 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]'
+  }`;
+  const replyBubbleClass = `min-w-0 max-w-full rounded-2xl px-3 py-1.5 text-sm ${
+    isMe
+      ? 'rounded-tr-sm border border-netease-red/25 bg-netease-red/[0.17] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.09)]'
+      : 'rounded-tl-sm border border-white/[0.065] bg-white/[0.065] text-white/92 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]'
+  }`;
 
   const renderReplyPreview = () => {
     if (!msg.replyTo) return null;

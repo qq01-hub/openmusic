@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, screen, shell, Tray } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, Menu, screen, shell, Tray } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { TRAY_LYRICS_BOUNDS, lockLyricsBounds, shouldHideToTray } = require('./windowBehavior.cjs');
@@ -39,6 +39,20 @@ let lyricsPreferencesPath = '';
 let lyricsDragOffset = null;
 let saveLyricsPrefsTimer = null;
 let lastLyrics = { title: 'OpenMusic', artist: '', source: '', pic: '', activeText: '暂无歌词', translation: '', nextText: '' };
+const GLOBAL_FAVORITE_SHORTCUT = 'Alt+Shift+L';
+const PULSE_KINDS = new Set(['like', 'favorite', 'coincidence', 'info']);
+
+function sanitizeLyricsPulse(value) {
+  if (!value || typeof value !== 'object') return null;
+  const kind = PULSE_KINDS.has(value.kind) ? value.kind : 'info';
+  const text = typeof value.text === 'string' ? value.text.trim().slice(0, 80) : '';
+  if (!text) return null;
+  return { kind, text };
+}
+
+function triggerGlobalFavorite() {
+  sendToWindow(mainWindow, 'global-toggle-favorite');
+}
 
 function isSafeExternalUrl(rawUrl) {
   try {
@@ -294,6 +308,12 @@ ipcMain.on('lyrics-update', (event, value) => {
   lastLyrics = sanitizeLyrics(value);
   sendToWindow(lyricsWindow, 'lyrics-update', lastLyrics);
 });
+ipcMain.on('lyrics-pulse', (event, value) => {
+  if (!isTrustedIpcSender(event, [mainWindow])) return;
+  const pulse = sanitizeLyricsPulse(value);
+  if (!pulse) return;
+  sendToWindow(lyricsWindow, 'lyrics-pulse', pulse);
+});
 ipcMain.handle('lyrics-style-get', (event) => (
   isTrustedIpcSender(event, [lyricsSettingsWindow, lyricsWindow]) ? lyricsStyle : null
 ));
@@ -320,6 +340,7 @@ function createTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示 OpenMusic', click: showMainWindow },
     { label: '打开桌面歌词', click: createLyricsWindow },
+    { label: `收藏当前歌曲 (${GLOBAL_FAVORITE_SHORTCUT})`, click: triggerGlobalFavorite },
     { type: 'separator' },
     { label: '退出 OpenMusic', click: () => { isQuitting = true; app.quit(); } },
   ]));
@@ -333,8 +354,16 @@ app.whenReady().then(() => {
   lyricsLocked = preferences.locked;
   lyricsPosition = preferences.position;
   createMainWindow(); createTray();
+  try {
+    globalShortcut.register(GLOBAL_FAVORITE_SHORTCUT, triggerGlobalFavorite);
+  } catch {
+    // 快捷键被其他程序占用时静默降级，仍可从托盘菜单触发
+  }
   screen.on('display-metrics-changed', () => constrainLyricsWindow());
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); else showMainWindow(); });
+});
+app.on('will-quit', () => {
+  try { globalShortcut.unregisterAll(); } catch { /* ignore */ }
 });
 app.on('before-quit', () => {
   isQuitting = true;

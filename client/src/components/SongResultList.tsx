@@ -196,32 +196,33 @@ function SongResultList({
       </div>
 
       <div
-        className={`mt-auto flex-shrink-0 space-y-2 overflow-visible pt-3 ${
+        className={`mt-auto flex-shrink-0 overflow-visible pt-2.5 ${
           immersiveGlass
             ? immersiveGlassListFooter
-            : 'border-t border-netease-border/40 bg-netease-bg/90'
+            : 'border-t border-white/[0.06]'
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <PageSizeSelect
-            value={effectivePageSize}
-            options={SONG_RESULT_PAGE_SIZE_OPTIONS}
-            onChange={handlePageSizeChange}
-          />
-          <span className="flex items-center gap-1 text-xs text-netease-muted">
-            {currentPage} / {totalPages}
-            <span className="text-netease-muted/50">共 {totalCount} 首</span>
-            {pagination?.loading && <span className="text-netease-muted/70">加载中…</span>}
-          </span>
-        </div>
+          <div className="flex items-center gap-2">
+            <PageSizeSelect
+              value={effectivePageSize}
+              options={SONG_RESULT_PAGE_SIZE_OPTIONS}
+              onChange={handlePageSizeChange}
+            />
+            <span className="flex items-center gap-1 text-[11px] tabular-nums text-white/42">
+              <span>共 {totalCount} 首</span>
+              {pagination?.loading && <span className="text-white/60">· 加载中…</span>}
+            </span>
+          </div>
 
-        <PageNumberPagination
-          page={currentPage}
-          totalPages={totalPages}
-          onPageChange={handlePageChange}
-          disabled={pagination?.loading}
-          scrollRef={scrollBodyRef}
-        />
+          <PageNumberPagination
+            page={currentPage}
+            totalPages={totalPages}
+            onPageChange={handlePageChange}
+            disabled={pagination?.loading}
+            scrollRef={scrollBodyRef}
+          />
+        </div>
       </div>
     </div>
   );

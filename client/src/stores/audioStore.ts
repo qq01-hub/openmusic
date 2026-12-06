@@ -3,6 +3,17 @@ import { applyAllAudioVolume } from '../lib/audioVolume';
 import type { MusicSource } from '../types';
 
 const VOLUME_KEY = 'openmusic:volume';
+const SMOOTH_TRANSITION_KEY = 'openmusic:smooth-transition';
+
+function readStoredSmoothTransition(): boolean {
+  try {
+    const raw = localStorage.getItem(SMOOTH_TRANSITION_KEY);
+    if (raw === null) return true;
+    return raw !== '0' && raw !== 'false';
+  } catch {
+    return true;
+  }
+}
 
 function readStoredVolume(): number {
   try {
@@ -50,6 +61,8 @@ interface AudioStore {
   setActualQuality: (trackKey: string, label: string | null, source?: MusicSource | null) => void;
   volume: number;
   setVolume: (volume: number) => void;
+  smoothTransition: boolean;
+  setSmoothTransition: (enabled: boolean) => void;
 }
 
 const MAX_QUALITY_TRACKS = 32;
@@ -129,6 +142,19 @@ export const useAudioStore = create<AudioStore>((set) => ({
     applyAllAudioVolume(next);
     try {
       localStorage.setItem(VOLUME_KEY, String(next));
+    } catch {
+      // localStorage may be unavailable.
+    }
+  },
+  smoothTransition: readStoredSmoothTransition(),
+  setSmoothTransition: (enabled) => {
+    const next = Boolean(enabled);
+    set({ smoothTransition: next });
+    if (!next) {
+      applyAllAudioVolume(useAudioStore.getState().volume);
+    }
+    try {
+      localStorage.setItem(SMOOTH_TRANSITION_KEY, next ? '1' : '0');
     } catch {
       // localStorage may be unavailable.
     }

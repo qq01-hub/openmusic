@@ -1,5 +1,5 @@
 import { memo, useCallback, type ReactNode } from 'react';
-import { Plus, Minus, Loader2, Play, Pause, Share2, UserRound, Zap } from 'lucide-react';
+import { Check, Plus, Minus, Loader2, Play, Pause, Share2, UserRound, Zap } from 'lucide-react';
 import type { FavoriteSong, SearchResult, Song } from '../types';
 import { formatDuration, songKey } from '../api/music';
 import SongCover from './SongCover';
@@ -74,6 +74,10 @@ function SongResultRow({
   const previewPlaying = isThisPreview && preview.status === 'playing';
   const previewActive = previewPlaying;
 
+  const secondaryVisibility = alwaysShowActions
+    ? 'opacity-100'
+    : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100';
+
   const handlePreview = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     void toggleSongPreview(song, previewOwner);
@@ -106,43 +110,50 @@ function SongResultRow({
     onChangeFavoriteCategory?.(song as FavoriteSong, category);
   }, [onChangeFavoriteCategory, song]);
 
+  const canCancelInQueue = Boolean(inQueue && onRemove && !cancelDisabledReason);
+
   return (
     <div
-      className={`group flex ${previewActive ? 'flex-wrap sm:flex-nowrap' : ''} cursor-pointer items-center gap-1 rounded-xl p-2.5 transition-colors sm:gap-3 sm:p-3 ${
-        glassRow ? immersiveGlassListRow : 'hover:bg-netease-card/80 active:bg-netease-card/80'
+      className={`group flex ${previewActive ? 'flex-wrap sm:flex-nowrap' : ''} cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-2 transition-colors sm:gap-2.5 sm:px-3 sm:py-2.5 ${
+        glassRow ? immersiveGlassListRow : 'hover:bg-white/[0.06] active:bg-white/[0.08]'
       }`}
       onDoubleClick={() => { if (!inQueue && addingId !== key) handleAdd(); }}
     >
       <SongCover
         song={song}
         lazy={false}
-        className="h-12 w-12 flex-shrink-0 rounded-lg bg-netease-card object-cover"
+        className="h-11 w-11 flex-shrink-0 rounded-lg bg-netease-card object-cover ring-1 ring-white/[0.08]"
       />
       <div className="min-w-0 flex-1 space-y-0.5">
-        <TruncateTip text={song.name} as="p" className="truncate text-sm font-medium" />
-        <div className="flex min-w-0 items-center gap-2 text-xs text-netease-muted">
+        <TruncateTip text={song.name} as="p" className="truncate text-sm font-medium text-white/95" />
+        <div className="flex min-w-0 items-center gap-2 text-xs text-white/50">
           <TruncateTip text={artistLine} as="p" className="min-w-0 truncate" />
-          <span
-            className="flex-shrink-0 tabular-nums"
-            aria-label={`歌曲时长 ${durationLabel ?? '未知'}`}
-          >
-            {durationLabel ?? '--:--'}
-          </span>
+          {durationLabel && (
+            <span
+              className="flex-shrink-0 tabular-nums text-white/38"
+              aria-label={`歌曲时长 ${durationLabel}`}
+            >
+              {durationLabel}
+            </span>
+          )}
         </div>
         {isThisPreview && preview.status === 'error' && preview.error && (
           <p className="truncate text-[10px] text-amber-400/90">{preview.error}</p>
         )}
       </div>
+
       <SongRowBadges song={song} status={{ inQueue, played }} />
+
       <FavoriteButton
         song={song}
         favorited={favorited}
         onToggle={onToggleFavorite}
         showOnHover={!alwaysShowActions}
-        className="h-7 w-7 text-netease-muted hover:text-rose-300"
+        className="h-7 w-7 text-white/50 hover:bg-rose-400/12 hover:text-rose-300"
         iconClassName="h-3.5 w-3.5"
         onToggleResult={onFavoriteChange || onUnfavoriteSong ? handleToggleResult : undefined}
       />
+
       {favoriteCategories && onChangeFavoriteCategory && (
         <FavoriteCategorySelect
           value={favoriteCategory || ''}
@@ -152,7 +163,9 @@ function SongResultRow({
           disabled={updatingFavoriteCategory}
         />
       )}
+
       {extraActions}
+
       {onArtistClick && (
         <Tooltip content={`查找 ${song.artist} 的其他歌曲`}>
           <button
@@ -161,23 +174,25 @@ function SongResultRow({
               event.stopPropagation();
               onArtistClick(song.artist);
             }}
-            className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-white/5 text-netease-muted transition-colors hover:bg-white/10 hover:text-white ${alwaysShowActions ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'}`}
+            className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-white/50 transition-colors hover:bg-white/[0.1] hover:text-white ${secondaryVisibility}`}
             aria-label={`查找 ${song.artist} 的其他歌曲`}
           >
             <UserRound className="h-3.5 w-3.5" />
           </button>
         </Tooltip>
       )}
+
       <Tooltip content="分享到聊天">
         <button
           type="button"
           onClick={handleShare}
-          className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-white/5 text-netease-muted transition-colors hover:bg-sky-400/10 hover:text-sky-300 ${alwaysShowActions ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'}`}
+          className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-white/50 transition-colors hover:bg-sky-400/12 hover:text-sky-300 ${secondaryVisibility}`}
           aria-label="分享到聊天"
         >
           <Share2 className="h-3.5 w-3.5" />
         </button>
       </Tooltip>
+
       <div
         className={previewActive ? 'order-last flex w-full flex-shrink-0 items-center gap-2 sm:order-none sm:w-36' : 'flex-shrink-0'}
         onClick={(event) => event.stopPropagation()}
@@ -191,9 +206,9 @@ function SongResultRow({
             disabled={previewLoading}
             className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
               previewPlaying || previewLoading
-                ? 'bg-white/10 text-white'
-                : 'bg-white/5 text-netease-muted hover:bg-white/10 hover:text-white'
-            } ${alwaysShowActions || previewActive || previewLoading ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'}`}
+                ? 'bg-white/[0.14] text-white'
+                : 'text-white/50 hover:bg-white/[0.1] hover:text-white'
+            } ${alwaysShowActions || previewActive || previewLoading ? 'opacity-100' : secondaryVisibility}`}
             aria-label={previewPlaying ? '暂停试听' : '试听'}
           >
             {previewLoading ? (
@@ -209,7 +224,7 @@ function SongResultRow({
           <div className="min-w-0 flex-1">
             <div className="flex justify-between text-[10px] tabular-nums text-netease-muted">
               <span>{formatDuration(preview.currentTime)}</span>
-              <span>{preview.duration > 0 ? formatDuration(preview.duration) : '--:--'}</span>
+              <span>{preview.duration > 0 ? formatDuration(preview.duration) : ''}</span>
             </div>
             <input
               type="range"
@@ -227,34 +242,59 @@ function SongResultRow({
           </div>
         )}
       </div>
+
       {onAddNext && (
-        <Tooltip content="点歌并插队到下一首">
-          <button
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              if (preview.key === key) stopSongPreview({ resumeRoom: true });
-              onAddNext(song);
-            }}
-            disabled={addingId === key}
-            aria-label="点歌并插队"
-            className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-amber-400 transition-colors hover:bg-amber-400/10 disabled:opacity-50 sm:h-8 sm:w-8 ${alwaysShowActions ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'}`}
-          >
-            <Zap className="h-4 w-4" />
-          </button>
-        </Tooltip>
+        inQueue ? (
+          <span className="h-7 w-7 flex-shrink-0" aria-hidden="true" />
+        ) : (
+          <Tooltip content="点歌并插队到下一首">
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                if (preview.key === key) stopSongPreview({ resumeRoom: true });
+                onAddNext(song);
+              }}
+              disabled={addingId === key}
+              aria-label="点歌并插队"
+              className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-amber-400/85 transition-colors hover:bg-amber-400/12 hover:text-amber-300 disabled:opacity-50 ${secondaryVisibility}`}
+            >
+              <Zap className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+        )
       )}
-      <Tooltip content={inQueue && onRemove ? cancelDisabledReason || '取消点歌' : '点歌到房间'}>
-      <button
-        type="button"
-        onClick={inQueue && onRemove ? handleRemove : handleAdd}
-        disabled={addingId === key || Boolean(inQueue && onRemove && cancelDisabledReason)}
-        aria-label={inQueue && onRemove ? '取消点歌' : '点歌'}
-        className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 sm:h-auto sm:w-auto sm:gap-1 sm:px-2.5 sm:py-1 sm:text-xs sm:font-medium ${inQueue && onRemove ? 'bg-white/10 text-white/75 hover:bg-rose-400/20 hover:text-rose-200' : 'bg-netease-red/10 text-netease-red hover:bg-netease-red hover:text-white'} ${alwaysShowActions ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100'}`}
-      >
-        {addingId === key ? <Loader2 className="h-4 w-4 animate-spin" /> : inQueue && onRemove ? <Minus className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-        <span className="hidden sm:inline">{inQueue && onRemove ? '取消' : '点歌'}</span>
-      </button>
+
+      <Tooltip content={inQueue ? (cancelDisabledReason || (onRemove ? '点击取消点歌' : '已在播放队列')) : '点歌到房间'}>
+        <button
+          type="button"
+          onClick={inQueue ? (canCancelInQueue ? handleRemove : undefined) : handleAdd}
+          disabled={addingId === key || (inQueue && !canCancelInQueue)}
+          aria-label={inQueue ? (canCancelInQueue ? '取消点歌' : '已点歌') : '点歌'}
+          className={`om-press-sm group/addbtn flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-75 sm:h-7 sm:w-[4.5rem] sm:gap-1 sm:px-2.5 sm:text-xs sm:font-medium ${
+            inQueue
+              ? canCancelInQueue
+                ? 'bg-white/[0.08] text-emerald-300 hover:bg-rose-500/20 hover:text-rose-200'
+                : 'bg-white/[0.07] text-emerald-300/85'
+              : 'bg-netease-red/14 text-netease-red hover:bg-netease-red hover:text-white'
+          }`}
+        >
+          {addingId === key ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : inQueue ? (
+            <>
+              <Check className={`h-3.5 w-3.5 ${canCancelInQueue ? 'group-hover/addbtn:hidden' : ''}`} />
+              {canCancelInQueue && <Minus className="hidden h-3.5 w-3.5 group-hover/addbtn:inline" />}
+              <span className={`hidden sm:inline ${canCancelInQueue ? 'group-hover/addbtn:hidden' : ''}`}>已点</span>
+              {canCancelInQueue && <span className="hidden sm:group-hover/addbtn:inline">取消</span>}
+            </>
+          ) : (
+            <>
+              <Plus className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">点歌</span>
+            </>
+          )}
+        </button>
       </Tooltip>
     </div>
   );

@@ -61,6 +61,8 @@ export interface QueueItem extends Song {
   ownerPriority?: number;
   /** 插队置顶的操作者昵称，房主操作时不填 */
   priorityBy?: string;
+  /** 全房合拍来源标签（如「房内 2 人共同收藏」「来自 小王 的收藏」） */
+  blendLabel?: string;
   /** 拖拽排序后的锁定序号（服务端排序用，客户端可不展示） */
   manualOrder?: number;
 }
@@ -75,6 +77,38 @@ export interface SongHistoryItem extends Song {
 export interface HotSongItem extends Song {
   count: number;
   lastPlayedAt?: number;
+}
+
+/** 房间本房精选条目（纯规则自动沉淀，0 Token） */
+export interface RoomHighlightItem extends Song {
+  score: number;
+  playCount: number;
+  likeCount: number;
+  favoriteCount: number;
+  lastSignalAt?: number;
+}
+
+/** 房间歌曲互动脉冲（点赞 / 收藏 / 同频共鸣） */
+export interface RoomSongPulse {
+  id: string;
+  kind: 'like' | 'favorite' | 'coincidence';
+  isCurrent?: boolean;
+  queueId?: string;
+  songKey: string;
+  songName: string;
+  actorId: string;
+  actorNickname: string;
+  matchedNicknames?: string[];
+  toastText: string;
+  bubbleText: string;
+  timestamp: number;
+}
+
+/** 大厅房间口味匹配摘要（纯集合算法，仅公开房下发） */
+export interface RoomTasteMatch {
+  score: number;
+  reason: string;
+  highlight?: 'song' | 'artist' | 'taste';
 }
 
 export interface BannedSong {
@@ -289,8 +323,8 @@ export interface RoomState {
   randomError?: string;
   /** 房间播放音质（网易 / QQ） */
   audioQuality?: RoomAudioQuality;
-  /** 播放顺序：顺序 / 随机 / 收藏随机 / 单曲循环 / 列表循环 / 列表内随机 */
-  playMode?: 'order' | 'shuffle' | 'user-round-robin' | 'favorite-shuffle' | 'artist-shuffle' | 'loop-one' | 'loop-all' | 'shuffle-loop';
+  /** 播放顺序：顺序 / 随机 / 用户轮播 / 收藏随机 / 全房合拍 / 歌手随机 / 单曲循环 / 列表循环 / 列表内随机 */
+  playMode?: 'order' | 'shuffle' | 'user-round-robin' | 'favorite-shuffle' | 'room-blend' | 'artist-shuffle' | 'loop-one' | 'loop-all' | 'shuffle-loop';
   artistShuffle?: { artist: string; source: MusicSource; includeCollaborations: boolean; includeAccompaniment?: boolean } | null;
   /** 队列为空时私人漫游推荐模式 */
   neteaseFmMode?: string;
@@ -465,6 +499,8 @@ export interface RoomSummary {
   } | null;
   queueLength: number;
   createdAt: number;
+  /** 已登录用户与该公开房间的口味匹配摘要 */
+  tasteMatch?: RoomTasteMatch;
 }
 
 export interface RoomCheckResult {

@@ -85,7 +85,7 @@ import { Server } from 'socket.io';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { createHash, createHmac, randomBytes, timingSafeEqual, createCipheriv, createDecipheriv } from 'crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual, createCipheriv, createDecipheriv } from 'crypto';
 import { normalizeClientIp, toIpBucket } from './clientIp.js';
 import {
   GUEST_ACTIVE_BINDING_TTL_SEC,
@@ -178,6 +178,8 @@ import {
   shuffleQueue,
   toggleQueueLike,
   toggleCurrentDislike,
+  inspectRoomFavoriteInteraction,
+  canUserAccessRoomHighlights,
   approveJump,
   rejectJump,
   requestSkip,
@@ -225,6 +227,7 @@ import { resolveSongShareLink } from './songShareLink.js';
 import { fetchNeteaseHotToplist } from './neteaseToplist.js';
 import { createNeteasePlaylistSearchHandler } from './neteasePlaylistSearch.js';
 import { getHotSongs } from './songHotRank.js';
+import { listRoomHighlights } from './roomHighlights.js';
 import { fetchMusicSuggestions } from './musicSuggestions.js';
 import { normalizeMetingFailure } from './metingError.js';
 import { hasRedisEnvConfig, createFavoriteShare, revokeFavoriteShare, importFavoriteShare, importFavoriteSongs, importFavoriteCategories, listFavoriteSongs, listFavoriteCategories, createFavoriteCategory, renameFavoriteCategory, deleteFavoriteCategory, previewFavoriteShare, setFavoriteSong, setFavoriteCategory, getRedisClient, addRoomToAccountIndex, listRoomIdsForAccount, retainMigratedFavoriteSource } from './roomStorage.js';
@@ -1276,6 +1279,52 @@ async function resolveMediaProxyFetchUrl(fetchUrl, thumbPx = 0) {
   }
 }
 
+function hydrateOrWarmMetingCovers(data, metingType) {
+  const list = Array.isArray(data)
+    ? data
+    : (data && Array.isArray(data.data) ? data.data : (data && Array.isArray(data.list) ? data.list : null));
+  if (!list) return data;
+
+  const now = Date.now();
+  const toWarm = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || typeof item.pic !== 'string') continue;
+    if (!item.pic.startsWith('/api/meting?')) continue;
+    try {
+      const parsed = new URL(item.pic, 'http://localhost');
+      if (parsed.searchParams.get('type') !== 'pic') continue;
+      const server = String(parsed.searchParams.get('server') || '').trim().toLowerCase();
+      const id = String(parsed.searchParams.get('id') || '').trim();
+      if (!server || !id) continue;
+      const cached = metingCoverCache.get(`${server}:${id}`);
+      if (cached && cached.expiresAt > now) {
+        item.pic = cached.url;
+      } else if (metingType === 'search' && toWarm.length < 10) {
+        toWarm.push({ server, type: 'pic', id });
+      }
+    } catch {
+      // ignore malformed pic url
+    }
+  }
+
+  if (toWarm.length > 0) {
+    queueMicrotask(async () => {
+      const concurrency = 3;
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < toWarm.length) {
+          const query = toWarm[cursor];
+          cursor += 1;
+          await resolveCachedMetingCover(query).catch(() => {});
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(concurrency, toWarm.length) }, worker));
+    });
+  }
+
+  return data;
+}
+
 async function finalizeMetingTextResponse(body, metingType) {
   if (metingType === 'lrc') {
     return { url: extractMetingLyricText(body), quality: '' };
@@ -1436,7 +1485,7 @@ async function proxyMetingResponse(metingQuery, res, thumbPx = 0, metingType = '
 
   if (contentType.includes('application/json') || text.startsWith('[') || text.startsWith('{')) {
     try {
-      return res.json(normalizeMetingSongIds(JSON.parse(text)));
+      return res.json(hydrateOrWarmMetingCovers(normalizeMetingSongIds(JSON.parse(text)), metingType));
     } catch {
       return res.type('text').send(text);
     }
@@ -4106,9 +4155,9 @@ app.get('/api/rooms', async (req, res) => {
   res.json(await listRooms(identity?.userId || ''));
 });
 
-app.get('/api/rooms/random-match', (req, res) => {
-  const identity = resolveIdentityFromRequest(req);
-  const room = findRandomMatchRoom(identity?.userId || '');
+app.get('/api/rooms/random-match', async (req, res) => {
+  const identity = req.apiIdentity || resolveIdentityFromRequest(req);
+  const room = await findRandomMatchRoom(identity?.userId || '');
   if (!room) {
     return res.status(404).json({ error: '暂时没有可随机加入的公开房间' });
   }
@@ -4435,6 +4484,18 @@ app.get('/api/rooms/:id/cover', async (req, res) => {
   }
   res.setHeader('Content-Type', asset.contentType);
   return res.status(200).send(asset.buffer);
+});
+
+app.get('/api/rooms/:id/highlights', async (req, res) => {
+  const identity = req.apiIdentity || resolveIdentityFromRequest(req);
+  const access = canUserAccessRoomHighlights(req.params.id, identity?.userId || '');
+  if (!access.exists) return res.status(404).json({ error: '房间不存在' });
+  if (!access.allowed) {
+    return res.status(403).json({ error: '请先加入房间后再查看本房精选', code: 'ROOM_HIGHLIGHTS_FORBIDDEN' });
+  }
+  const limit = Math.min(Math.max(1, Number(req.query.limit) || 30), 40);
+  const highlights = await listRoomHighlights(access.roomId, limit);
+  res.json(highlights);
 });
 
 app.get('/api/rooms/:id', (req, res) => {
@@ -5157,6 +5218,32 @@ function getViewerRoomPayload(socket, roomId) {
 function emitSystemChat(roomId, message) {
   if (!roomId || !message) return;
   io.to(roomId).emit('chat_message', message);
+}
+
+const FAVORITE_PULSE_COOLDOWN_MS = 60_000;
+const favoritePulseCooldowns = new Map();
+
+function consumeFavoritePulseCooldown(roomId, userId, songKey) {
+  const now = Date.now();
+  if (favoritePulseCooldowns.size > 1000) {
+    for (const [key, expiresAt] of favoritePulseCooldowns.entries()) {
+      if (expiresAt <= now) favoritePulseCooldowns.delete(key);
+    }
+  }
+  const key = `${roomId}:${userId}:${songKey}`;
+  const expiresAt = favoritePulseCooldowns.get(key) || 0;
+  if (expiresAt > now) return false;
+  favoritePulseCooldowns.set(key, now + FAVORITE_PULSE_COOLDOWN_MS);
+  return true;
+}
+
+function emitRoomSongPulse(roomId, pulse) {
+  if (!roomId || !pulse) return;
+  io.to(roomId).emit('room_song_pulse', {
+    id: randomUUID(),
+    timestamp: Date.now(),
+    ...pulse,
+  });
 }
 
 function roomAiSocketHelpers(roomId) {
@@ -6458,6 +6545,14 @@ io.on('connection', (socket) => {
     }
 
     broadcastRoomUpdate(roomId);
+    if (mode === 'room-blend') {
+      const liveRoom = getRoomInternal(roomId);
+      if (liveRoom && !liveRoom.current && liveRoom.queue.length === 0) {
+        void ensurePlayback(roomId).then((nextRoom) => {
+          if (nextRoom) broadcastRoomUpdate(roomId);
+        }).catch(() => {});
+      }
+    }
     callback?.({ success: true, room: getViewerRoomPayload(socket, roomId) });
   });
 
@@ -7374,6 +7469,20 @@ io.on('connection', (socket) => {
     // 待播点赞参与排序，当前曲点赞仅计数；只推 queue/current 并合并高频广播
     emitQueueSnapshot(roomId);
     emitSystemChat(roomId, result.systemMessage);
+    if (result.liked && result.pulseInfo) {
+      const { isCurrent, queueId: targetQueueId, songKey: targetSongKey, songName, actorId, actorNickname } = result.pulseInfo;
+      emitRoomSongPulse(roomId, {
+        kind: 'like',
+        isCurrent,
+        queueId: targetQueueId,
+        songKey: targetSongKey,
+        songName,
+        actorId,
+        actorNickname,
+        toastText: `${actorNickname} 点赞了《${songName}》`,
+        bubbleText: `${actorNickname} 点赞`,
+      });
+    }
     callback?.({ success: true, liked: result.liked });
   });
 
@@ -7899,6 +8008,49 @@ io.on('connection', (socket) => {
       return;
     }
     callback?.({ success: true, favorites: result.favorites, favorite: result.favorite });
+
+    if (result.favorite) {
+      const activeRoomId = socketToRoom.get(socket.id);
+      if (activeRoomId) {
+        void inspectRoomFavoriteInteraction(activeRoomId, getSocketUserId(socket), clean)
+          .then((interaction) => {
+            if (!interaction?.matched) return;
+            if (!consumeFavoritePulseCooldown(activeRoomId, interaction.actorId, interaction.songKey)) return;
+            const matchedNicknames = interaction.coincidences?.nicknames || [];
+            const coincidenceCount = Number(interaction.coincidences?.count) || 0;
+            if (coincidenceCount > 0 && matchedNicknames.length > 0) {
+              const peerText = coincidenceCount === 1
+                ? matchedNicknames[0]
+                : `${matchedNicknames[0]} 等 ${coincidenceCount} 人`;
+              emitRoomSongPulse(activeRoomId, {
+                kind: 'coincidence',
+                isCurrent: interaction.isCurrent,
+                queueId: interaction.queueId,
+                songKey: interaction.songKey,
+                songName: interaction.songName,
+                actorId: interaction.actorId,
+                actorNickname: interaction.actorNickname,
+                matchedNicknames,
+                toastText: `${interaction.actorNickname} 收藏了《${interaction.songName}》，和 ${peerText} 同频了`,
+                bubbleText: `与 ${matchedNicknames[0]} 同频`,
+              });
+            } else {
+              emitRoomSongPulse(activeRoomId, {
+                kind: 'favorite',
+                isCurrent: interaction.isCurrent,
+                queueId: interaction.queueId,
+                songKey: interaction.songKey,
+                songName: interaction.songName,
+                actorId: interaction.actorId,
+                actorNickname: interaction.actorNickname,
+                toastText: `${interaction.actorNickname} 收藏了《${interaction.songName}》`,
+                bubbleText: `${interaction.actorNickname} 收藏`,
+              });
+            }
+          })
+          .catch(() => {});
+      }
+    }
   });
 
   socket.on('create_favorite_share', async (_payload, callback) => {

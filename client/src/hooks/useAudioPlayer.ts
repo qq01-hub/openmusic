@@ -13,7 +13,7 @@ import {
   resolveTrackDurationSeconds,
 } from '../hooks/useTrackDuration';
 import { reportTrackDurationToServer } from '../lib/reportTrackDuration';
-import { applyTrackLoudness, resumeSharedAudioOutput, setSharedAudioRouting } from '../lib/audioElement';
+import { applyTailFadeForTime, applyTrackLoudness, cancelAudioFade, fadeInSharedAudio, resumeSharedAudioOutput, setSharedAudioRouting } from '../lib/audioElement';
 import type { QueueItem } from '../types';
 import { getAudioController } from '../lib/audioController';
 import {
@@ -1166,6 +1166,11 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
             const trackKey = trackKeyOf(live);
             if (runtime.successRecordedTrackKey.current !== trackKey) {
               runtime.successRecordedTrackKey.current = trackKey;
+              if (audio.currentTime < 3.5) {
+                fadeInSharedAudio(650);
+              } else {
+                cancelAudioFade(true);
+              }
               const recovered = recordSongPlaybackSuccess();
               if (recovered) {
                 invalidateUnloadedSongUrlCache(trackKey);
@@ -1223,6 +1228,18 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         const live = useRoomStore.getState().room?.current;
         if (!live || !isAudioBoundToQueue(audio, live.queueId)) return;
         syncMediaDuration(audio, live, trackKeyOf(live));
+      });
+
+      audio.addEventListener('timeupdate', () => {
+        if (audio.paused || audio.ended) return;
+        const live = useRoomStore.getState().room?.current;
+        if (!live || !isAudioBoundToQueue(audio, live.queueId)) return;
+        const durationSec = Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration
+          : (Number(live.duration) > 0 ? Number(live.duration) / 1000 : 0);
+        if (durationSec > 0) {
+          applyTailFadeForTime(audio.currentTime, durationSec);
+        }
       });
     }
 
@@ -2268,6 +2285,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     live.currentTime = capped;
 
     if (canSyncAudioForQueue(controller.audio, current.queueId)) {
+      cancelAudioFade(true);
       controller.audio.currentTime = capped;
       applySync({ forceTime: capped });
     }

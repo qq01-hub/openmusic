@@ -21,7 +21,7 @@ import { collectDeviceIdsForUser, isAccessBanned } from "./deviceIdentity.js";
 import { getRuntimeConfig, ensureRoomCredentialEncryptionKey } from "./runtimeConfig.js";
 import { decryptSensitiveValue, encryptSensitiveValue, hasRoomCredentialEncryptionKey } from "./roomCredentialCrypto.js";
 import { resizeCoverForThumb } from "./coverUrl.js";
-import { isDirectCoverUrl, resolveSongCoverUrl } from "./resolveSongCover.js";
+import { extractMetingCoverLookupId, isDirectCoverUrl, resolveSongCoverUrl } from "./resolveSongCover.js";
 import { isSongPlayableOnServer } from "./songPlayableProbe.js";
 import {
   clearRoomAiContext,
@@ -35,6 +35,19 @@ import {
   restoreRoomAiUserStateFromStorage,
   setRoomAiUserStatePersistHook,
 } from "./roomAiUserState.js";
+import {
+  getCachedUserFavoritesEntry,
+  selectRoomBlendSong,
+  findRoomFavoriteCoincidences,
+} from "./roomBlend.js";
+import {
+  recordRoomHighlightSignal,
+  clearRoomHighlights,
+} from "./roomHighlights.js";
+import {
+  computeRoomTasteMatch,
+  computeRandomMatchTasteBoost,
+} from "./lobbyTasteMatch.js";
 import { isAllowedMediaHostname, isBlockedMediaHostname } from "./mediaProxy.js";
 import { runWithMetingRequestContext } from "./metingUpstream.js";
 import { recordSongPlay } from "./songHotRank.js";
@@ -249,7 +262,7 @@ const MAX_RANDOM_PREFETCH_ATTEMPTS = 20;
 const MIN_REPORTABLE_DURATION_MS = 1000;
 
 /** 播放顺序：顺序 / 乱序 / 收藏随机 / 单曲循环 / 列表循环 / 列表内随机 */
-export const PLAY_MODES = ["order", "shuffle", "user-round-robin", "favorite-shuffle", "artist-shuffle", "loop-one", "loop-all", "shuffle-loop"];
+export const PLAY_MODES = ["order", "shuffle", "user-round-robin", "favorite-shuffle", "room-blend", "artist-shuffle", "loop-one", "loop-all", "shuffle-loop"];
 export const DEFAULT_PLAY_MODE = "order";
 
 export function normalizePlayMode(value) {
@@ -768,6 +781,7 @@ function destroyRoomNow(roomId) {
   });
   clearRoomAiContext(id);
   clearRoomAiUserState(id);
+  void clearRoomHighlights(id);
   return true;
 }
 
@@ -2524,7 +2538,8 @@ async function ensureCurrentSongCover(room) {
     return true;
   }
 
-  const key = `${song.source || "netease"}:${song.id}`;
+  const lookupId = extractMetingCoverLookupId(song.pic, song.id);
+  const key = `${song.source || "netease"}:${lookupId}`;
   const failedAt = coverResolveFailedAt.get(key);
   if (failedAt && Date.now() - failedAt < COVER_RESOLVE_FAIL_TTL_MS) {
     return false;
@@ -2533,7 +2548,7 @@ async function ensureCurrentSongCover(room) {
 
   let pending = coverResolveInflight.get(key);
   if (!pending) {
-    pending = resolveSongCoverUrl(song.source || "netease", song.id, 1024)
+    pending = resolveSongCoverUrl(song.source || "netease", lookupId, 1024)
       .catch(() => "")
       .finally(() => {
         coverResolveInflight.delete(key);
@@ -2561,7 +2576,8 @@ function scheduleLobbyCoverResolve(room) {
     if (normalizeDirectCoverInPlace(song)) persistRoom(room);
     return;
   }
-  const key = `${song.source || "netease"}:${song.id}`;
+  const lookupId = extractMetingCoverLookupId(song.pic, song.id);
+  const key = `${song.source || "netease"}:${lookupId}`;
   if (coverResolveInflight.has(key)) return;
   const failedAt = coverResolveFailedAt.get(key);
   if (failedAt && Date.now() - failedAt < COVER_RESOLVE_FAIL_TTL_MS) return;
@@ -2573,41 +2589,111 @@ function scheduleLobbyCoverResolve(room) {
 
 export async function listRooms(userId = '', { resolveCovers = true } = {}) {
   const now = Date.now();
+  let personalized;
   if (cachedListRooms && now - cachedListRoomsAt < LIST_ROOMS_CACHE_MS) {
-    return personalizeLobbyRooms(cachedListRooms, userId);
+    personalized = personalizeLobbyRooms(cachedListRooms, userId);
+  } else {
+    const visible = Array.from(rooms.values());
+    // 不阻塞响应：已有直链同步规范化，缺封面后台解析
+    if (resolveCovers) {
+      for (const room of visible) scheduleLobbyCoverResolve(room);
+    }
+
+    cachedListRooms = visible
+      .map(serializeRoomSummary)
+      .sort((a, b) => {
+        // 大厅：开放播放 → … → 密码锁 → 无密码硬锁（不可进）最后
+        const typeRank = (room) => {
+          if (room.isLocked && !room.hasPassword) return 4;
+          const locked = room.isLocked || room.hasPassword ? 1 : 0;
+          const paused = room.isPlaying ? 0 : 1;
+          return locked * 2 + paused;
+        };
+        const typeDiff = typeRank(a) - typeRank(b);
+        if (typeDiff !== 0) return typeDiff;
+        return b.userCount - a.userCount || b.createdAt - a.createdAt;
+      });
+    cachedListRoomsAt = Date.now();
+    personalized = personalizeLobbyRooms(cachedListRooms, userId);
   }
 
-  const visible = Array.from(rooms.values());
-  // 不阻塞响应：已有直链同步规范化，缺封面后台解析
-  if (resolveCovers) {
-    for (const room of visible) scheduleLobbyCoverResolve(room);
-  }
-
-  cachedListRooms = visible
-    .map(serializeRoomSummary)
-    .sort((a, b) => {
-      // 大厅：开放播放 → … → 密码锁 → 无密码硬锁（不可进）最后
-      const typeRank = (room) => {
-        if (room.isLocked && !room.hasPassword) return 4;
-        const locked = room.isLocked || room.hasPassword ? 1 : 0;
-        const paused = room.isPlaying ? 0 : 1;
-        return locked * 2 + paused;
-      };
-      const typeDiff = typeRank(a) - typeRank(b);
-      if (typeDiff !== 0) return typeDiff;
-      return b.userCount - a.userCount || b.createdAt - a.createdAt;
-    });
-  cachedListRoomsAt = Date.now();
-  return personalizeLobbyRooms(cachedListRooms, userId);
+  return attachLobbyTasteMatches(personalized, userId);
 }
 
-function randomMatchRoomWeight(room) {
+async function loadMemberTasteProfiles(room, excludeUserId = '', maxMembers = 12) {
+  if (!room?.users?.size) return [];
+  const members = Array.from(room.users.values())
+    .filter((u) => u && !u.readOnly && String(u.id || '').trim() && String(u.id).trim() !== excludeUserId)
+    .slice(0, maxMembers);
+  if (members.length === 0) return [];
+  const loaded = await Promise.all(
+    members.map(async (member) => {
+      try {
+        const entry = await getCachedUserFavoritesEntry(member.id, listFavoriteSongs);
+        return entry.profile.songCount > 0 ? entry.profile : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return loaded.filter(Boolean);
+}
+
+async function attachLobbyTasteMatches(roomSummaries, userId) {
+  const uid = String(userId || '').trim();
+  if (!uid || !Array.isArray(roomSummaries) || roomSummaries.length === 0) return roomSummaries;
+
+  let viewerEntry;
+  try {
+    viewerEntry = await getCachedUserFavoritesEntry(uid, listFavoriteSongs);
+  } catch {
+    return roomSummaries;
+  }
+  if (!viewerEntry?.profile?.songCount) return roomSummaries;
+
+  const enriched = await Promise.all(
+    roomSummaries.map(async (summary) => {
+      const liveRoom = rooms.get(summary.id);
+      const isPublicOpen = Boolean(liveRoom && !liveRoom.isLocked && !liveRoom.passwordHash);
+      if (!isPublicOpen) return summary;
+      const memberProfiles = await loadMemberTasteProfiles(liveRoom, uid, 12);
+      const tasteMatch = computeRoomTasteMatch(viewerEntry.profile, {
+        isPublicOpen,
+        currentSong: liveRoom.current || null,
+        queue: liveRoom.queue || [],
+        memberProfiles,
+      });
+      return tasteMatch ? { ...summary, tasteMatch } : summary;
+    }),
+  );
+
+  // 同为开放且播放中的房间，按口味匹配度轻度前置，不破坏大厅整体类型分区
+  const typeRank = (room) => {
+    if (room.isLocked && !room.hasPassword) return 4;
+    const locked = room.isLocked || room.hasPassword ? 1 : 0;
+    const paused = room.isPlaying ? 0 : 1;
+    return locked * 2 + paused;
+  };
+  return enriched.sort((a, b) => {
+    const typeDiff = typeRank(a) - typeRank(b);
+    if (typeDiff !== 0) return typeDiff;
+    if (typeRank(a) === 0) {
+      const aMatch = Number(a.tasteMatch?.score) || 0;
+      const bMatch = Number(b.tasteMatch?.score) || 0;
+      if (bMatch !== aMatch) return bMatch - aMatch;
+    }
+    return b.userCount - a.userCount || b.createdAt - a.createdAt;
+  });
+}
+
+function randomMatchRoomWeight(room, tasteMatch = null) {
   const userCount = room.users.size;
   const activeScore = room.isPlaying && room.current ? 12 : room.current ? 8 : 0;
   const crowdScore = Math.min(userCount, 8) * 3;
   const queueScore = Math.min(room.queue.length, 12) * 0.75;
   const freshnessScore = Math.max(0, 6 - Math.floor((Date.now() - (Number(room.createdAt) || 0)) / (30 * 60 * 1000)));
-  return Math.max(1, 1 + activeScore + crowdScore + queueScore + freshnessScore);
+  const tasteBoost = computeRandomMatchTasteBoost(tasteMatch);
+  return Math.max(1, 1 + activeScore + crowdScore + queueScore + freshnessScore + tasteBoost);
 }
 
 function isRoomRandomMatchable(room) {
@@ -2618,24 +2704,51 @@ function isRoomRandomMatchable(room) {
   return true;
 }
 
-export function findRandomMatchRoom(userId = '') {
+export async function findRandomMatchRoom(userId = '') {
   const candidates = Array.from(rooms.values()).filter(isRoomRandomMatchable);
   if (candidates.length === 0) return null;
 
-  const weighted = candidates.map((room) => ({ room, weight: randomMatchRoomWeight(room) }));
+  const uid = String(userId || '').trim();
+  let viewerProfile = null;
+  if (uid) {
+    try {
+      const entry = await getCachedUserFavoritesEntry(uid, listFavoriteSongs);
+      if (entry.profile.songCount > 0) viewerProfile = entry.profile;
+    } catch {
+      viewerProfile = null;
+    }
+  }
+
+  const weighted = await Promise.all(
+    candidates.map(async (room) => {
+      let tasteMatch = null;
+      if (viewerProfile) {
+        const memberProfiles = await loadMemberTasteProfiles(room, uid, 12);
+        tasteMatch = computeRoomTasteMatch(viewerProfile, {
+          isPublicOpen: true,
+          currentSong: room.current || null,
+          queue: room.queue || [],
+          memberProfiles,
+        });
+      }
+      return { room, tasteMatch, weight: randomMatchRoomWeight(room, tasteMatch) };
+    }),
+  );
   const total = weighted.reduce((sum, item) => sum + item.weight, 0);
   let pick = Math.random() * total;
-  let selected = weighted[weighted.length - 1].room;
+  let selectedEntry = weighted[weighted.length - 1];
   for (const item of weighted) {
     pick -= item.weight;
     if (pick <= 0) {
-      selected = item.room;
+      selectedEntry = item;
       break;
     }
   }
 
+  const selected = selectedEntry.room;
   scheduleLobbyCoverResolve(selected);
-  return personalizeLobbyRooms([serializeRoomSummary(selected)], userId)[0] || null;
+  const summary = personalizeLobbyRooms([serializeRoomSummary(selected)], userId)[0] || null;
+  return summary && selectedEntry.tasteMatch ? { ...summary, tasteMatch: selectedEntry.tasteMatch } : summary;
 }
 
 function personalizeLobbyRooms(list, userId) {
@@ -2885,6 +2998,7 @@ export function adminDestroyRoom(roomId) {
   void deleteRoomFromStorage(id, room.ownerAccountId || '').catch((err) => console.error(`删除房间 ${id} 存储失败:`, err));
   clearRoomAiContext(id);
   clearRoomAiUserState(id);
+  void clearRoomHighlights(id);
   return { success: true, name };
 }
 
@@ -3489,7 +3603,10 @@ export function setRoomPlayMode(roomId, actorId, mode, connectionId = null) {
     room.playbackRequesterOrder = [];
   }
   room.favoriteShuffleUserId = nextMode === "favorite-shuffle" ? String(actorId || "").trim() || null : null;
-  if (sameMode && !['favorite-shuffle', 'artist-shuffle'].includes(nextMode)) {
+  if (nextMode !== "room-blend") {
+    room.lastBlendContributorId = null;
+  }
+  if (sameMode && !['favorite-shuffle', 'room-blend', 'artist-shuffle'].includes(nextMode)) {
     return lazyRoomResult(room);
   }
   clearNextRandom(room);
@@ -4841,14 +4958,84 @@ export function toggleQueueLike(roomId, userId, queueId) {
   }
   item[likeField] = nextLiked ? [...likedByIds, userId] : likedByIds.filter((id) => id !== userId);
   if (!isCurrent) sortQueueByPriority(room);
-  const systemMessage = nextLiked ? appendSystemChatMessage(room, `${formatActorName(user)} 点赞了 ${formatSongTitle(item)}`) : null;
+  if (nextLiked) {
+    void recordRoomHighlightSignal(roomId, item, 'like', userId);
+  }
+  const actorNickname = formatActorName(user);
+  const systemMessage = nextLiked ? appendSystemChatMessage(room, `${actorNickname} 点赞了 ${formatSongTitle(item)}`) : null;
   persistRoom(room);
   return {
     liked: nextLiked,
     queue: room.queue.map(serializeQueueItemForRoom).filter(Boolean),
     current: serializeQueueItemForRoom(room.current),
     systemMessage,
+    pulseInfo: nextLiked
+      ? {
+          isCurrent,
+          queueId: item.queueId,
+          songKey: songIdentity(item.source, item.id),
+          songName: item.name,
+          actorId: userId,
+          actorNickname,
+        }
+      : null,
   };
+}
+
+export async function inspectRoomFavoriteInteraction(roomId, userId, song) {
+  const room = rooms.get(roomId);
+  if (!room) return { matched: false };
+  const user = room.users.get(userId);
+  if (!user || user.readOnly) return { matched: false };
+
+  const targetKey = songIdentity(song?.source, song?.id);
+  if (!targetKey) return { matched: false };
+
+  let matchedItem = null;
+  let isCurrent = false;
+  if (room.current && songIdentity(room.current.source, room.current.id) === targetKey) {
+    matchedItem = room.current;
+    isCurrent = true;
+  } else {
+    matchedItem = room.queue.find((item) => songIdentity(item.source, item.id) === targetKey) || null;
+  }
+  if (!matchedItem) return { matched: false };
+
+  void recordRoomHighlightSignal(roomId, matchedItem, 'favorite', userId);
+  const coincidences = await findRoomFavoriteCoincidences(
+    matchedItem,
+    userId,
+    Array.from(room.users.values()),
+    listFavoriteSongs,
+  );
+  return {
+    matched: true,
+    isCurrent,
+    queueId: matchedItem.queueId,
+    songKey: targetKey,
+    songName: matchedItem.name,
+    actorId: userId,
+    actorNickname: formatActorName(user),
+    coincidences,
+  };
+}
+
+export function canUserAccessRoomHighlights(roomId, userId = '') {
+  const id = String(roomId || '').trim().toUpperCase();
+  const room = rooms.get(id);
+  if (!room) return { exists: false, allowed: false };
+  const uid = String(userId || '').trim();
+  const isPublicOpen = !room.isLocked && !room.passwordHash;
+  if (isPublicOpen) return { exists: true, allowed: true, roomId: id };
+  const allowed = Boolean(
+    uid && (
+      room.users.has(uid)
+      || room.ownerId === uid
+      || room.creatorId === uid
+      || room.adminIds?.has?.(uid)
+    ),
+  );
+  return { exists: true, allowed, roomId: id };
 }
 
 export async function toggleCurrentDislike(roomId, userId) {
@@ -4863,6 +5050,7 @@ export async function toggleCurrentDislike(roomId, userId) {
   room.current.dislikedByIds = nextDisliked ? [...dislikedByIds, userId] : dislikedByIds.filter((id) => id !== userId);
 
   const songTitle = formatSongTitle(room.current);
+  const skippedCandidate = { ...room.current };
   const mode = normalizeDislikeSkipMode(room.dislikeSkipMode);
   const threshold = resolveDislikeSkipThreshold(room);
   const dislikeCount = room.current.dislikedByIds.length;
@@ -4878,6 +5066,7 @@ export async function toggleCurrentDislike(roomId, userId) {
     if (rooms.get(roomId) !== room) return { error: "房间不存在" };
     if (advanced !== false) {
       skipped = true;
+      void recordRoomHighlightSignal(roomId, skippedCandidate, 'dislike_skip', userId);
       systemMessage = appendSystemChatMessage(room, `踩歌达到人数，已切掉 ${songTitle}`);
     }
   }
@@ -5073,6 +5262,45 @@ async function fetchRandomForRoom(room) {
       requestedById: "",
     };
   }
+  if ((!room.playlistRoaming || room.playlistRoaming.enabled === false) && normalizePlayMode(room.playMode) === "room-blend") {
+    const onlineMembers = Array.from(room.users.values())
+      .filter((u) => u && !u.readOnly && String(u.id || '').trim())
+      .slice(0, 30);
+    if (onlineMembers.length === 0) return null;
+    const buckets = await Promise.all(
+      onlineMembers.map(async (member) => {
+        try {
+          const entry = await getCachedUserFavoritesEntry(member.id, listFavoriteSongs);
+          return {
+            userId: member.id,
+            nickname: formatActorName(member),
+            favorites: entry.favorites,
+          };
+        } catch {
+          return { userId: member.id, nickname: formatActorName(member), favorites: [] };
+        }
+      }),
+    );
+    const runtime = getRuntimeConfig();
+    const picked = selectRoomBlendSong(buckets, {
+      currentSong: room.current,
+      playedKeys: room.randomPlayedKeys,
+      lastContributorId: room.lastBlendContributorId || '',
+      isAllowed: (song) => (
+        isMusicSourceEnabled(song.source || 'netease', runtime.musicSourcesEnabled)
+        && !isSongBanned(room, song)
+        && !isSongArtistBlocked(song, runtime.blockedArtistKeywords)
+      ),
+    });
+    if (!picked) return null;
+    room.lastBlendContributorId = picked.contributorId;
+    return {
+      ...picked.song,
+      requestedBy: "全房合拍",
+      requestedById: "",
+      blendLabel: picked.blendLabel,
+    };
+  }
   const source = normalizeFmSource(room.fmSource);
   const playedSourceKeys = Array.from(room.randomPlayedKeys || [])
     .filter((key) => key.startsWith(`${source}:`));
@@ -5134,7 +5362,7 @@ async function ensureNextRandom(room) {
     return;
   }
   // 漫游已关闭：不预取，队列放空后自然停止
-  if ((!room.playlistRoaming || room.playlistRoaming.enabled === false) && !['favorite-shuffle', 'artist-shuffle'].includes(normalizePlayMode(room.playMode)) && (room.neteaseFmMode || DEFAULT_FM_MODE) === FM_MODE_OFF) {
+  if ((!room.playlistRoaming || room.playlistRoaming.enabled === false) && !['favorite-shuffle', 'room-blend', 'artist-shuffle'].includes(normalizePlayMode(room.playMode)) && (room.neteaseFmMode || DEFAULT_FM_MODE) === FM_MODE_OFF) {
     clearNextRandom(room);
     return;
   }
@@ -5334,6 +5562,9 @@ async function playNextUnlocked(room, options = {}) {
   if (finishedSong && finishedSong.requestedById) {
     recordSongPlay(finishedSong);
   }
+  if (finishedSong && !forceAdvance && typeof recordRoomHighlightSignal === 'function') {
+    void recordRoomHighlightSignal(room.id, finishedSong, 'complete');
+  }
   room.skipRequests = [];
   const hasPrioritySong = room.queue.some((item) => Number(item.ownerPriority || 0) > 0);
 
@@ -5382,6 +5613,26 @@ async function playNextUnlocked(room, options = {}) {
     }
     favoriteShuffle = room.playMode === "favorite-shuffle" && room.users.has(room.favoriteShuffleUserId);
     // 收藏为空时不丢弃房间队列，退回普通队列播放。
+  }
+
+  let roomBlend = (!room.playlistRoaming || room.playlistRoaming.enabled === false) && normalizePlayMode(room.playMode) === "room-blend";
+  if (roomBlend) {
+    if (room.nextRandomPromise) await room.nextRandomPromise;
+    let blended = room.playMode === "room-blend" && room.nextRandom?.requestedBy === "全房合拍"
+      ? room.nextRandom : null;
+    room.nextRandom = null;
+    if (!blended && room.playMode === "room-blend") {
+      room.randomLoading = true;
+      if (typeof bumpPlaybackState === 'function') bumpPlaybackState(room);
+      blended = await fetchRandomForRoom(room);
+      if (room.playMode !== "room-blend") blended = null;
+    }
+    if (blended && !isSongArtistBlocked(blended, getRuntimeConfig().blockedArtistKeywords) && !isSongBanned(room, blended)) {
+      setCurrentSong(room, buildPendingRandomItem(blended, "全房合拍") || blended);
+      void ensureNextRandom(room);
+      return;
+    }
+    roomBlend = false;
   }
 
   if (room.playMode === 'artist-shuffle') {
@@ -6849,11 +7100,12 @@ function serializeQueueItemForRoom(item) {
     dislikedByIds: Array.isArray(item.dislikedByIds) ? item.dislikedByIds : [],
     ownerPriority: item.ownerPriority || 0,
     priorityBy: item.priorityBy || "",
+    ...(item.blendLabel ? { blendLabel: String(item.blendLabel).slice(0, 60) } : {}),
     ...(Number.isFinite(item.manualOrder) ? { manualOrder: item.manualOrder } : {}),
   };
   if (
     item.source === 'qishui'
-    && (item.requestedBy === '私人漫游' || item.requestedBy === '收藏随机')
+    && (item.requestedBy === '私人漫游' || item.requestedBy === '收藏随机' || item.requestedBy === '全房合拍')
     && /^https?:\/\//i.test(String(item.url || ''))
   ) {
     payload.url = String(item.url);
@@ -6876,6 +7128,7 @@ function buildPendingRandomItem(song, requestedBy = "私人漫游", requestedByI
     url: /^https?:\/\//i.test(String(song.url || '')) ? String(song.url) : undefined,
     requestedBy,
     requestedById,
+    ...(song.blendLabel ? { blendLabel: song.blendLabel } : {}),
     addedAt: song.addedAt || Date.now(),
   });
 }

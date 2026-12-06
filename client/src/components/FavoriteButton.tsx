@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState, type Ref } from 'react';
 import { Heart, Loader2 } from 'lucide-react';
 import type { Song } from '../types';
 import { useFavorites } from '../hooks/useFavorites';
@@ -21,6 +21,8 @@ interface Props {
   /** 双击时执行分类收藏，提供后会延迟单击以区分双击 */
   onDoubleClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onToggleResult?: (favorited: boolean) => void;
+  buttonRef?: Ref<HTMLButtonElement>;
+  pulseSeq?: number;
 }
 
 interface ViewProps extends Omit<Props, 'favorited' | 'onToggle'> {
@@ -39,6 +41,8 @@ const FavoriteButtonView = memo(function FavoriteButtonView({
   useQueueTip = false,
   onDoubleClick,
   onToggleResult,
+  buttonRef,
+  pulseSeq,
 }: ViewProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -85,26 +89,32 @@ const FavoriteButtonView = memo(function FavoriteButtonView({
     onDoubleClick(event);
   };
 
-  const hoverClass = showOnHover ? 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100' : '';
+  const hoverClass = showOnHover && !favorited
+    ? 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
+    : '';
 
   const tip = error || `${titlePrefix}${favorited ? '取消收藏' : '收藏'}${onDoubleClick ? ' · 双击选择分类' : ''}`;
   const TipWrapper = useQueueTip ? QueueTip : Tooltip;
+  const heartIcon = <Heart className={`${iconClassName} ${favorited ? 'fill-current' : ''}`} />;
 
   return (
     <TipWrapper content={tip}>
       <button
+        ref={buttonRef}
         type="button"
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         disabled={!song || loading}
-        className={`flex flex-shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${favorited ? 'text-rose-300' : ''} ${hoverClass} ${className}`}
+        className={`om-press flex flex-shrink-0 items-center justify-center rounded-full disabled:opacity-50 ${favorited ? 'text-rose-300' : ''} ${hoverClass} ${className}`}
         aria-label={favorited ? '取消收藏' : '收藏'}
       >
-        {loading ? (
+        {pulseSeq !== undefined ? (
+          <span key={pulseSeq} className="om-queue-like-icon inline-flex items-center justify-center">
+            {heartIcon}
+          </span>
+        ) : loading ? (
           <Loader2 className={`${iconClassName} animate-spin`} />
-        ) : (
-          <Heart className={`${iconClassName} ${favorited ? 'fill-current' : ''}`} />
-        )}
+        ) : heartIcon}
       </button>
     </TipWrapper>
   );

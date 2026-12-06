@@ -10,6 +10,8 @@ import { findActiveLyricIndex } from '../lib/lyricActiveIndex';
 import { createElectronLyricsPayload, isElectronRenderer } from '../lib/electronLyrics';
 import { getSourceShortLabel } from '../lib/sourceLabels';
 import { useSignedApiUrl } from '../lib/signedApiUrl';
+import { useFavorites } from '../hooks/useFavorites';
+import { useChatSystemToastStore } from '../stores/chatSystemToastStore';
 import Tooltip from './Tooltip';
 
 interface Props { song: QueueItem | null; }
@@ -111,13 +113,46 @@ function ElectronLyrics({ song, onClose }: Props & { onClose: () => void }) {
 
 export default function DesktopLyricsPiP({ song }: Props) {
   const electron = isElectronRenderer();
+  const { isFavorite, toggleFavorite } = useFavorites();
   const [opened, setOpened] = useState(false);
   const [pipWindow, setPipWindow] = useState<Window | null>(null);
   const openedRef = useRef(false);
   const pipWindowRef = useRef<Window | null>(null);
+  const songRef = useRef(song);
+  const isFavoriteRef = useRef(isFavorite);
+  const toggleFavoriteRef = useRef(toggleFavorite);
+  const globalFavoriteBusyRef = useRef(false);
   openedRef.current = opened;
   pipWindowRef.current = pipWindow;
+  songRef.current = song;
+  isFavoriteRef.current = isFavorite;
+  toggleFavoriteRef.current = toggleFavorite;
   const close = useCallback(() => { setOpened(false); setPipWindow(null); }, []);
+
+  useEffect(() => {
+    if (!electron) return;
+    const unsubscribe = window.electronAPI?.onGlobalToggleFavorite?.(() => {
+      const currentSong = songRef.current;
+      if (!currentSong || globalFavoriteBusyRef.current) return;
+      globalFavoriteBusyRef.current = true;
+      const wasFavorited = isFavoriteRef.current(currentSong);
+      void toggleFavoriteRef.current(currentSong).then((res) => {
+        if (!res.success) {
+          window.electronAPI?.sendLyricsPulse?.({ kind: 'info', text: res.error || '收藏失败' });
+          return;
+        }
+        const nowFavorited = !wasFavorited;
+        const text = nowFavorited ? `♥ 已收藏《${currentSong.name}》` : `已取消收藏《${currentSong.name}》`;
+        window.electronAPI?.sendLyricsPulse?.({ kind: nowFavorited ? 'favorite' : 'info', text });
+        if (!nowFavorited) {
+          useChatSystemToastStore.getState().show(text);
+        }
+      }).finally(() => {
+        globalFavoriteBusyRef.current = false;
+      });
+    });
+    return unsubscribe;
+  }, [electron]);
 
   const open = useCallback(async () => {
     if (electron) {
@@ -155,7 +190,7 @@ export default function DesktopLyricsPiP({ song }: Props) {
   const isOpen = electron ? opened : Boolean(pipWindow);
   return <>
     <Tooltip content={isOpen ? '关闭桌面歌词' : '桌面歌词'}>
-      <button type="button" data-guide="room-desktop-lyrics" onClick={() => void open()} className={`inline-flex h-8 w-8 flex-shrink-0 items-center justify-center transition-colors ${isOpen ? 'text-white' : 'text-netease-muted hover:text-white'}`} aria-label={isOpen ? '关闭桌面歌词' : '打开桌面歌词'} aria-pressed={isOpen}><Captions className="h-4 w-4" aria-hidden /></button>
+      <button type="button" data-guide="room-desktop-lyrics" onClick={() => void open()} className={`om-press inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full hover:bg-white/[0.09] ${isOpen ? 'bg-white/[0.1] text-white' : 'text-white/60 hover:text-white'}`} aria-label={isOpen ? '关闭桌面歌词' : '打开桌面歌词'} aria-pressed={isOpen}><Captions className="h-4 w-4" aria-hidden /></button>
     </Tooltip>
     {electron && isOpen && <ElectronLyrics song={song} onClose={close} />}
     {!electron && pipWindow && <>{createPortal(<DesktopLyricsContent song={song} />, pipWindow.document.body)}</>}

@@ -1,11 +1,14 @@
 const active = document.querySelector('#active');
 const translation = document.querySelector('#translation');
+const pulseEl = document.querySelector('#pulse');
 const shell = document.querySelector('.lyrics-shell');
 const stage = document.querySelector('.lyrics-stage');
 const lock = document.querySelector('#lock');
 const settings = document.querySelector('#settings');
 const close = document.querySelector('#close');
 let dragging = false;
+let pulseHideTimer = null;
+let pulseResetTimer = null;
 
 function applyStyle(style) {
   const root = document.documentElement;
@@ -21,6 +24,27 @@ function updateText(payload) {
   translation.textContent = translationText;
   translation.hidden = !translationText;
   shell.classList.toggle('has-translation', Boolean(translationText));
+}
+
+function showPulse(payload) {
+  if (!pulseEl || !payload || typeof payload.text !== 'string' || !payload.text.trim()) return;
+  if (pulseHideTimer) clearTimeout(pulseHideTimer);
+  if (pulseResetTimer) clearTimeout(pulseResetTimer);
+
+  pulseEl.textContent = payload.text.trim();
+  pulseEl.hidden = false;
+  pulseEl.classList.toggle('is-accent', payload.kind === 'favorite' || payload.kind === 'coincidence');
+
+  requestAnimationFrame(() => {
+    pulseEl.classList.add('is-visible');
+  });
+
+  pulseHideTimer = setTimeout(() => {
+    pulseEl.classList.remove('is-visible');
+    pulseResetTimer = setTimeout(() => {
+      pulseEl.hidden = true;
+    }, 240);
+  }, 2200);
 }
 
 shell.addEventListener('pointerenter', () => shell.classList.add('is-hovered'));
@@ -43,6 +67,7 @@ lock.addEventListener('click', () => void window.lyricsAPI.toggleLock());
 settings.addEventListener('click', () => void window.lyricsAPI.openSettings());
 close.addEventListener('click', () => void window.lyricsAPI.close());
 window.lyricsAPI.onUpdate(updateText);
+window.lyricsAPI.onPulse?.(showPulse);
 window.lyricsAPI.onStyleUpdate(applyStyle);
 window.lyricsAPI.onLockUpdate((locked) => {
   shell.classList.toggle('is-locked', locked);

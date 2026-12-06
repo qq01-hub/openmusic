@@ -24,6 +24,23 @@ export function isDirectCoverUrl(url) {
   return true;
 }
 
+/** 从 song.pic（如 /api/meting?server=tencent&id=xxx&type=pic）提取真正的封面 pic_id，缺省回退 song.id */
+export function extractMetingCoverLookupId(pic, fallbackId = '') {
+  const rawPic = String(pic || '').trim();
+  if (rawPic) {
+    try {
+      const parsed = new URL(rawPic, 'http://localhost');
+      if (parsed.searchParams.get('type') === 'pic') {
+        const picId = String(parsed.searchParams.get('id') || '').trim();
+        if (picId) return picId;
+      }
+    } catch {
+      // ignore malformed url
+    }
+  }
+  return String(fallbackId || '').trim();
+}
+
 /**
  * 通过 Meting 解析歌曲封面 CDN 直链（服务端一次解析，写入房间后大厅直接下发）。
  */

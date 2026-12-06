@@ -26,7 +26,7 @@ export default function PageSizeSelect<T extends number>({
     setMenuStyle({
       left: rect.left,
       bottom: window.innerHeight - rect.top + 6,
-      minWidth: Math.max(rect.width, 88),
+      minWidth: Math.max(rect.width, 92),
     });
   }, []);
 
@@ -77,12 +77,12 @@ export default function PageSizeSelect<T extends number>({
           }}
           className={`flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors ${
             value === size
-              ? 'bg-netease-red/10 text-netease-red'
+              ? 'bg-netease-red/12 text-netease-red'
               : 'text-white/80 hover:bg-white/10 hover:text-white'
           }`}
         >
           <Check className={`h-3.5 w-3.5 flex-shrink-0 ${value === size ? 'opacity-100' : 'opacity-0'}`} />
-          <span>{size} 条</span>
+          <span>{size} 条/页</span>
         </button>
       ))}
     </div>,
@@ -90,18 +90,17 @@ export default function PageSizeSelect<T extends number>({
   );
 
   return (
-    <div ref={rootRef} className="relative flex items-center gap-1.5">
-      <span className="whitespace-nowrap text-[11px] text-netease-muted">每页</span>
+    <div ref={rootRef} className="relative flex items-center">
       <button
         ref={buttonRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="listbox"
-        className="flex items-center gap-1 rounded-lg border border-netease-border/60 bg-netease-card px-2 py-1 text-xs text-white/90 transition-colors hover:border-netease-red/40 hover:text-white"
+        className="om-press-sm flex items-center gap-1 rounded-full bg-white/[0.055] px-2.5 py-1 text-[11px] text-white/75 transition-colors hover:bg-white/[0.1] hover:text-white"
       >
-        <span>{value} 条</span>
-        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <span className="tabular-nums">{value} 条/页</span>
+        <ChevronDown className={`h-3 w-3 text-white/45 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {menu}
     </div>

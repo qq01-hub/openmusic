@@ -1,21 +1,48 @@
 import { create } from 'zustand';
 
+export type SystemToastTone = 'default' | 'like' | 'favorite' | 'coincidence' | 'blend';
+
 interface ChatSystemToastStore {
   text: string | null;
+  tone: SystemToastTone;
   seq: number;
-  show: (text: string) => void;
+  lastUpdatedAt: number;
+  show: (text: string, tone?: SystemToastTone) => void;
   clear: () => void;
+}
+
+function normalizeToastCompare(text: string): string {
+  return text.replace(/[\s《》「」]/gu, '').toLowerCase();
 }
 
 export const useChatSystemToastStore = create<ChatSystemToastStore>((set, get) => ({
   text: null,
+  tone: 'default',
   seq: 0,
+  lastUpdatedAt: 0,
 
-  show: (text) => {
+  show: (text, tone = 'default') => {
     const content = String(text || '').trim();
     if (!content) return;
-    set({ text: content, seq: get().seq + 1 });
+    const state = get();
+    const now = Date.now();
+    // 兼容旧协议：toggle_queue_like 同时广播 system chat 和 room_song_pulse，避免同条点赞被 default 覆盖或双闪
+    if (
+      tone === 'default'
+      && state.tone !== 'default'
+      && state.text
+      && now - state.lastUpdatedAt < 1500
+      && normalizeToastCompare(state.text) === normalizeToastCompare(content)
+    ) {
+      return;
+    }
+    set({
+      text: content,
+      tone,
+      seq: state.seq + 1,
+      lastUpdatedAt: now,
+    });
   },
 
-  clear: () => set({ text: null }),
+  clear: () => set({ text: null, tone: 'default', lastUpdatedAt: 0 }),
 }));

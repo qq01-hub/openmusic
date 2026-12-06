@@ -138,7 +138,7 @@ function ProgressBar({
       </div>
       {showThumb && (
         <div
-          className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 bg-white rounded-full shadow opacity-100 ${thumbClassName}`}
+          className={`pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow ${thumbClassName} ${draggingActive ? 'opacity-100' : ''}`}
           style={{ left: `${displayProgress}%` }}
         />
       )}

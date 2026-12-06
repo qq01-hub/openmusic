@@ -8,8 +8,32 @@ export const COVER_SIZE_PX: Record<Exclude<CoverSize, 'full'>, number> = {
 
 const FULL_COVER_PX = 1024;
 
-const FALLBACK_COVER =
-  'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect fill="%23333" width="48" height="48"/><text x="24" y="28" text-anchor="middle" fill="%23666" font-size="16">♪</text></svg>';
+const FALLBACK_GRADIENT_PAIRS: ReadonlyArray<readonly [string, string, string]> = [
+  ['#2a1c2e', '#141826', '#d88ca8'],
+  ['#1b263b', '#0f1722', '#7da8e6'],
+  ['#2b2118', '#151318', '#e0a46c'],
+  ['#182b29', '#10181d', '#6cc9b4'],
+  ['#231f38', '#121320', '#9e8df0'],
+  ['#2c1d21', '#141318', '#e88388'],
+];
+
+const fallbackSvgCache = new Map<string, string>();
+
+function buildGradientFallbackSvg(seed = ''): string {
+  const cached = fallbackSvgCache.get(seed);
+  if (cached) return cached;
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const [c1, c2, noteColor] = FALLBACK_GRADIENT_PAIRS[(hash >>> 0) % FALLBACK_GRADIENT_PAIRS.length];
+  const svg = `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><circle cx="32" cy="32" r="18" fill="none" stroke="${noteColor}" stroke-opacity="0.16" stroke-width="1.2"/><text x="32" y="38" text-anchor="middle" fill="${noteColor}" fill-opacity="0.58" font-family="system-ui,sans-serif" font-size="18">♪</text></svg>`,
+  )}`;
+  if (fallbackSvgCache.size < 128) fallbackSvgCache.set(seed, svg);
+  return svg;
+}
 
 function appendMetingThumbParam(url: string, px = 320): string {
   const idx = url.indexOf('?');
@@ -162,8 +186,8 @@ export function resizeCoverUrl(url: string, size: CoverSize = 'full'): string {
   return upgraded;
 }
 
-export function getFallbackCoverUrl(): string {
-  return FALLBACK_COVER;
+export function getFallbackCoverUrl(seed = ''): string {
+  return buildGradientFallbackSvg(seed);
 }
 
 export function getCoverPixelSize(size: CoverSize): number | undefined {

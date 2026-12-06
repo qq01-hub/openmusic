@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Trash2, Zap, ThumbsUp, ThumbsDown, AlertTriangle, Ban, GripVertical, Shuffle, Share2 } from 'lucide-react';
 import { getClientId } from '../../lib/clientId';
 import { formatCrossSourceTip } from '../../lib/sourceLabels';
 import type { RoomMemberTier, QueueItem, MusicSource, Song } from '../../types';
+import { useQueuePulseStore } from '../../stores/queuePulseStore';
 import SongCover from '../SongCover';
 import FavoriteButton from '../FavoriteButton';
 import FavoriteCategorySelect from '../FavoriteCategorySelect';
@@ -20,7 +21,9 @@ type QueueRowSong = QueueItem & { isCurrent: boolean };
 
 interface Props {
   song: QueueRowSong;
+  songKey: string;
   index: number;
+  isFirstVisualRow?: boolean;
   memberTier?: RoomMemberTier;
   mySocketId: string | null;
   nickname: string;
@@ -52,11 +55,157 @@ interface Props {
   isFavorited?: boolean;
   favoriteCategory?: string;
   favoriteCategories?: string[];
+  pureMode: boolean;
   onToggleFavorite?: (song: Song) => Promise<{ success: boolean; error?: string }>;
   onSelectFavoriteCategory?: (song: QueueRowSong, category: string) => Promise<void>;
 }
 
 const EMPTY_CATEGORIES: string[] = [];
+
+const NEIGHBOR_JELLY_ANIM_ID = 'om-queue-neighbor-jelly';
+
+/** 触发目标行上下 1~2 行自然果冻弹开联动（纯 GPU transform，不触发相邻行 React 重渲染） */
+function triggerNeighborJellyCascade(rowElement: HTMLElement): void {
+  const rowHost = rowElement.closest<HTMLElement>('[data-queue-visual-index]');
+  const listRoot = rowHost?.parentElement;
+  if (!rowHost || !listRoot) return;
+  const centerIndex = Number(rowHost.dataset.queueVisualIndex);
+  if (!Number.isFinite(centerIndex)) return;
+
+  const offsets = [-2, -1, 1, 2];
+  for (const offset of offsets) {
+    const targetIndex = centerIndex + offset;
+    if (targetIndex < 0) continue;
+    const siblingHost = listRoot.querySelector<HTMLElement>(`[data-queue-visual-index="${targetIndex}"]`);
+    const slot = siblingHost?.querySelector<HTMLElement>('[data-queue-row-slot]');
+    if (!slot || typeof slot.animate !== 'function') continue;
+
+    for (const anim of slot.getAnimations()) {
+      if (anim.id === NEIGHBOR_JELLY_ANIM_ID) {
+        anim.oncancel = null;
+        anim.onfinish = null;
+        anim.cancel();
+      }
+    }
+
+    const dir = Math.sign(offset);
+    const isNear = Math.abs(offset) === 1;
+    // 首行上方紧贴滚口，若作为上方邻居则减弱上移并用顶部作缩放锚点，避免顶部裁切
+    const isTopNeighbor = targetIndex === 0 && dir < 0;
+    const pushPx = isNear ? (isTopNeighbor ? -1.4 : dir * 5.2) : (isTopNeighbor ? -0.6 : dir * 2.2);
+    const reboundPx = isNear ? (isTopNeighbor ? 1.2 : -dir * 1.6) : (isTopNeighbor ? 0.5 : -dir * 0.7);
+    const tailPx = isNear ? dir * 0.45 : 0;
+
+    slot.style.transformOrigin = isTopNeighbor ? '50% 0%' : 'center';
+    const keyframes: Keyframe[] = isNear
+      ? [
+          { transform: 'translate3d(0, 0, 0) scale3d(1, 1, 1)', offset: 0 },
+          { transform: `translate3d(0, ${pushPx}px, 0) scale3d(1.007, 0.968, 1)`, offset: 0.26 },
+          { transform: `translate3d(0, ${reboundPx}px, 0) scale3d(0.997, 1.014, 1)`, offset: 0.56 },
+          { transform: `translate3d(0, ${tailPx}px, 0) scale3d(1.001, 0.996, 1)`, offset: 0.80 },
+          { transform: 'translate3d(0, 0, 0) scale3d(1, 1, 1)', offset: 1 },
+        ]
+      : [
+          { transform: 'translate3d(0, 0, 0) scale3d(1, 1, 1)', offset: 0 },
+          { transform: `translate3d(0, ${pushPx}px, 0) scale3d(1.003, 0.986, 1)`, offset: 0.28 },
+          { transform: `translate3d(0, ${reboundPx}px, 0) scale3d(0.999, 1.006, 1)`, offset: 0.60 },
+          { transform: 'translate3d(0, 0, 0) scale3d(1, 1, 1)', offset: 1 },
+        ];
+
+    const anim = slot.animate(keyframes, {
+      id: NEIGHBOR_JELLY_ANIM_ID,
+      duration: isNear ? 600 : 540,
+      delay: isNear ? 80 : 135,
+      easing: 'cubic-bezier(0.37, 0, 0.63, 1)',
+    });
+    anim.onfinish = () => {
+      if (slot.style.transformOrigin) slot.style.transformOrigin = '';
+    };
+    anim.oncancel = () => {
+      if (slot.style.transformOrigin) slot.style.transformOrigin = '';
+    };
+  }
+}
+
+function QueuePulseCenterIcon({ isLike }: { isLike: boolean }) {
+  const uid = useId().replace(/:/g, '');
+  if (isLike) {
+    const bodyGrad = `om-like-body-${uid}`;
+    const cuffGrad = `om-like-cuff-${uid}`;
+    return (
+      <svg viewBox="0 0 32 32" className="relative h-7 w-7" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id={bodyGrad} x1="20%" y1="6%" x2="84%" y2="96%">
+            <stop offset="0%" stopColor="#ffe4e8" />
+            <stop offset="38%" stopColor="#ff6b75" />
+            <stop offset="100%" stopColor="#d92638" />
+          </linearGradient>
+          <linearGradient id={cuffGrad} x1="15%" y1="8%" x2="88%" y2="94%">
+            <stop offset="0%" stopColor="#fff0f2" stopOpacity="0.96" />
+            <stop offset="55%" stopColor="#ff8a92" stopOpacity="0.92" />
+            <stop offset="100%" stopColor="#d43545" stopOpacity="0.94" />
+          </linearGradient>
+        </defs>
+        <rect
+          x="4.4"
+          y="13.8"
+          width="5.2"
+          height="12.2"
+          rx="2.4"
+          fill={`url(#${cuffGrad})`}
+          stroke="rgba(255,245,247,0.45)"
+          strokeWidth="0.65"
+        />
+        <path
+          d="M11.6 14.3L15.1 6.7C15.72 5.36 17.16 4.78 18.48 5.26C19.65 5.68 20.32 6.88 20.06 8.1L19.15 12.2H24.25C26.25 12.2 27.72 14.08 27.24 16.02L25.44 23.22C25.04 24.84 23.58 26 21.92 26H13.6C12.5 26 11.6 25.1 11.6 24V14.3Z"
+          fill={`url(#${bodyGrad})`}
+          stroke="rgba(255,245,247,0.45)"
+          strokeWidth="0.65"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M16.15 7.95C16.65 7.05 17.45 6.72 18.12 7.06"
+          stroke="rgba(255,255,255,0.72)"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+        <path
+          d="M21.2 14.35H24.15"
+          stroke="rgba(255,255,255,0.52)"
+          strokeWidth="1.35"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+
+  const heartGrad = `om-fav-heart-${uid}`;
+  return (
+    <svg viewBox="0 0 32 32" className="relative h-7 w-7" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id={heartGrad} x1="18%" y1="8%" x2="84%" y2="95%">
+          <stop offset="0%" stopColor="#ffe5e9" />
+          <stop offset="36%" stopColor="#ff5f6b" />
+          <stop offset="100%" stopColor="#d42034" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M16 27.55C15.52 27.55 15.05 27.37 14.67 27.03C8.1 21.42 4 17.45 4 12.12C4 8.05 7.12 5.05 10.95 5.05C13.16 5.05 15 6.12 16 7.6C17 6.12 18.84 5.05 21.05 5.05C24.88 5.05 28 8.05 28 12.12C28 17.45 23.9 21.42 17.33 27.03C16.95 27.37 16.48 27.55 16 27.55Z"
+        fill={`url(#${heartGrad})`}
+        stroke="rgba(255,245,247,0.48)"
+        strokeWidth="0.7"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M9.35 8.95C7.88 9.68 7.22 11.18 7.46 12.75"
+        stroke="rgba(255,255,255,0.74)"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      />
+      <circle cx="11.35" cy="8.15" r="0.88" fill="rgba(255,255,255,0.62)" />
+    </svg>
+  );
+}
 
 function sameStringArray(a?: string[], b?: string[]): boolean {
   if (a === b) return true;
@@ -72,7 +221,9 @@ function sameStringArray(a?: string[], b?: string[]): boolean {
 
 function QueueRow({
   song,
+  songKey,
   index,
+  isFirstVisualRow = false,
   memberTier,
   mySocketId,
   nickname,
@@ -100,9 +251,13 @@ function QueueRow({
   isFavorited = false,
   favoriteCategory = '',
   favoriteCategories = EMPTY_CATEGORIES,
+  pureMode,
   onToggleFavorite,
   onSelectFavoriteCategory,
 }: Props) {
+  const activePulse = useQueuePulseStore((state) => pureMode
+    ? null
+    : state.byQueueId[song.queueId] ?? state.bySongKey[songKey] ?? null);
   const myUserId = mySocketId || getClientId();
   const isMine = !song.isCurrent && Boolean(myUserId && (
     song.requestedById === myUserId
@@ -121,6 +276,56 @@ function QueueRow({
   const isAdminPriority = Boolean(song.ownerPriority && song.priorityBy);
   const isOwnerPriority = Boolean(song.ownerPriority && !song.priorityBy);
   const allowDrag = canReorder && !song.isCurrent;
+  const rowContainerRef = useRef<HTMLDivElement>(null);
+  const likeAnchorRef = useRef<HTMLElement | null>(null);
+  const favoriteAnchorRef = useRef<HTMLButtonElement>(null);
+  const pulseOverlayRef = useRef<HTMLDivElement>(null);
+  const lastCascadedSeqRef = useRef<number | undefined>(undefined);
+  const setLikeAnchorRef = useCallback((anchor: HTMLElement | null) => {
+    likeAnchorRef.current = anchor;
+  }, []);
+  // 虚拟列表滚动挂载新行时跳过已经发生的脉冲
+  const pulseSeqAtMount = useRef(activePulse?.seq);
+  const isLikePulse = activePulse?.kind === 'like';
+  // 首次收到点赞时，只读计数可能要等后续队列快照才出现
+  const pulseSeq = activePulse && activePulse.seq !== pulseSeqAtMount.current && (!isLikePulse || canLike || likeCount > 0)
+    ? activePulse.seq
+    : undefined;
+  const anchorLikeCount = isLikePulse ? likeCount : undefined;
+
+  useLayoutEffect(() => {
+    if (pulseSeq === undefined || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const row = rowContainerRef.current;
+    const anchor = isLikePulse ? likeAnchorRef.current : favoriteAnchorRef.current;
+    const overlay = pulseOverlayRef.current;
+    if (!row || !anchor || !overlay) return;
+
+    const rowRect = row.getBoundingClientRect();
+    const anchorRect = anchor.getBoundingClientRect();
+    if (!rowRect.width || !rowRect.height || !anchorRect.width || !anchorRect.height) return;
+    // 整行果冻缩放期间换算回未缩放局部坐标，保证计数刷新重测仍有零偏移
+    const rowWidth = row.offsetWidth || rowRect.width;
+    const rowHeight = row.offsetHeight || rowRect.height;
+    const scaleX = rowWidth > 0 ? rowRect.width / rowWidth : 1;
+    const scaleY = rowHeight > 0 ? rowRect.height / rowHeight : 1;
+    const originX = (anchorRect.left - rowRect.left + anchorRect.width / 2) / scaleX;
+    const originY = (anchorRect.top - rowRect.top + anchorRect.height / 2) / scaleY;
+    const maxRadius = Math.hypot(
+      Math.max(originX, rowWidth - originX),
+      Math.max(originY, rowHeight - originY),
+    );
+
+    overlay.style.setProperty('--queue-like-origin-x', `${originX}px`);
+    overlay.style.setProperty('--queue-like-origin-y', `${originY}px`);
+    overlay.style.setProperty('--queue-like-diameter', `${Math.ceil(maxRadius * 2)}px`);
+    overlay.hidden = false;
+
+    if (lastCascadedSeqRef.current !== pulseSeq) {
+      lastCascadedSeqRef.current = pulseSeq;
+      triggerNeighborJellyCascade(row);
+    }
+  }, [pulseSeq, isLikePulse, anchorLikeCount]);
+
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const categoryPickerRootRef = useRef<HTMLDivElement>(null);
   const [categorySaving, setCategorySaving] = useState(false);
@@ -179,19 +384,26 @@ function QueueRow({
       }
     : {};
 
+  const likePulseSeq = isLikePulse ? pulseSeq : undefined;
+  const likeIcon = (
+    <span key={likePulseSeq} className={`inline-flex items-center justify-center${likePulseSeq !== undefined ? ' om-queue-like-icon' : ''}`}>
+      <ThumbsUp className="h-3.5 w-3.5" />
+    </span>
+  );
+
   const rowInner = (
     <>
       {allowDrag ? (
-        <span className="flex w-5 flex-shrink-0 cursor-grab items-center justify-center text-netease-muted/70 active:cursor-grabbing hover:text-white/80">
+        <span className="flex w-5 flex-shrink-0 cursor-grab items-center justify-center text-white/30 transition-colors active:cursor-grabbing group-hover:text-white/65 hover:text-white/90">
           <GripVertical className="h-4 w-4" />
         </span>
       ) : (
-        <span className="w-5 text-center text-[11px] text-netease-muted flex-shrink-0">
+        <span className="w-5 text-center text-[11px] font-medium tabular-nums text-white/38 flex-shrink-0">
           {song.isCurrent ? (
-            <span className="inline-flex gap-0.5 items-end h-3.5">
-              <span className="w-0.5 h-1.5 bg-netease-red animate-pulse" />
-              <span className="w-0.5 h-2.5 bg-netease-red animate-pulse delay-75" />
-              <span className="w-0.5 h-1 bg-netease-red animate-pulse delay-150" />
+            <span className="inline-flex h-3.5 items-end justify-center gap-[2.5px]" aria-hidden="true">
+              <span className="om-eq-bar h-3 w-[2.5px] rounded-full bg-netease-red" style={{ animationDelay: '0ms' }} />
+              <span className="om-eq-bar h-3.5 w-[2.5px] rounded-full bg-netease-red" style={{ animationDelay: '220ms' }} />
+              <span className="om-eq-bar h-2.5 w-[2.5px] rounded-full bg-netease-red" style={{ animationDelay: '440ms' }} />
             </span>
           ) : (
             index
@@ -202,7 +414,11 @@ function QueueRow({
         song={song}
         size="tiny"
         lazy={false}
-        className="w-11 h-11 rounded-lg object-cover bg-netease-card flex-shrink-0"
+        className={`h-11 w-11 flex-shrink-0 rounded-lg bg-netease-card object-cover ring-1 ${
+          song.isCurrent
+            ? 'ring-white/20 shadow-md shadow-black/40'
+            : 'ring-white/[0.08] shadow-sm shadow-black/25'
+        }`}
       />
       <div className="flex-1 min-w-0 self-stretch flex flex-col justify-center gap-1">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -210,7 +426,7 @@ function QueueRow({
             text={song.name}
             as="p"
             className={`min-w-0 flex-1 text-sm leading-5 truncate ${
-              song.isCurrent ? 'text-netease-red font-medium' : 'text-white/92'
+              song.isCurrent ? 'text-white font-semibold' : 'text-white/92 font-medium'
             }`}
           />
           {hasSourceError && (
@@ -251,7 +467,9 @@ function QueueRow({
               song={song}
               favorited={isFavorited}
               onToggle={onToggleFavorite}
-              className="w-7 h-7 text-netease-muted hover:text-rose-300"
+              buttonRef={favoriteAnchorRef}
+              pulseSeq={isLikePulse ? undefined : pulseSeq}
+              className="h-7 w-7 text-white/55 hover:bg-rose-400/12 hover:text-rose-300"
               iconClassName="w-3.5 h-3.5"
               useQueueTip
               onDoubleClick={handleFavoriteDoubleClick}
@@ -274,7 +492,7 @@ function QueueRow({
               <button
                 type="button"
                 onClick={() => onShare(song)}
-                className="rounded-lg p-1 text-netease-muted transition-colors hover:bg-sky-400/10 hover:text-sky-300"
+                className="om-press rounded-full p-1.5 text-white/55 hover:bg-sky-400/14 hover:text-sky-300 sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                 aria-label="分享到聊天"
               >
                 <Share2 className="h-3.5 w-3.5" />
@@ -284,13 +502,14 @@ function QueueRow({
           {song.isCurrent && (
             <QueueTip content={likedByMe ? '取消点赞（仅计数）' : '点赞（仅计数，不影响排序）'}>
               <button
+                ref={setLikeAnchorRef}
                 type="button"
                 onClick={() => onLike(song.queueId)}
                 aria-label={likedByMe ? '取消点赞' : '点赞'}
                 aria-pressed={likedByMe}
-                className={`flex min-w-7 items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[11px] transition-colors ${likedByMe ? 'bg-netease-red/10 text-netease-red' : 'text-netease-muted hover:bg-white/10 hover:text-white'}`}
+                className={`om-press flex min-w-8 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${likedByMe ? 'bg-netease-red/18 text-netease-red' : 'text-white/60 hover:bg-white/[0.1] hover:text-white'}`}
               >
-                <ThumbsUp className="h-3.5 w-3.5" />
+                {likeIcon}
                 <span>{likeCount}</span>
               </button>
             </QueueTip>
@@ -302,10 +521,10 @@ function QueueRow({
               <button
                 type="button"
                 onClick={onDislike}
-                className={`flex min-w-7 items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[11px] transition-colors ${
+                className={`om-press flex min-w-7 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${
                   dislikedByMe
-                    ? 'bg-netease-red/10 text-netease-red'
-                    : 'text-netease-muted hover:bg-white/10 hover:text-white'
+                    ? 'bg-netease-red/18 text-netease-red'
+                    : 'text-white/55 hover:bg-white/[0.1] hover:text-white sm:opacity-55 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
                 }`}
                 aria-label="踩歌"
               >
@@ -323,23 +542,24 @@ function QueueRow({
                       : '点赞（仅计数，房间设置或手动排序优先）'
                 )}>
                   <button
+                    ref={setLikeAnchorRef}
                     type="button"
                     onClick={() => onLike(song.queueId)}
-                    className={`flex min-w-7 items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-[11px] transition-colors ${
+                    className={`om-press flex min-w-8 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${
                       likedByMe
-                        ? 'bg-netease-red/10 text-netease-red'
-                        : 'text-netease-muted hover:bg-white/10 hover:text-white'
+                        ? 'bg-netease-red/18 text-netease-red'
+                        : 'text-white/58 hover:bg-white/[0.1] hover:text-white'
                     }`}
                     aria-label={likedByMe ? '取消点赞' : '点赞'}
                   >
-                    <ThumbsUp className="h-3.5 w-3.5" />
+                    {likeIcon}
                     {likeCount > 0 && <span>{likeCount}</span>}
                   </button>
                 </QueueTip>
               )}
               {!canLike && likeCount > 0 && (
-                <span className="flex min-w-7 items-center justify-center gap-0.5 px-1 py-1 text-[11px] text-netease-muted/70">
-                  <ThumbsUp className="h-3.5 w-3.5" />
+                <span ref={setLikeAnchorRef} className="flex min-w-8 items-center justify-center gap-0.5 px-1.5 py-1 text-[11px] tabular-nums text-white/50">
+                  {likeIcon}
                   <span>{likeCount}</span>
                 </span>
               )}
@@ -348,7 +568,7 @@ function QueueRow({
                   <button
                     type="button"
                     onClick={() => onJump(song.queueId)}
-                    className="rounded-lg p-1 text-amber-400/75 transition-colors hover:bg-amber-400/10 hover:text-amber-300"
+                    className="om-press rounded-full p-1.5 text-amber-400/80 hover:bg-amber-400/14 hover:text-amber-300 sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                     aria-label="插队"
                   >
                     <Zap className="h-3.5 w-3.5" />
@@ -360,7 +580,7 @@ function QueueRow({
                   <button
                     type="button"
                     onClick={() => onRemove(song.queueId)}
-                    className="rounded-lg p-1 text-netease-muted transition-colors hover:bg-netease-red/10 hover:text-netease-red"
+                    className="om-press rounded-full p-1.5 text-white/55 hover:bg-netease-red/14 hover:text-netease-red sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                     aria-label="删除"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -372,7 +592,7 @@ function QueueRow({
                   <button
                     type="button"
                     onClick={() => onBan(song)}
-                    className="rounded-lg p-1 text-netease-muted transition-colors hover:bg-amber-400/10 hover:text-amber-300"
+                    className="om-press rounded-full p-1.5 text-white/55 hover:bg-amber-400/14 hover:text-amber-300 sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                     aria-label="禁播"
                   >
                     <Ban className="h-3.5 w-3.5" />
@@ -399,12 +619,17 @@ function QueueRow({
           ) : (
             <QueueText text={song.artist} className="min-w-0 truncate" />
           )}
-          {!song.isCurrent && song.requestedBy && (
+          {song.blendLabel ? (
+            <QueueText
+              text={song.blendLabel}
+              className="min-w-0 truncate text-white/55"
+            />
+          ) : !song.isCurrent && song.requestedBy ? (
             <QueueText
               text={`${song.requestedBy}点的歌`}
               className="min-w-0 truncate text-netease-muted/65"
             />
-          )}
+          ) : null}
         </div>
       </div>
     </>
@@ -432,15 +657,41 @@ function QueueRow({
     <div className="absolute top-0 left-2 right-2 h-0.5 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.6)]" />
   );
 
+  const rowJellyClass = pulseSeq !== undefined
+    ? `${pulseSeq % 2 === 0 ? ' om-queue-row-jelly-a' : ' om-queue-row-jelly-b'}${isFirstVisualRow ? ' om-queue-row-jelly--top' : ''}`
+    : '';
+
+  const pulseOverlay = pulseSeq !== undefined && (
+    <div
+      key={pulseSeq}
+      ref={pulseOverlayRef}
+      hidden
+      aria-hidden="true"
+      className="om-queue-like-pulse pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-xl"
+    >
+      <div className="om-queue-jelly-surface pointer-events-none absolute inset-0 rounded-xl" />
+      <div className="om-queue-like-ring om-queue-like-ring--local" />
+      <div className="om-queue-like-ring om-queue-like-ring--wave" />
+      <div className="om-queue-like-ring om-queue-like-ring--trail" />
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <span className="om-queue-pulse-center relative inline-flex items-center justify-center">
+          <span className="om-queue-pulse-aura pointer-events-none absolute" />
+          <QueuePulseCenterIcon isLike={isLikePulse} />
+        </span>
+      </div>
+    </div>
+  );
+
   if (memberTier) {
-    const memberInnerClassName = song.isCurrent ? 'bg-netease-red/10' : 'bg-transparent';
+    const memberInnerClassName = song.isCurrent ? 'bg-netease-red/12' : 'bg-transparent';
     return (
-      <div className="relative" {...dropHandlers}>
+      <div ref={rowContainerRef} className={`relative${rowJellyClass}`} {...dropHandlers}>
         {dropIndicator}
+        {pulseOverlay}
         <MemberQueueFrame variant="queue" tier={memberTier} innerClassName={memberInnerClassName}>
           <div
             ref={rowRef}
-            className={`group flex items-center gap-2.5 px-2.5 py-2 transition-colors hover:bg-netease-card/80 ${dragCursor}`}
+            className={`group flex items-center gap-2.5 px-2.5 py-2 transition-[background-color] duration-150 hover:bg-white/[0.055] ${dragCursor}`}
             style={{ minHeight: QUEUE_ROW_HEIGHT }}
             {...dragProps}
           >
@@ -452,18 +703,19 @@ function QueueRow({
   }
 
   return (
-    <div className="relative" {...dropHandlers}>
+    <div ref={rowContainerRef} className={`relative${rowJellyClass}`} {...dropHandlers}>
       {dropIndicator}
+      {pulseOverlay}
       <div
         ref={rowRef}
-        className={`group flex items-center gap-2.5 px-2.5 py-2 transition-colors rounded-xl border ${dragCursor} ${
+        className={`group flex items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-[background-color,border-color] duration-150 ${dragCursor} ${
           song.isCurrent
-            ? 'bg-netease-red/10 border-netease-red/25'
+            ? 'om-queue-row-current'
             : isAdminPriority
-              ? 'bg-sky-400/10 border border-sky-400/20 hover:bg-sky-400/15'
+              ? 'border-sky-400/22 bg-sky-400/[0.11] hover:border-sky-400/32 hover:bg-sky-400/[0.16]'
               : isOwnerPriority
-                ? 'bg-amber-400/10 border border-amber-400/20 hover:bg-amber-400/15'
-                : 'bg-netease-card/35 border-transparent hover:bg-netease-card/80'
+                ? 'border-amber-400/22 bg-amber-400/[0.11] hover:border-amber-400/32 hover:bg-amber-400/[0.16]'
+                : 'border-transparent bg-white/[0.024] hover:border-white/[0.075] hover:bg-white/[0.06]'
         }`}
         style={{ minHeight: QUEUE_ROW_HEIGHT }}
         {...dragProps}
@@ -474,8 +726,9 @@ function QueueRow({
   );
 }
 
-export default memo(QueueRow, (prev, next) => (
+export const areQueueRowPropsEqual = (prev: Props, next: Props) => (
   prev.index === next.index
+  && prev.isFirstVisualRow === next.isFirstVisualRow
   && prev.song.queueId === next.song.queueId
   && prev.song.id === next.song.id
   && prev.song.source === next.song.source
@@ -487,6 +740,9 @@ export default memo(QueueRow, (prev, next) => (
   && prev.song.requestedById === next.song.requestedById
   && prev.song.ownerPriority === next.song.ownerPriority
   && prev.song.priorityBy === next.song.priorityBy
+  && prev.song.blendLabel === next.song.blendLabel
+  && prev.songKey === next.songKey
+  && prev.pureMode === next.pureMode
   && sameStringArray(prev.song.likedByIds, next.song.likedByIds)
   && sameStringArray(prev.song.currentLikedByIds, next.song.currentLikedByIds)
   && sameStringArray(prev.song.dislikedByIds, next.song.dislikedByIds)
@@ -518,4 +774,6 @@ export default memo(QueueRow, (prev, next) => (
   && prev.onDragEnd === next.onDragEnd
   && prev.onToggleFavorite === next.onToggleFavorite
   && prev.onSelectFavoriteCategory === next.onSelectFavoriteCategory
-));
+);
+
+export default memo(QueueRow, areQueueRowPropsEqual);

@@ -598,7 +598,10 @@ export default function RoomImmersiveShell({
                   </button>
                 </QueueTip>
               )}
-              <UpcomingSongNotice />
+              <div className="flex min-h-6 min-w-0 flex-1 items-center sm:relative">
+                <UpcomingSongNotice />
+                <QueueSystemToast />
+              </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
               {queueHeaderActions}
@@ -611,7 +614,6 @@ export default function RoomImmersiveShell({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <QueueSystemToast />
           </div>
           <div className="relative min-h-0 flex-1 overflow-hidden p-2">
             {mountedPanels.queue ? queueContent : null}

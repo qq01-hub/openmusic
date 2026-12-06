@@ -115,6 +115,7 @@ interface Props {
 
 export interface ChatInputBarHandle {
   applyReplyMention: (targetNickname: string) => void;
+  prefillDraft: (text: string) => void;
   focus: () => void;
 }
 
@@ -636,8 +637,13 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
 
   useImperativeHandle(ref, () => ({
     applyReplyMention,
+    prefillDraft: (text: string) => {
+      const editor = inputRef.current;
+      if (editor) editor.textContent = '';
+      insertPlainText(text);
+    },
     focus: () => focusEditor(),
-  }), [applyReplyMention, focusEditor]);
+  }), [applyReplyMention, focusEditor, insertPlainText]);
 
   const renderEmojiTabBar = () => (
     <div className="mb-1.5 flex flex-shrink-0 items-center justify-between px-1">
@@ -755,7 +761,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
 
   return (
     <>
-      <div className="flex-shrink-0 border-t border-netease-border/50 p-2">
+      <div className="room-panel-divider flex-shrink-0 border-t p-2.5">
         {chatMuted && (
           <p className="mb-1.5 text-center text-xs text-amber-400/90">
             {roomMeta.muteAll ? '房主已开启全体禁言' : '你已被禁言，无法发送消息'}
@@ -817,7 +823,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
             </button>
           </div>
         )}
-        <div className="relative flex items-center gap-2" ref={emojiPanelRef}>
+        <div className="om-command-bar relative flex items-center gap-1 rounded-2xl p-1" ref={emojiPanelRef}>
           <input
             ref={imageInputRef}
             type="file"
@@ -838,7 +844,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
               type="button"
               onClick={() => setShowEmoji((value) => !value)}
               disabled={chatMuted}
-              className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl border border-netease-border/50 transition-colors disabled:opacity-40 ${showEmoji ? 'border-netease-red/30 bg-netease-red/15 text-netease-red' : 'bg-netease-dark text-netease-muted hover:bg-white/5 hover:text-white'}`}
+              className={`om-press flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl disabled:opacity-40 ${showEmoji ? 'bg-netease-red/18 text-netease-red' : 'text-white/55 hover:bg-white/[0.08] hover:text-white'}`}
               aria-label="表情贴纸"
             >
               <Smile className="h-4 w-4" />
@@ -850,7 +856,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
                 disabled={chatMuted || uploadingImage || sending}
-                className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl border border-netease-border/50 bg-netease-dark text-netease-muted transition-colors hover:bg-white/5 hover:text-white disabled:opacity-40"
+                className="om-press flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl text-white/55 hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
                 aria-label="发送图片"
               >
                 <ImagePlus className="h-4 w-4" />
@@ -935,7 +941,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
                 ))}
               </div>
             )}
-            {!hasDraft && <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-netease-muted/50">{nickname || '你'}说点什么...</span>}
+            {!hasDraft && <span className="pointer-events-none absolute left-1.5 right-1.5 top-1/2 -translate-y-1/2 truncate text-sm text-white/38">{nickname || '你'}说点什么...</span>}
             <div
               ref={inputRef}
               role="textbox"
@@ -1023,13 +1029,17 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
                 event.preventDefault();
                 void handleSend();
               }}
-              className={`scrollbar-hide h-9 overflow-x-auto overflow-y-hidden whitespace-nowrap rounded-xl border border-netease-border/50 bg-netease-dark px-3 py-1.5 text-sm leading-6 text-white focus:border-netease-red/40 focus:outline-none ${chatMuted ? 'opacity-50 pointer-events-none' : ''}`}
+              className={`scrollbar-hide h-8 overflow-x-auto overflow-y-hidden whitespace-nowrap bg-transparent px-1.5 py-1 text-sm leading-6 text-white focus:outline-none ${chatMuted ? 'opacity-50 pointer-events-none' : ''}`}
             />
           </div>
           <button
             onClick={() => { void handleSend(); }}
             disabled={sending || uploadingImage || (!hasDraft && !pendingImage) || chatMuted}
-            className="rounded-xl bg-netease-red px-3 py-1.5 text-white transition-colors hover:bg-netease-red/85 disabled:opacity-40"
+            className={`om-press flex h-8 w-9 flex-shrink-0 items-center justify-center rounded-xl disabled:cursor-not-allowed ${
+              (hasDraft || pendingImage) && !chatMuted
+                ? 'bg-netease-red text-white shadow-[0_4px_14px_rgb(var(--om-accent-rgb)/0.34)] hover:brightness-110 disabled:opacity-55'
+                : 'bg-white/[0.06] text-white/35'
+            }`}
             aria-label={sending || uploadingImage ? sendProgressLabel(sendProgress) || '发送中' : '发送'}
           >
             {sending || uploadingImage ? (

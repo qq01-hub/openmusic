@@ -5,7 +5,7 @@ import { useSignedApiUrl } from '../lib/signedApiUrl';
 import type { Song } from '../types';
 
 interface Props {
-  song: Pick<Song, 'id' | 'source' | 'pic'>;
+  song: Pick<Song, 'id' | 'source' | 'pic'> & Partial<Pick<Song, 'name'>>;
   size?: CoverSize;
   className?: string;
   eager?: boolean;
@@ -41,7 +41,8 @@ export default memo(function SongCover({
   const target = stage === 'proxy' && proxyUrl ? proxyUrl : raw;
   const signed = useSignedApiUrl(target);
   const resolvedSrc = signed || (target && !target.startsWith('/api/media-proxy') ? target : null);
-  const src = stage === 'failed' || !resolvedSrc ? getFallbackCoverUrl() : resolvedSrc;
+  const fallbackSeed = `${song.name || ''}:${song.source || 'netease'}:${song.id}`;
+  const src = stage === 'failed' || !resolvedSrc ? getFallbackCoverUrl(fallbackSeed) : resolvedSrc;
 
   return (
     <img

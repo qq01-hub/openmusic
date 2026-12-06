@@ -1,13 +1,15 @@
 import { memo, useState, useEffect, useCallback, useRef } from 'react';
-import { Flame, Plus, Loader2 } from 'lucide-react';
-import type { SearchResult } from '../types';
+import { Flame, Heart, Plus, Loader2, Sparkles, ThumbsUp } from 'lucide-react';
+import type { RoomHighlightItem, SearchResult } from '../types';
 import { songKey } from '../api/music';
 import { useVirtualListWindow } from '../hooks/useVirtualListWindow';
 import { isHostPageHidden } from '../hooks/useVisualRenderPolicy';
+import { useRoomStore } from '../stores/roomStore';
 import {
   type HotRankSource,
   getNeteaseHotToplist,
   getPlatformHotSongs,
+  getRoomHighlights,
   peekNeteaseHotToplist,
 } from '../api/music/toplist';
 import SongCover from './SongCover';
@@ -26,11 +28,13 @@ interface Props {
 
 const TOPLIST_LIMIT = 200;
 const PLATFORM_LIMIT = 100;
+const HIGHLIGHTS_LIMIT = 40;
 const COMPACT_LIMIT = 30;
 const SOURCE_STORAGE_KEY = 'openmusic:hot-rank-source';
+type HotRankSong = SearchResult & Partial<Pick<RoomHighlightItem, 'favoriteCount' | 'likeCount' | 'playCount'>>;
 type HotRankView = {
   title: string;
-  songs: SearchResult[];
+  songs: HotRankSong[];
   loading: boolean;
   error: string;
 };
@@ -38,7 +42,7 @@ type HotRankView = {
 function readStoredSource(): HotRankSource {
   try {
     const v = localStorage.getItem(SOURCE_STORAGE_KEY);
-    if (v === 'platform' || v === 'netease') return v;
+    if (v === 'platform' || v === 'netease' || v === 'highlights') return v;
   } catch {
     // private mode
   }
@@ -46,10 +50,10 @@ function readStoredSource(): HotRankSource {
 }
 
 function rankClass(rank: number) {
-  if (rank === 1) return 'text-[#ec4141] font-bold';
-  if (rank === 2) return 'text-orange-400/90 font-semibold';
-  if (rank === 3) return 'text-amber-400/80 font-semibold';
-  return 'text-netease-muted/70 font-medium tabular-nums';
+  if (rank === 1) return 'text-amber-300 font-bold tabular-nums drop-shadow-[0_0_8px_rgba(251,191,36,0.35)]';
+  if (rank === 2) return 'text-slate-200/90 font-semibold tabular-nums';
+  if (rank === 3) return 'text-orange-300/85 font-semibold tabular-nums';
+  return 'text-white/36 font-medium tabular-nums';
 }
 
 const ToplistRow = memo(function ToplistRow({
@@ -57,47 +61,69 @@ const ToplistRow = memo(function ToplistRow({
   rank,
   isAdding,
   onAdd,
+  showSignals = false,
 }: {
-  song: SearchResult;
+  song: HotRankSong;
   rank: number;
   isAdding: boolean;
   onAdd: (song: SearchResult) => void;
+  showSignals?: boolean;
 }) {
+  const favCount = Number(song.favoriteCount) || 0;
+  const likeCount = Number(song.likeCount) || 0;
   return (
     <Tooltip content="双击点歌">
       <div
-        className="group flex items-center gap-2 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-white/[0.04]"
+        className="group flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition-[background-color] duration-150 hover:bg-white/[0.06]"
         onDoubleClick={() => onAdd(song)}
       >
-      <span className={`w-4 flex-shrink-0 text-center text-[10px] leading-none ${rankClass(rank)}`}>
+      <span className={`w-5 flex-shrink-0 text-center text-[11px] leading-none ${rankClass(rank)}`}>
         {rank}
       </span>
       <SongCover
         song={song}
         size="thumb"
         lazy={false}
-        className="h-9 w-9 flex-shrink-0 rounded-md object-cover bg-netease-card"
+        className="h-9 w-9 flex-shrink-0 rounded-lg bg-netease-card object-cover ring-1 ring-white/[0.08]"
       />
       <div className="min-w-0 flex-1 self-stretch flex flex-col justify-center gap-0.5">
         <TruncateTip
           text={song.name}
           as="p"
-          className="min-w-0 truncate text-sm leading-5 text-white/92"
+          className="min-w-0 truncate text-sm font-medium leading-5 text-white/92"
         />
-        <TruncateTip
-          text={song.artist}
-          as="p"
-          className="min-w-0 truncate text-[11px] leading-4 text-netease-muted"
-        />
+        <div className="flex items-center gap-1.5 min-w-0">
+          <TruncateTip
+            text={song.artist}
+            as="p"
+            className="min-w-0 flex-1 truncate text-[11px] leading-4 text-netease-muted"
+          />
+          {showSignals && (favCount > 0 || likeCount > 0) && (
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[10px] leading-4 tabular-nums text-white/45">
+              {favCount > 0 && (
+                <span className="inline-flex items-center gap-0.5">
+                  <Heart className="h-2.5 w-2.5 fill-current text-netease-red/75" />
+                  {favCount}
+                </span>
+              )}
+              {likeCount > 0 && (
+                <span className="inline-flex items-center gap-0.5">
+                  <ThumbsUp className="h-2.5 w-2.5 text-white/45" />
+                  {likeCount}
+                </span>
+              )}
+            </span>
+          )}
+        </div>
       </div>
       <button
         type="button"
         onClick={() => onAdd(song)}
         disabled={isAdding}
-        className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md transition-colors hover:bg-netease-red/15 hover:text-netease-red disabled:opacity-50 ${
+        className={`om-press flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full disabled:opacity-50 ${
           isAdding
-            ? 'text-netease-red opacity-100'
-            : 'text-netease-muted opacity-100 sm:opacity-0 sm:group-hover:opacity-100'
+            ? 'bg-netease-red/20 text-netease-red opacity-100'
+            : 'bg-white/[0.07] text-white/70 opacity-100 hover:bg-netease-red hover:text-white sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
         }`}
         aria-label="点歌"
       >
@@ -128,9 +154,9 @@ const CompactToplistCard = memo(function CompactToplistCard({
       type="button"
       onClick={() => onAdd(song)}
       disabled={isAdding}
-      className="group flex w-[4.25rem] flex-shrink-0 flex-col text-left disabled:opacity-50"
+      className="om-press-sm group flex w-[4.25rem] flex-shrink-0 flex-col text-left disabled:opacity-50"
     >
-      <div className="relative aspect-square overflow-hidden rounded-lg bg-netease-card">
+      <div className="relative aspect-square overflow-hidden rounded-lg bg-netease-card ring-1 ring-white/[0.08]">
         <SongCover song={song} size="thumb" className="h-full w-full object-cover" />
         <span className={`absolute left-0.5 top-0.5 rounded px-1 text-[9px] font-bold leading-4 ${rankClass(rank)} bg-black/50`}>
           {rank}
@@ -151,19 +177,21 @@ function SourceSwitch({
   source,
   onChange,
   neteaseEnabled,
+  hasRoom,
 }: {
   source: HotRankSource;
   onChange: (next: HotRankSource) => void;
   neteaseEnabled: boolean;
+  hasRoom: boolean;
 }) {
   const btn = (id: HotRankSource, label: string) => (
     <button
       type="button"
       onClick={() => onChange(id)}
-      className={`rounded-md px-2 py-0.5 text-[11px] leading-4 transition-colors ${
+      className={`om-press-sm rounded-full px-2 py-0.5 text-[11px] font-medium leading-4 ${
         source === id
-          ? 'bg-white/12 text-white'
-          : 'text-netease-muted hover:text-white/80'
+          ? 'bg-white/[0.15] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_2px_6px_rgba(0,0,0,0.22)]'
+          : 'text-white/55 hover:text-white/90'
       }`}
       aria-pressed={source === id}
     >
@@ -173,12 +201,13 @@ function SourceSwitch({
 
   return (
     <div
-      className="flex flex-shrink-0 items-center gap-0.5 rounded-lg bg-black/20 p-0.5"
+      className="flex flex-shrink-0 items-center gap-0.5 rounded-full bg-white/[0.055] p-0.5"
       role="group"
       aria-label="热榜数据源"
     >
-      {neteaseEnabled && btn('netease', '网易热榜')}
-      {btn('platform', '平台热榜')}
+      {neteaseEnabled && btn('netease', '网易')}
+      {btn('platform', '平台')}
+      {hasRoom && btn('highlights', '本房精选')}
     </div>
   );
 }
@@ -191,7 +220,12 @@ export default memo(function HotSongPanel({
   compactLimit = COMPACT_LIMIT,
   neteaseEnabled = true,
 }: Props) {
-  const [source, setSource] = useState<HotRankSource>(() => neteaseEnabled ? readStoredSource() : 'platform');
+  const roomId = useRoomStore((s) => s.room?.id || '');
+  const [source, setSource] = useState<HotRankSource>(() => {
+    const stored = readStoredSource();
+    if (!neteaseEnabled && stored === 'netease') return 'platform';
+    return stored;
+  });
   const cached = source === 'netease' ? peekNeteaseHotToplist(TOPLIST_LIMIT) : null;
   const [views, setViews] = useState<Record<HotRankSource, HotRankView>>(() => ({
     netease: {
@@ -202,6 +236,12 @@ export default memo(function HotSongPanel({
     },
     platform: {
       title: '平台热榜',
+      songs: [],
+      loading: false,
+      error: '',
+    },
+    highlights: {
+      title: '本房精选',
       songs: [],
       loading: false,
       error: '',
@@ -223,7 +263,8 @@ export default memo(function HotSongPanel({
 
   useEffect(() => {
     if (!neteaseEnabled && source === 'netease') setSource('platform');
-  }, [neteaseEnabled, source]);
+    if (!roomId && source === 'highlights') setSource(neteaseEnabled ? 'netease' : 'platform');
+  }, [neteaseEnabled, roomId, source]);
 
   const handleSourceChange = useCallback((next: HotRankSource) => {
     setSource(next);
@@ -274,6 +315,33 @@ export default memo(function HotSongPanel({
         return;
       }
 
+      if (source === 'highlights') {
+        if (!roomId) return;
+        if (!silent) {
+          setViews((prev) => ({
+            ...prev,
+            highlights: { ...prev.highlights, loading: true, error: '', title: '本房精选' },
+          }));
+        }
+        try {
+          const data = await getRoomHighlights(roomId, HIGHLIGHTS_LIMIT);
+          if (cancelled) return;
+          setViews((prev) => ({
+            ...prev,
+            highlights: { title: '本房精选', songs: data, error: '', loading: false },
+          }));
+        } catch (err: unknown) {
+          if (cancelled) return;
+          if (!silent) {
+            setViews((prev) => ({
+              ...prev,
+              highlights: { ...prev.highlights, error: err instanceof Error ? err.message : '加载失败', loading: false },
+            }));
+          }
+        }
+        return;
+      }
+
       if (!silent) {
         setViews((prev) => ({
           ...prev,
@@ -312,9 +380,9 @@ export default memo(function HotSongPanel({
 
     void load();
 
-    // 平台热榜定时刷新；网易按日缓存，无需轮询
+    // 平台热榜与本房精选定时刷新；网易按日缓存，无需轮询
     let timer: number | undefined;
-    if (source === 'platform') {
+    if (source === 'platform' || source === 'highlights') {
       timer = window.setInterval(() => {
         if (isHostPageHidden()) return;
         void load(true);
@@ -325,12 +393,16 @@ export default memo(function HotSongPanel({
       cancelled = true;
       if (timer) window.clearInterval(timer);
     };
-  }, [source, neteaseEnabled]);
+  }, [source, neteaseEnabled, roomId]);
 
   const renderBody = (viewSource: HotRankSource) => {
     const view = views[viewSource];
     const displaySongs = compact ? view.songs.slice(0, compactLimit) : view.songs;
-    const emptyHint = viewSource === 'platform' ? '暂无平台热榜，播完点歌会出现在这里' : '暂无热榜歌曲';
+    const emptyHint = viewSource === 'highlights'
+      ? '本房精选自动沉淀中，完播、点赞或收藏的歌会出现在这里'
+      : viewSource === 'platform'
+        ? '暂无平台热榜，播完点歌会出现在这里'
+        : '暂无热榜歌曲';
 
     if (view.loading && view.songs.length === 0) {
       return compact ? (
@@ -384,17 +456,21 @@ export default memo(function HotSongPanel({
         {visibleSongs.map((song, idx) => {
           const rank = startIndex + idx + 1;
           const key = songKey(song);
-          return <ToplistRow key={key} song={song} rank={rank} isAdding={addingId === key} onAdd={handleRowAdd} />;
+          return <ToplistRow key={key} song={song} rank={rank} isAdding={addingId === key} onAdd={handleRowAdd} showSignals={viewSource === 'highlights'} />;
         })}
       </div>
     );
   };
 
   const header = (
-    <div className="flex flex-shrink-0 items-center gap-1.5 px-3 py-2">
-      <Flame className="h-3.5 w-3.5 flex-shrink-0 text-orange-400/90" />
-      <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-white">{currentView.title}</h2>
-      <SourceSwitch source={source} onChange={handleSourceChange} neteaseEnabled={neteaseEnabled} />
+    <div className="flex flex-shrink-0 items-center gap-1.5 px-3.5 py-2.5">
+      {source === 'highlights' ? (
+        <Sparkles className="h-3.5 w-3.5 flex-shrink-0 text-white/75" />
+      ) : (
+        <Flame className="h-3.5 w-3.5 flex-shrink-0 text-orange-400/90" />
+      )}
+      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight text-white/95">{currentView.title}</h2>
+      <SourceSwitch source={source} onChange={handleSourceChange} neteaseEnabled={neteaseEnabled} hasRoom={Boolean(roomId)} />
     </div>
   );
 
@@ -419,7 +495,10 @@ export default memo(function HotSongPanel({
     >
       <div className="room-panel-divider border-b">{header}</div>
 
-      <div ref={scrollBodyRef} className="room-modal-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 py-1">
+      <div
+        ref={scrollBodyRef}
+        className="room-modal-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-3 pt-1 [-webkit-mask-image:linear-gradient(180deg,#000_0%,#000_calc(100%-22px),transparent_100%)] [mask-image:linear-gradient(180deg,#000_0%,#000_calc(100%-22px),transparent_100%)]"
+      >
         {renderBody(source)}
       </div>
     </div>

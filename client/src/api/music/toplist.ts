@@ -1,7 +1,7 @@
-import type { HotSongItem, SearchResult } from '../../types';
+import type { HotSongItem, RoomHighlightItem, SearchResult } from '../../types';
 import { fetchWithTimeout } from '../http';
 
-export type HotRankSource = 'netease' | 'platform';
+export type HotRankSource = 'netease' | 'platform' | 'highlights';
 
 export interface NeteaseToplistResult {
   id: string;
@@ -35,6 +35,47 @@ export async function getPlatformHotSongs(limit = 30): Promise<HotSongItem[]> {
   });
 
   platformHotInflight.set(limit, promise);
+  return promise;
+}
+
+const ROOM_HIGHLIGHTS_CACHE_TTL_MS = 20_000;
+const roomHighlightsCache = new Map<string, { data: RoomHighlightItem[]; expires: number }>();
+const roomHighlightsInflight = new Map<string, Promise<RoomHighlightItem[]>>();
+
+export function invalidateRoomHighlightsCache(roomId: string): void {
+  const rid = String(roomId || '').trim().toUpperCase();
+  if (!rid) return;
+  for (const key of roomHighlightsCache.keys()) {
+    if (key.startsWith(`${rid}:`)) roomHighlightsCache.delete(key);
+  }
+}
+
+export async function getRoomHighlights(roomId: string, limit = 30): Promise<RoomHighlightItem[]> {
+  const rid = String(roomId || '').trim().toUpperCase();
+  if (!rid) return [];
+  const cacheKey = `${rid}:${limit}`;
+  const now = Date.now();
+  const cached = roomHighlightsCache.get(cacheKey);
+  if (cached && cached.expires > now) return cached.data;
+
+  const inflight = roomHighlightsInflight.get(cacheKey);
+  if (inflight) return inflight;
+
+  const promise = (async () => {
+    const res = await fetchWithTimeout(`/api/rooms/${encodeURIComponent(rid)}/highlights?limit=${limit}`);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error((data as { error?: string }).error || '获取本房精选失败');
+    }
+    const data: RoomHighlightItem[] = await res.json();
+    const list = Array.isArray(data) ? data : [];
+    roomHighlightsCache.set(cacheKey, { data: list, expires: Date.now() + ROOM_HIGHLIGHTS_CACHE_TTL_MS });
+    return list;
+  })().finally(() => {
+    roomHighlightsInflight.delete(cacheKey);
+  });
+
+  roomHighlightsInflight.set(cacheKey, promise);
   return promise;
 }
 
