@@ -20,7 +20,12 @@ import {
 } from './roomAudioPriority';
 import { useAudioStore } from '../stores/audioStore';
 import { useRoomStore } from '../stores/roomStore';
-import { applyIndependentAudioVolume, getSharedAudio } from './audioElement';
+import {
+  applyIndependentAudioLoudness,
+  applyIndependentAudioVolume,
+  getSharedAudio,
+  resetIndependentAudioLoudness,
+} from './audioElement';
 import { getAudioController } from './audioController';
 import type { LyricLine } from '../types';
 import { getUserPlaybackQuality } from '../api/music/quality';
@@ -239,6 +244,7 @@ export function stopChatCardPlayback(options: { resumeRoom?: boolean } = {}) {
   if (cardAudio) {
     if (activeState.cardKey) rememberProgress(activeState.cardKey, cardAudio.currentTime);
     cardAudio.pause();
+    resetIndependentAudioLoudness(cardAudio);
     releaseSongAudioSource(cardAudio);
     cardAudio.removeAttribute('src');
     cardAudio.load();
@@ -370,7 +376,7 @@ export async function toggleChatCardPlayback(song: ChatCardSong, messageId: stri
     if (!stillCurrent()) return;
 
     setSongAudioSource(audio, url, cachedAudio, cacheKey, recoverLocal);
-    applyChatCardVolume(useAudioStore.getState().volume);
+    applyIndependentAudioLoudness(audio, resolved.loudness);
     if (startAt > 0) {
       // 元数据就绪后才能准确 seek，否则浏览器会忽略
       await waitForCardMetadata(audio, abort.signal);

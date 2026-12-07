@@ -51,10 +51,12 @@ export default function FavoriteCategorySelect({
     if (!button) return;
     const rect = button.getBoundingClientRect();
     const menuHeight = Math.min(options.length * 32 + 8, 280);
+    const minWidth = Math.max(rect.width, 128);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - minWidth - 8));
     const top = rect.bottom + menuHeight <= window.innerHeight - 8
       ? rect.bottom + 4
       : Math.max(8, rect.top - menuHeight - 4);
-    setMenuStyle({ left: rect.left, top, minWidth: Math.max(rect.width, 128) });
+    setMenuStyle({ left, top, minWidth });
   }, [options.length]);
 
   useLayoutEffect(() => {
@@ -123,20 +125,23 @@ export default function FavoriteCategorySelect({
   );
 
   return (
-    <div ref={rootRef} className="relative max-w-[11rem]">
+    <div ref={rootRef} className="relative max-w-[5.25rem] sm:max-w-[7.25rem]">
       <button
         ref={buttonRef}
         type="button"
         disabled={disabled}
-        onClick={() => setOpen((current) => !current)}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen((current) => !current);
+        }}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={listboxId}
         aria-label={`为 ${songName} 选择收藏分类`}
-        className="flex w-full items-center justify-between gap-1 rounded-md border border-netease-border bg-netease-dark px-1.5 py-1 text-left text-[11px] text-netease-muted transition-colors hover:border-netease-red/50 hover:text-white focus:border-netease-red/50 focus:outline-none disabled:opacity-50"
+        className="flex w-full items-center justify-between gap-0.5 rounded-md border border-netease-border bg-netease-dark px-1.5 py-0.5 text-left text-[11px] text-netease-muted transition-colors hover:border-netease-red/50 hover:text-white focus:border-netease-red/50 focus:outline-none disabled:opacity-50 sm:gap-1 sm:px-2 sm:py-1"
       >
         <span className="truncate">{selectedLabel}</span>
-        <ChevronDown className={`h-3.5 w-3.5 flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown className={`h-3 w-3 flex-shrink-0 transition-transform sm:h-3.5 sm:w-3.5 ${open ? 'rotate-180' : ''}`} />
       </button>
       {menu}
     </div>

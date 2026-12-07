@@ -26,7 +26,7 @@ interface Props {
   onBind: (payload: {
     sessionId: string;
     shared?: boolean;
-  }) => Promise<{ success: boolean; error?: string; code?: string; shareIntercepted?: boolean; message?: string }>;
+  }) => Promise<{ success: boolean; error?: string; code?: string; shareIntercepted?: boolean; message?: string; account?: RoomMusicAccount }>;
   onRefresh: () => Promise<{ success: boolean; error?: string; data?: RoomMusicAccounts }>;
   onSetShared: (platform: Platform, shared: boolean) => Promise<{ success: boolean; error?: string; code?: string; alreadyShared?: boolean }>;
   onUnbind: (platform: Platform) => Promise<{ success: boolean; error?: string }>;
@@ -260,7 +260,7 @@ function PlatformCard({
                   : 'bg-amber-400/15 text-amber-300'
               }`}
             >
-              {account.hasSvip ? '支持 SVIP' : account.hasVip ? '支持 VIP' : '仅漫游'}
+              {account.hasSvip ? '支持 SVIP' : account.hasVip ? '支持 VIP' : (platform === 'tencent' ? '仅歌单' : '仅漫游/歌单')}
             </span>
           </div>
         ) : (
@@ -319,6 +319,10 @@ function PlatformCard({
               disabled={busy}
               onChange={onToggleShared}
             />
+          ) : sharedMembershipEnabled && account.isValid !== false ? (
+            <p className="rounded-lg border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] text-white/50">
+              当前账号暂无 VIP，不支持全站共享，仅限本房个人歌单与使用
+            </p>
           ) : null}
 
           {onOpenLibrary && account.isValid !== false && (
@@ -517,7 +521,7 @@ export default function RoomMusicAccountPanel({
           secondVerifySubmittedRef.current = false;
           return;
         }
-        if (res.shareIntercepted) {
+        if (res.shareIntercepted || (res.account && !res.account.hasVip)) {
           setWantShared((current) => ({ ...current, [platform]: false }));
         }
         setSession(null);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  bindRoomMusicAccount,
   buildAlreadySharedNotice,
   buildSharedContributionsFromCookies,
   findExistingSharedCookie,
@@ -546,4 +547,49 @@ test('房名注入防护：房名含提供人关键字或其它房间号时不�
 
   // QQ p_uin 前导零归一化
   assert.equal(resolveNormalizedAccountUid('tencent', { userId: '', uid: 0 }, 'p_uin=o000123456; skey=xx'), '123456');
+});
+
+test('房间绑定非 VIP 账号：QQ/网易/酷狗/汽水四平台均允许本房私有绑定并禁止共享', async () => {
+  const unbindCalls = [];
+  for (const platform of ['tencent', 'netease', 'kugou', 'qishui']) {
+    const result = await bindRoomMusicAccount(
+      {
+        roomId: 'RM9999',
+        platform,
+        cookie: platform === 'kugou' ? 'token=t1; userid=90001; KUGOU_API_PLATFORM=lite' : 'uin=o123456; qqmusic_key=k1',
+        shared: true,
+      },
+      {
+        validate: async (plat) => ({
+          ok: true,
+          data: {
+            valid: true,
+            hasVip: false,
+            hasSvip: false,
+            kugouPlatform: plat === 'kugou' ? 'lite' : '',
+            userInfo: {
+              userId: plat === 'tencent' ? 'o123456' : '90001',
+              nickname: `${plat}普通用户`,
+              isVip: false,
+              canPlayVip: false,
+              vipType: 0,
+            },
+          },
+        }),
+        unbind: async (roomId, plat) => {
+          unbindCalls.push(`${roomId}:${plat}`);
+          return { ok: true };
+        },
+      },
+    );
+    assert.equal(result.ok, true, `${platform} 非 VIP 应允许本房绑定`);
+    assert.equal(result.localOnly, true);
+    assert.equal(result.data?.hasVip, false);
+    assert.equal(result.data?.shared, false);
+    assert.match(String(result.message || ''), /不支持共享/);
+    if (platform === 'tencent') {
+      assert.match(String(result.message || ''), /个人歌单/);
+    }
+  }
+  assert.deepEqual(unbindCalls, ['RM9999:tencent', 'RM9999:netease', 'RM9999:kugou', 'RM9999:qishui']);
 });

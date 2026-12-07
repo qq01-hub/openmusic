@@ -430,6 +430,11 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
     markGuideFeatureUsed(kind === 'create' ? 'home-create' : 'home-join');
   };
 
+  const openContributionModal = useCallback(async () => {
+    if (!await requireHomeAccount()) return;
+    setContributionOpen(true);
+  }, [requireHomeAccount]);
+
   const roomsFetchSeq = useRef(0);
   const roomsRef = useRef(rooms);
   roomsRef.current = rooms;
@@ -780,12 +785,12 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
               {contributionEnabled && (
                 <>
                   <Tooltip content="把会员能力分享给大家">
-                    <button type="button" onClick={() => setContributionOpen(true)} className={`sm:hidden ${headerIconCls}`} aria-label="共享会员">
+                    <button type="button" onClick={() => void openContributionModal()} className={`sm:hidden ${headerIconCls}`} aria-label="共享会员">
                       <HeartHandshake className="h-4 w-4 text-rose-200" />
                     </button>
                   </Tooltip>
                   <Tooltip content="把会员能力分享给大家">
-                    <button type="button" onClick={() => setContributionOpen(true)} className={`hidden sm:inline-flex ${headerPillCls}`} aria-label="共享会员">
+                    <button type="button" onClick={() => void openContributionModal()} className={`hidden sm:inline-flex ${headerPillCls}`} aria-label="共享会员">
                       <HeartHandshake className="h-4 w-4 text-rose-200" />
                       <span>共享会员</span>
                     </button>

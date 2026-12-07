@@ -50,7 +50,7 @@ import {
   syncActualQualityFromCache,
   isTrackSourceError,
   clearTrackSourceError,
-  fetchServiceFallbackUrl,
+  fetchServiceFallbackEntry,
   invalidateTrackUrlCache,
   invalidateUnloadedSongUrlCache,
   isTrackCrossSource,
@@ -307,6 +307,7 @@ interface AudioRuntime {
   intentionalLocalPauseRef: MutableRefObject<boolean>;
   /** 切歌/换源窗口：禁止 pause/ended/MediaSession 自动 play，避免旧曲被 seek 0 后闪播 */
   suppressAutoResumeRef: MutableRefObject<boolean>;
+  currentLoudnessRef: MutableRefObject<{ gain?: number; peak?: number; lra?: number } | undefined>;
   tempRetries: MutableRefObject<number>;
   lowestFallbackAttempted: MutableRefObject<boolean>;
   successRecordedTrackKey: MutableRefObject<string | null>;
@@ -835,13 +836,14 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
 
         if (action === 'downgrade_quality') {
           invalidateTrackUrlCache(song);
-          const fallbackUrl = await fetchServiceFallbackUrl(song, { lockGlobalLowest: false });
+          const fallbackEntry = await fetchServiceFallbackEntry(song, { lockGlobalLowest: false });
           const liveNow = useRoomStore.getState().room;
           if (!liveNow?.current || liveNow.current.queueId !== targetQueueId || !liveNow.isPlaying) return;
-          if (fallbackUrl) {
-            const routedUrl = (isProxied && !isProxiedMediaUrl(fallbackUrl) && !isSameOriginMediaUrl(fallbackUrl))
-              ? toProxiedMediaUrl(fallbackUrl)
-              : fallbackUrl;
+          if (fallbackEntry?.url) {
+            currentLoudnessRef.current = fallbackEntry.loudness;
+            const routedUrl = (isProxied && !isProxiedMediaUrl(fallbackEntry.url) && !isSameOriginMediaUrl(fallbackEntry.url))
+              ? toProxiedMediaUrl(fallbackEntry.url)
+              : fallbackEntry.url;
             const signedFallback = (await resolveSignedApiUrl(routedUrl)) || routedUrl;
             await applyUrlOnAudio(signedFallback, true);
             const nextLabel = useAudioStore.getState().actualQualityByTrack[trackKeyOf(song)];
@@ -985,6 +987,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       skippingRef,
       intentionalLocalPauseRef,
       suppressAutoResumeRef,
+      currentLoudnessRef,
       tempRetries,
       lowestFallbackAttempted,
       successRecordedTrackKey,
@@ -1216,9 +1219,9 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           const isCodecUnsupported = audio.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
           runtime.lowestFallbackAttempted.current = true;
           const beforeLocked = isPlaybackQualityLockedToLowest();
-          void fetchServiceFallbackUrl(song, { lockGlobalLowest: !isCodecUnsupported }).then(async (fallbackUrl) => {
+          void fetchServiceFallbackEntry(song, { lockGlobalLowest: !isCodecUnsupported }).then(async (fallbackEntry) => {
             if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
-            if (fallbackUrl) {
+            if (fallbackEntry?.url) {
               if (!isCodecUnsupported) {
                 const qualityDowngraded = ensureLowestQualityForLocalRecovery(song)
                   || (!beforeLocked && isPlaybackQualityLockedToLowest());
@@ -1230,7 +1233,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
               }
               let freshFallback: string;
               try {
-                freshFallback = (await resolveSignedApiUrl(fallbackUrl)) || fallbackUrl;
+                freshFallback = (await resolveSignedApiUrl(fallbackEntry.url)) || fallbackEntry.url;
               } catch (error) {
                 if (isAuthPlaybackError(error) || isSessionBootstrapLoginRequired()) {
                   controller.audio.pause();
@@ -1243,6 +1246,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
                 if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
                 const a = controller.audio;
                 runtime.suppressAutoResumeRef.current = true;
+                runtime.currentLoudnessRef.current = fallbackEntry.loudness;
+                applyTrackLoudness(fallbackEntry.loudness);
                 a.pause();
                 // 直接换 src，勿对旧媒体 seek 0（否则可能闪播旧源开头）
                 a.src = freshFallback;
@@ -1662,14 +1667,19 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
             }
             if (localResult.status === 'source-unavailable') {
               invalidateTrackUrlCache(current);
-              const fallbackUrl = await fetchServiceFallbackUrl(current);
-              if (!fallbackUrl) throw new SourceUnavailableError('no url');
-              playbackUrl = (await resolveSignedApiUrl(fallbackUrl)) || fallbackUrl;
+              const fallbackEntry = await fetchServiceFallbackEntry(current);
+              if (!fallbackEntry?.url) throw new SourceUnavailableError('no url');
+              playbackUrl = (await resolveSignedApiUrl(fallbackEntry.url)) || fallbackEntry.url;
               resolvedMeta = {
                 ...resolvedMeta,
                 url: playbackUrl,
+                qualityLabel: fallbackEntry.qualityLabel ?? resolvedMeta.qualityLabel,
+                loudness: fallbackEntry.loudness,
+                duration: fallbackEntry.duration ?? resolvedMeta.duration,
                 crossSource: true,
-                crossSourceFrom: getCachedUrlCrossSourceFrom(current) || getTrackCrossSourceFrom(current),
+                crossSourceFrom: fallbackEntry.crossSourceFrom
+                  || getCachedUrlCrossSourceFrom(current)
+                  || getTrackCrossSourceFrom(current),
               };
             } else if (localResult.status !== 'ok') {
               throw new Error('汽水解密失败，请刷新重试');

@@ -17,7 +17,7 @@ export default function Toast({
   type = 'success',
   onClose,
   duration = 3000,
-  offsetClassName = 'top-[max(0.75rem,env(safe-area-inset-top))]',
+  offsetClassName = 'top-[max(0.75rem,var(--om-safe-top,env(safe-area-inset-top,0px)))]',
 }: Props) {
   const timerRef = useRef<ReturnType<typeof setTimeout>>();
   const exitTimerRef = useRef<ReturnType<typeof setTimeout>>();

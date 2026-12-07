@@ -473,8 +473,7 @@ async function deleteRoomRecordsFromList(cookies, roomId, platform, preferredBas
  * 扫码成功后绑定：
  * - VIP 共享 → 先校验 Meting 共享池（拦截同号重复与首页/房间互斥），通过后替换本房旧记录并写入 Meting
  * - VIP 不共享 → 仅存 OpenMusic 房间私有凭证，并清理该房旧共享记录
- * - 无 VIP 网易/酷狗/汽水 → 不上传 Meting，仅保留房间私有漫游凭证
- * - 无 VIP QQ → 拒绝（无漫游用途）
+ * - 无 VIP 四平台 → 不上传 Meting，不支持共享，仅保留房间私有凭证（用于个人歌单与支持的漫游）
  */
 export async function bindRoomMusicAccount({
   roomId,
@@ -485,12 +484,15 @@ export async function bindRoomMusicAccount({
   providerName = '',
   kugouPlatform = '',
   strictShareCheck = false,
-}) {
+}, {
+  validate = validateMusicCookie,
+  unbind = unbindRoomMusicAccount,
+} = {}) {
   if (!isMusicAccountPlatform(platform)) {
     return { ok: false, error: '不支持的音源平台' };
   }
   const plat = platform;
-  const validation = await validateMusicCookie(plat, cookie, { kugouPlatform });
+  const validation = await validate(plat, cookie, { kugouPlatform });
   if (!validation.ok) return validation;
   if (!validation.data.valid) {
     return { ok: false, error: validation.data.error || '账号验证失败' };
@@ -504,13 +506,8 @@ export async function bindRoomMusicAccount({
   const normalizedCookie = ensureKugouCookiePlatform(plat, cookie, resolvedKugouPlatform);
 
   if (!hasVip) {
-    if (plat === 'tencent') {
-      return {
-        ok: false,
-        error: '账号无vip权限，要不先去开个会员？嘻嘻~',
-      };
-    }
-    // 无 VIP 网易/酷狗/汽水：不上传 Meting，仅保留房间私有漫游凭证。
+    // 无 VIP 四平台均允许房间私有绑定（不上传 Meting，不支持共享），同时清理该房可能残留的旧共享记录。
+    await unbind(roomId, plat);
     return {
       ok: true,
       localOnly: true,
@@ -526,13 +523,15 @@ export async function bindRoomMusicAccount({
         },
         { hasVip: false, cookie: normalizedCookie, kugouPlatform: resolvedKugouPlatform },
       ),
-      message: '账号无vip权限，仅作用在漫游',
+      message: plat === 'tencent'
+        ? '账号暂无 VIP，已仅在本房保存，可浏览个人歌单（不支持共享）'
+        : '账号暂无 VIP，已仅在本房保存，可用于个人歌单与漫游（不支持共享）',
     };
   }
 
   if (!shared) {
     // 未共享账号不写入 Meting，并清理该房间在共享池中的账号记录。
-    await unbindRoomMusicAccount(roomId, plat);
+    await unbind(roomId, plat);
     return {
       ok: true,
       localOnly: true,

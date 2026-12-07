@@ -6732,7 +6732,7 @@ io.on('connection', (socket) => {
     }
     const current = room.musicAccounts?.[plat];
     if (current && !current.hasVip) {
-      callback?.({ success: false, error: '这个账号目前是漫游专用，不能加入共享池；留在当前房间里听歌还是可以的哦～' });
+      callback?.({ success: false, error: '该账号暂无 VIP 权限，仅限本房个人使用，不支持加入共享池哦～' });
       return;
     }
     const credential = getRoomMusicAccountCookie(roomId, plat);

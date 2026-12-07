@@ -126,19 +126,21 @@ function SongResultRow({
   }, [onChangeFavoriteCategory, song]);
 
   const canCancelInQueue = Boolean(inQueue && onRemove && !cancelDisabledReason);
+  const hasFavoriteCategory = Boolean(favoriteCategories && onChangeFavoriteCategory);
+  const mobileCompactBtn = hasFavoriteCategory ? 'h-6 w-6 sm:h-7 sm:w-7' : 'h-7 w-7';
 
   return (
     <div
-      className={`om-result-row group flex ${previewActive ? 'flex-wrap sm:flex-nowrap' : ''} cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-2 sm:gap-2.5 sm:px-3 sm:py-2.5 ${
+      className={`om-result-row group flex ${previewActive || hasFavoriteCategory ? 'flex-wrap sm:flex-nowrap' : ''} cursor-pointer items-center ${hasFavoriteCategory ? 'gap-x-2 gap-y-1.5 px-2 py-2 sm:gap-2.5 sm:px-3 sm:py-2.5' : 'gap-1.5 px-2.5 py-2 sm:gap-2.5 sm:px-3 sm:py-2.5'} rounded-xl ${
         glassRow ? immersiveGlassListRow : 'hover:bg-white/[0.06] active:bg-white/[0.08]'
       } ${rowFlashing ? 'om-row-added-flash' : ''}`}
       onDoubleClick={() => { if (!inQueue && addingId !== key) handleAdd(); }}
     >
-      <div className="relative h-11 w-11 flex-shrink-0">
+      <div className={`relative flex-shrink-0 ${hasFavoriteCategory ? 'h-10 w-10 sm:h-11 sm:w-11' : 'h-11 w-11'}`}>
         <SongCover
           song={song}
           lazy={false}
-          className={`h-11 w-11 rounded-lg bg-white/[0.06] object-cover ring-1 ${previewPlaying ? 'ring-netease-red/60' : 'ring-white/[0.08]'}`}
+          className={`${hasFavoriteCategory ? 'h-10 w-10 sm:h-11 sm:w-11' : 'h-11 w-11'} rounded-lg bg-white/[0.06] object-cover ring-1 ${previewPlaying ? 'ring-netease-red/60' : 'ring-white/[0.08]'}`}
         />
         {previewPlaying && (
           <span
@@ -171,103 +173,110 @@ function SongResultRow({
 
       <SongRowBadges song={song} status={{ inQueue, played }} />
 
-      <FavoriteButton
-        song={song}
-        favorited={favorited}
-        onToggle={onToggleFavorite}
-        showOnHover={!alwaysShowActions}
-        className="h-7 w-7 text-white/50 hover:bg-rose-400/12 hover:text-rose-300"
-        iconClassName="h-3.5 w-3.5"
-        onToggleResult={onFavoriteChange || onUnfavoriteSong ? handleToggleResult : undefined}
-      />
-
-      {favoriteCategories && onChangeFavoriteCategory && (
-        <FavoriteCategorySelect
-          value={favoriteCategory || ''}
-          categories={favoriteCategories}
-          songName={song.name}
-          onChange={handleCategoryChange}
-          disabled={updatingFavoriteCategory}
-        />
-      )}
-
-      {extraActions}
-
-      {onArtistClick && (
-        <Tooltip content={`搜 ${song.artist}`}>
-          <button
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              onArtistClick(song.artist);
-            }}
-            className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-white/50 transition-colors hover:bg-white/[0.1] hover:text-white ${secondaryVisibility}`}
-            aria-label={`查找 ${song.artist} 的其他歌曲`}
-          >
-            <UserRound className="h-3.5 w-3.5" />
-          </button>
-        </Tooltip>
-      )}
-
-      <Tooltip content="分享">
-        <button
-          type="button"
-          onClick={handleShare}
-          className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-white/50 transition-colors hover:bg-sky-400/12 hover:text-sky-300 ${secondaryVisibility}`}
-          aria-label="分享到聊天"
-        >
-          <Share2 className="h-3.5 w-3.5" />
-        </button>
-      </Tooltip>
-
       <div
-        className={previewActive ? 'order-last flex w-full flex-shrink-0 items-center gap-2 sm:order-none sm:w-36' : 'flex-shrink-0'}
-        onClick={(event) => event.stopPropagation()}
+        className={hasFavoriteCategory ? 'order-last flex w-full items-center gap-1.5 pl-12 sm:order-none sm:contents' : 'contents'}
         onDoubleClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => event.stopPropagation()}
       >
-        <Tooltip content={previewPlaying ? '暂停试听' : '试听'}>
+        <FavoriteButton
+          song={song}
+          favorited={favorited}
+          onToggle={onToggleFavorite}
+          showOnHover={!alwaysShowActions}
+          className={`${mobileCompactBtn} text-white/50 hover:bg-rose-400/12 hover:text-rose-300`}
+          iconClassName="h-3.5 w-3.5"
+          onToggleResult={onFavoriteChange || onUnfavoriteSong ? handleToggleResult : undefined}
+        />
+
+        {favoriteCategories && onChangeFavoriteCategory && (
+          <FavoriteCategorySelect
+            value={favoriteCategory || ''}
+            categories={favoriteCategories}
+            songName={song.name}
+            onChange={handleCategoryChange}
+            disabled={updatingFavoriteCategory}
+          />
+        )}
+
+        {extraActions}
+
+        {onArtistClick && (
+          <Tooltip content={`搜 ${song.artist}`}>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onArtistClick(song.artist);
+              }}
+              className={`flex ${mobileCompactBtn} flex-shrink-0 items-center justify-center rounded-full text-white/50 transition-colors hover:bg-white/[0.1] hover:text-white ${secondaryVisibility}`}
+              aria-label={`查找 ${song.artist} 的其他歌曲`}
+            >
+              <UserRound className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+        )}
+
+        <Tooltip content="分享">
           <button
             type="button"
-            onClick={handlePreview}
-            disabled={previewLoading}
-            className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
-              previewPlaying || previewLoading
-                ? 'bg-white/[0.14] text-white'
-                : 'text-white/50 hover:bg-white/[0.1] hover:text-white'
-            } ${alwaysShowActions || previewActive || previewLoading ? 'opacity-100' : secondaryVisibility}`}
-            aria-label={previewPlaying ? '暂停试听' : '试听'}
+            onClick={handleShare}
+            className={`flex ${mobileCompactBtn} flex-shrink-0 items-center justify-center rounded-full text-white/50 transition-colors hover:bg-sky-400/12 hover:text-sky-300 ${secondaryVisibility}`}
+            aria-label="分享到聊天"
           >
-            {previewLoading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : previewPlaying ? (
-              <Pause className="h-3.5 w-3.5" />
-            ) : (
-              <Play className="h-3.5 w-3.5" />
-            )}
+            <Share2 className="h-3.5 w-3.5" />
           </button>
         </Tooltip>
-        {previewActive && (
-          <div className="min-w-0 flex-1">
-            <div className="flex justify-between text-[10px] tabular-nums text-netease-muted">
-              <span>{formatDuration(preview.currentTime)}</span>
-              <span>{preview.duration > 0 ? formatDuration(preview.duration) : ''}</span>
+
+        <div
+          className={previewActive
+            ? (hasFavoriteCategory ? 'flex min-w-0 flex-1 items-center gap-2 sm:flex-none sm:w-36' : 'order-last flex w-full flex-shrink-0 items-center gap-2 sm:order-none sm:w-36')
+            : 'flex-shrink-0'}
+          onClick={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <Tooltip content={previewPlaying ? '暂停试听' : '试听'}>
+            <button
+              type="button"
+              onClick={handlePreview}
+              disabled={previewLoading}
+              className={`flex ${mobileCompactBtn} flex-shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
+                previewPlaying || previewLoading
+                  ? 'bg-white/[0.14] text-white'
+                  : 'text-white/50 hover:bg-white/[0.1] hover:text-white'
+              } ${alwaysShowActions || previewActive || previewLoading ? 'opacity-100' : secondaryVisibility}`}
+              aria-label={previewPlaying ? '暂停试听' : '试听'}
+            >
+              {previewLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : previewPlaying ? (
+                <Pause className="h-3.5 w-3.5" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </Tooltip>
+          {previewActive && (
+            <div className="min-w-0 flex-1">
+              <div className="flex justify-between text-[10px] tabular-nums text-netease-muted">
+                <span>{formatDuration(preview.currentTime)}</span>
+                <span>{preview.duration > 0 ? formatDuration(preview.duration) : ''}</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={preview.duration || 1}
+                step={0.1}
+                value={preview.currentTime}
+                disabled={preview.duration <= 0}
+                onChange={(event) => seekSongPreview(Number(event.currentTarget.value), key)}
+                aria-label={`调整 ${song.name} 的试听进度`}
+                aria-valuetext={`${formatDuration(preview.currentTime)} / ${formatDuration(preview.duration)}`}
+                style={{ ['--volume-pct' as string]: `${preview.duration > 0 ? (preview.currentTime / preview.duration) * 100 : 0}%` }}
+                className="volume-range block h-4 w-full cursor-pointer rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60 disabled:cursor-default disabled:opacity-50"
+              />
             </div>
-            <input
-              type="range"
-              min={0}
-              max={preview.duration || 1}
-              step={0.1}
-              value={preview.currentTime}
-              disabled={preview.duration <= 0}
-              onChange={(event) => seekSongPreview(Number(event.currentTarget.value), key)}
-              aria-label={`调整 ${song.name} 的试听进度`}
-              aria-valuetext={`${formatDuration(preview.currentTime)} / ${formatDuration(preview.duration)}`}
-              style={{ ['--volume-pct' as string]: `${preview.duration > 0 ? (preview.currentTime / preview.duration) * 100 : 0}%` }}
-              className="volume-range block h-4 w-full cursor-pointer rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60 disabled:cursor-default disabled:opacity-50"
-            />
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {onAddNext && (

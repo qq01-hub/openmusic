@@ -10,7 +10,7 @@ export const DEFAULT_LOUDNESS_PREAMP_DB = 0;
 const MIN_GAIN_DB = -24;
 const MAX_GAIN_DB = 12;
 const MIN_MULTIPLIER = 0.05;
-const MAX_MULTIPLIER = 4;
+export const MAX_LOUDNESS_MULTIPLIER = 4;
 
 export function parseFiniteLoudnessNumber(value: unknown): number | undefined {
   if (value === null || value === undefined || typeof value === 'boolean' || Array.isArray(value)) {
@@ -39,7 +39,7 @@ export function computeTrackLoudnessMultiplier(
 
   if (rawGain === undefined) {
     if (rawPeak !== undefined && rawPeak > 1) {
-      return Math.min(MAX_MULTIPLIER, Math.max(MIN_MULTIPLIER, 1 / rawPeak));
+      return Math.min(MAX_LOUDNESS_MULTIPLIER, Math.max(MIN_MULTIPLIER, 1 / rawPeak));
     }
     return 1;
   }
@@ -52,5 +52,5 @@ export function computeTrackLoudnessMultiplier(
     ? Math.min(linear, 1 / rawPeak)
     : Math.min(linear, 1);
 
-  return Math.min(MAX_MULTIPLIER, Math.max(MIN_MULTIPLIER, applied));
+  return Math.min(MAX_LOUDNESS_MULTIPLIER, Math.max(MIN_MULTIPLIER, applied));
 }

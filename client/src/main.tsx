@@ -14,6 +14,23 @@ import { installGuideUsageTracking } from './lib/userGuide';
 import { prefetchLoadingQuote } from './lib/loadingQuote';
 import { fetchAccountSession } from './lib/accountAuth';
 
+function syncNativeSafeAreaTop(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const win = window as Window & {
+    flutter_inappwebview?: unknown;
+    __OPENMUSIC_HARMONY_APP__?: boolean;
+  };
+  const hasNativeShell = Object.prototype.hasOwnProperty.call(window, '__OPENMUSIC_NATIVE_BRIDGE_TOKEN__')
+    || Boolean(win.flutter_inappwebview)
+    || win.__OPENMUSIC_HARMONY_APP__ === true;
+  const isAndroid = /\bAndroid\b/i.test(navigator.userAgent || '');
+  const isFullscreen = Boolean(window.matchMedia?.('(display-mode: fullscreen)').matches);
+  document.documentElement.classList.toggle('om-native-safe-top', hasNativeShell || (isAndroid && !isFullscreen));
+}
+
+syncNativeSafeAreaTop();
+window.addEventListener('flutterInAppWebViewPlatformReady', syncNativeSafeAreaTop);
+
 applyStoredRoomThemeColor();
 installLiquidGlassSystem();
 const initialAccountSession = fetchAccountSession().catch(() => undefined);

@@ -3833,7 +3833,7 @@ export default function Room() {
           message={toast.message}
           type={toast.type}
           onClose={closeToast}
-          offsetClassName="top-[max(4.5rem,calc(env(safe-area-inset-top)+4rem))]"
+          offsetClassName="top-[max(4.5rem,calc(var(--om-safe-top,env(safe-area-inset-top,0px))+4rem))]"
         />
       )}
 
@@ -4852,7 +4852,7 @@ export default function Room() {
 
       {favoritesOpen &&
         createPortal(
-          <div className="fixed inset-0 z-[90] flex items-start justify-center px-4 pt-16 pb-6 sm:pt-24 sm:pb-8">
+          <div className="fixed inset-0 z-[90] flex items-start justify-center px-2.5 pt-[calc(var(--om-safe-top,env(safe-area-inset-top,0px))+0.5rem)] pb-3 sm:px-4 sm:pt-16 sm:pb-8">
           <button
             type="button"
             className="absolute inset-0 room-feature-scrim"
@@ -4860,12 +4860,12 @@ export default function Room() {
             aria-label="关闭收藏"
           />
           <div
-            className={`room-modal-panel room-feature-dialog relative z-10 flex max-h-[min(80vh,680px)] sm:max-h-[min(72vh,680px)] w-full max-w-2xl animate-fade-in flex-col overflow-hidden rounded-[22px] shadow-2xl ${
+            className={`room-modal-panel room-feature-dialog relative z-10 flex max-h-[calc(100dvh-var(--om-safe-top,env(safe-area-inset-top,0px))-1.25rem)] sm:max-h-[min(78vh,700px)] w-full max-w-2xl animate-fade-in flex-col overflow-hidden rounded-[22px] shadow-2xl ${
               immersiveMode ? immersiveGlassModal : 'border border-white/10'
             }`}
           >
             <div
-              className={`relative flex flex-shrink-0 flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${
+              className={`relative flex flex-shrink-0 flex-col gap-1.5 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-4 sm:py-3 ${
                 immersiveMode ? immersiveGlassSheetHeader : 'border-b border-netease-border/50'
               }`}
             >
@@ -4919,8 +4919,8 @@ export default function Room() {
                 <button type="button" onClick={() => setFavoritesOpen(false)} aria-label="关闭" className="om-modal-close absolute right-3 top-2.5 rounded-lg p-1.5 text-netease-muted hover:bg-white/10 hover:text-white sm:static"><X className="h-5 w-5" /></button>
               </div>
             </div>
-            <div className="flex-shrink-0 border-b border-netease-border/50 px-4 py-2.5">
-              <div className="mb-2 flex items-center gap-2 overflow-x-auto pb-0.5">
+            <div className="flex-shrink-0 border-b border-netease-border/50 px-3 py-2 sm:px-4 sm:py-2.5">
+              <div className="mb-1.5 flex items-center gap-2 overflow-x-auto pb-0.5 sm:mb-2">
                 {['全部收藏', '未分类', ...favoriteCategories].map((category) => (
                   <div key={category} className="flex flex-shrink-0 items-center rounded-lg bg-white/5">
                     <button
@@ -4971,7 +4971,7 @@ export default function Room() {
                   value={favoriteQuery}
                   onChange={(event) => setFavoriteQuery(event.target.value)}
                   placeholder="搜索收藏歌名、歌手..."
-                  className="w-full rounded-xl border border-netease-border bg-netease-dark py-2 pl-9 pr-28 text-sm text-white placeholder:text-netease-muted/50 focus:border-netease-red/50 focus:outline-none"
+                  className="w-full rounded-xl border border-netease-border bg-netease-dark py-1.5 pl-9 pr-24 text-sm text-white placeholder:text-netease-muted/50 focus:border-netease-red/50 focus:outline-none sm:py-2 sm:pr-28"
                 />
                 <button
                   type="button"
@@ -4982,7 +4982,7 @@ export default function Room() {
                 </button>
               </div>
             </div>
-            <div ref={favoritesScrollRef} className="room-modal-scroll min-h-0 min-w-0 flex-1 overflow-y-auto p-3">
+            <div ref={favoritesScrollRef} className="room-modal-scroll min-h-0 min-w-0 flex-1 overflow-y-auto p-2 sm:p-3">
               {favoritesLoading ? (
                 <MusicLoading label="正在加载收藏歌曲" compact />
               ) : filteredFavorites.length === 0 ? (
@@ -4992,7 +4992,7 @@ export default function Room() {
                 </div>
               ) : (
                 <div
-                  className="space-y-2"
+                  className="space-y-1.5 sm:space-y-2"
                   style={favoritesVirtual.topSpacerPx > 0 || favoritesVirtual.bottomSpacerPx > 0
                     ? { paddingTop: favoritesVirtual.topSpacerPx, paddingBottom: favoritesVirtual.bottomSpacerPx }
                     : undefined}

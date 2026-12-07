@@ -1,7 +1,12 @@
 import type { SearchResult } from '../types';
 import { getSongUrlInfo, songKey } from '../api/music';
 import { resolveQishuiLocalPlaybackUrl, isQishuiLocalPlaybackUrl, retainActivePlaybackUrl } from './qishuiLocalPlayback';
-import { applyIndependentAudioVolume, getSharedAudio } from './audioElement';
+import {
+  applyIndependentAudioLoudness,
+  applyIndependentAudioVolume,
+  getSharedAudio,
+  resetIndependentAudioLoudness,
+} from './audioElement';
 import { getAudioController } from './audioController';
 import { configureInlineAudio, isIOS } from './audioUnlock';
 import {
@@ -107,6 +112,7 @@ function takeOverPreviewAudio() {
     previewAbortController = null;
     if (previewAudio) {
       previewAudio.pause();
+      resetIndependentAudioLoudness(previewAudio);
       releaseSongAudioSource(previewAudio);
       previewAudio.removeAttribute('src');
       previewAudio.load();
@@ -143,6 +149,7 @@ function finishPreview(options: { resumeRoom: boolean }) {
   const audio = previewAudio;
   if (audio) {
     audio.pause();
+    resetIndependentAudioLoudness(audio);
     releaseSongAudioSource(audio);
     audio.removeAttribute('src');
     audio.load();
@@ -241,7 +248,7 @@ export async function toggleSongPreview(song: SearchResult, owner: SongPreviewOw
     if (token !== loadToken || activeKey !== key) return;
 
     setSongAudioSource(audio, url, cachedAudio, cacheKey, recoverLocal);
-    syncPreviewVolume();
+    applyIndependentAudioLoudness(audio, resolved.loudness);
     await playSongAudio(audio);
     if (token !== loadToken || activeKey !== key) return;
     if (!cachedAudio) void cacheSongAudio(cacheKey, url, previewAbort.signal);

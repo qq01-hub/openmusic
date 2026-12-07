@@ -49,8 +49,8 @@ import { isSessionBootstrapLoginRequired } from './sessionBootstrap';
 
 const MAX_URL_CACHE = 24;
 const DEFAULT_PREFETCH_COUNT = 2;
-// v5: 升级跨源多维验证与时长拦截后，淘汰旧版可能错配的短期播放链缓存。
-const URL_CACHE_STORAGE_KEY = 'openmusic:song-url-cache:v5';
+// v6: 淘汰升级响度归一化前的旧播放链缓存，避免复用缺少 loudness 的历史地址。
+const URL_CACHE_STORAGE_KEY = 'openmusic:song-url-cache:v6';
 
 export type TrackLoudness = { gain?: number; peak?: number; lra?: number };
 
@@ -906,10 +906,10 @@ async function fetchSongUrl(
 }
 
 /** B 类服务错误：按音质阶梯逐级向下尝试（如 hires → lossless → exhigh → standard），仅针对当前单曲，不锁死全局 standard */
-export async function fetchServiceFallbackUrl(
+export async function fetchServiceFallbackEntry(
   song: QueueItem,
   options: { lockGlobalLowest?: boolean } = {},
-): Promise<string | null> {
+): Promise<CachedUrlEntry | null> {
   if (isHumanCheckPending() || isSessionBootstrapLoginRequired()) return null;
   const source = songSourceOf(song);
   const quality = getEffectivePlaybackQuality(song);
@@ -918,12 +918,12 @@ export async function fetchServiceFallbackUrl(
   // 汽水只提供 PC 完整流，当前地址播放失败后直接走跨源，
   // 不再重复请求汽水的低音质或试听地址。
   if (source === 'qishui') {
-    return (await fetchCrossSourceFallback(song))?.url || null;
+    return await fetchCrossSourceFallback(song);
   }
 
   if (lowest && quality === lowest) {
     // 当前平台最低音质仍触发播放错误时，刷新同一地址意义不大，直接切换平台。
-    return (await fetchCrossSourceFallback(song))?.url || null;
+    return await fetchCrossSourceFallback(song);
   }
 
   if (options.lockGlobalLowest) {
@@ -931,9 +931,16 @@ export async function fetchServiceFallbackUrl(
     if (!fallback.ok && fallback.errorClass === 'auth') return null;
     if (fallback.ok) {
       publishActualQuality(song, fallback.qualityLabel, fallback.crossSource ? fallback.crossSourceFrom : songSourceOf(song));
-      return fallback.url;
+      return {
+        url: fallback.url,
+        qualityLabel: fallback.qualityLabel,
+        crossSource: Boolean(fallback.crossSource),
+        crossSourceFrom: fallback.crossSourceFrom,
+        loudness: fallback.loudness,
+        duration: fallback.duration,
+      };
     }
-    return (await fetchCrossSourceFallback(song))?.url || null;
+    return await fetchCrossSourceFallback(song);
   }
 
   let candidateQuality = quality ? getDowngradedQuality(source, quality) : lowest;
@@ -941,7 +948,7 @@ export async function fetchServiceFallbackUrl(
     const step = await fetchSongUrlOnce(song, candidateQuality, { refresh: true });
     if (!step.ok && step.errorClass === 'auth') return null;
     if (step.ok && step.url) {
-      const entry = {
+      const entry: CachedUrlEntry = {
         url: step.url,
         expiresAt: Date.now() + URL_CACHE_TTL_MS,
         qualityLabel: step.qualityLabel,
@@ -952,12 +959,19 @@ export async function fetchServiceFallbackUrl(
       urlCache.set(trackKeyOf(song), entry);
       trimUrlCache();
       publishActualQuality(song, step.qualityLabel, songSourceOf(song));
-      return step.url;
+      return entry;
     }
     candidateQuality = getDowngradedQuality(source, candidateQuality);
   }
 
-  return (await fetchCrossSourceFallback(song))?.url || null;
+  return await fetchCrossSourceFallback(song);
+}
+
+export async function fetchServiceFallbackUrl(
+  song: QueueItem,
+  options: { lockGlobalLowest?: boolean } = {},
+): Promise<string | null> {
+  return (await fetchServiceFallbackEntry(song, options))?.url || null;
 }
 
 export function rememberSongUrl(

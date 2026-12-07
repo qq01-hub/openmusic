@@ -49,6 +49,7 @@
 }
 
 :root {
+  --om-safe-top: env(safe-area-inset-top, 0px);
   --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
   --om-spring: linear(
     0, .008 1.1%, .03 2.2%, .118 4.6%, .43 9.6%, .657 13.4%, .84 17.4%,
@@ -1071,8 +1072,13 @@ body {
     animation: shimmer 1.4s ease-in-out infinite;
   }
 
+  /* 原生壳（Flutter SafeArea / 鸿蒙）与 Android 非全屏视口已由系统避开状态栏，避免重复叠加顶部留白 */
+  html.om-native-safe-top {
+    --om-safe-top: 0px;
+  }
+
   .safe-top {
-    padding-top: max(0.625rem, env(safe-area-inset-top, 0px));
+    padding-top: max(0.5rem, var(--om-safe-top, env(safe-area-inset-top, 0px)));
   }
 
   .scrollbar-hide {

@@ -8,6 +8,7 @@ import { releaseSongAudioSource } from './songAudioCache';
 import {
   computeTrackLoudnessMultiplier,
   DEFAULT_LOUDNESS_PREAMP_DB,
+  MAX_LOUDNESS_MULTIPLIER,
   type TrackLoudnessInput,
 } from './trackLoudness';
 
@@ -25,6 +26,7 @@ let fadeInActive = false;
 let outputContext: AudioContext | null = null;
 let output: AudioOutputNode | null = null;
 const independentOutputs = new WeakMap<HTMLAudioElement, AudioOutputNode>();
+const independentLoudnessMultipliers = new WeakMap<HTMLAudioElement, number>();
 const trackedIndependentAudios = new Set<HTMLAudioElement>();
 let gestureListenersInstalled = false;
 let audioRoutingEnabled = isIOS();
@@ -42,19 +44,21 @@ function writeSharedEffectiveVolume(volume: number): void {
   const audio = sharedAudio;
   if (!audio) return;
   const userVolume = Math.min(1, Math.max(0, volume));
-  const effectiveVolume = Math.min(1, Math.max(0, userVolume * loudnessMultiplier * fadeMultiplier));
+  const rawEffective = Math.max(0, userVolume * loudnessMultiplier * fadeMultiplier);
   if (!output && isIOS() && outputContext?.state === 'running') {
     getSharedAudioOutput();
   }
   if (output) {
     audio.muted = false;
     audio.volume = 1;
+    // Web Audio GainNode 支持安全正增益（loudnessMultiplier 已受 1/peak 防削波限幅）
+    const gainEffective = Math.min(MAX_LOUDNESS_MULTIPLIER, rawEffective);
     // iOS 静音时保持输出管线活跃，避免丢失耳机键焦点
-    output.gain.gain.value = isIOS() && userVolume === 0 ? 0.00001 : effectiveVolume;
+    output.gain.gain.value = isIOS() && userVolume === 0 ? 0.00001 : gainEffective;
     if (!audio.paused && !audio.ended && outputContext?.state !== 'running') resumeSharedAudioOutput();
   } else {
     audio.muted = false;
-    audio.volume = effectiveVolume;
+    audio.volume = Math.min(1, rawEffective);
   }
 }
 
@@ -92,7 +96,10 @@ export function fadeInSharedAudio(durationMs = 650): void {
 
   cancelAudioFade(false);
   const clampedMs = Math.min(1500, Math.max(150, durationMs));
-  const targetEffective = Math.min(1, Math.max(0.00001, state.volume * loudnessMultiplier));
+  const targetEffective = Math.min(
+    output ? MAX_LOUDNESS_MULTIPLIER : 1,
+    Math.max(0.00001, state.volume * loudnessMultiplier),
+  );
 
   if (output && outputContext && outputContext.state === 'running') {
     const now = outputContext.currentTime;
@@ -173,9 +180,11 @@ function ensureIndependentAudioOutput(audio: HTMLAudioElement): AudioOutputNode 
   }
 }
 
-/** 独立试听与聊天卡片音频在 iOS 下同样通过 Web Audio GainNode 调节音量 */
+/** 独立试听与聊天卡片音频统一应用响度倍率，并在 iOS 下通过 Web Audio GainNode 调节音量 */
 export function applyIndependentAudioVolume(audio: HTMLAudioElement, volume: number): void {
   const userVolume = Math.min(1, Math.max(0, volume));
+  const trackMultiplier = independentLoudnessMultipliers.get(audio) ?? 1;
+  const rawEffective = Math.max(0, userVolume * trackMultiplier);
   if (isIOS()) {
     trackedIndependentAudios.add(audio);
     installAudioOutputGestures();
@@ -183,13 +192,27 @@ export function applyIndependentAudioVolume(audio: HTMLAudioElement, volume: num
     if (node) {
       audio.muted = false;
       audio.volume = 1;
-      node.gain.gain.value = userVolume === 0 ? 0.00001 : userVolume;
+      const gainEffective = Math.min(MAX_LOUDNESS_MULTIPLIER, rawEffective);
+      node.gain.gain.value = userVolume === 0 ? 0.00001 : gainEffective;
       if (!audio.paused && !audio.ended && outputContext?.state !== 'running') resumeSharedAudioOutput();
       return;
     }
   }
   audio.muted = false;
-  audio.volume = userVolume;
+  audio.volume = Math.min(1, rawEffective);
+}
+
+export function applyIndependentAudioLoudness(
+  audio: HTMLAudioElement,
+  loudness?: TrackLoudnessInput | null,
+  preampDb = DEFAULT_LOUDNESS_PREAMP_DB,
+): void {
+  independentLoudnessMultipliers.set(audio, computeTrackLoudnessMultiplier(loudness, preampDb));
+  applyIndependentAudioVolume(audio, useAudioStore.getState().volume);
+}
+
+export function resetIndependentAudioLoudness(audio: HTMLAudioElement): void {
+  independentLoudnessMultipliers.delete(audio);
 }
 
 /** 音量与频谱共用唯一媒体源，防止重复接管 audio */
@@ -208,7 +231,10 @@ export function getSharedAudioOutput(): typeof output {
     outputContext ??= new AudioContextClass();
     if (outputContext.state !== 'running') void outputContext.resume().catch(() => {});
     const gain = outputContext.createGain();
-    gain.gain.value = Math.min(1, Math.max(0.00001, useAudioStore.getState().volume * loudnessMultiplier));
+    gain.gain.value = Math.min(
+      MAX_LOUDNESS_MULTIPLIER,
+      Math.max(0.00001, useAudioStore.getState().volume * loudnessMultiplier),
+    );
     gain.connect(outputContext.destination);
     if (!audio.src && !audio.crossOrigin) {
       audio.crossOrigin = 'anonymous';
