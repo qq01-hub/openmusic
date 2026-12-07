@@ -250,14 +250,14 @@ function RoomThemeColorPicker() {
         <button
           type="button"
           onClick={() => setOpen((value) => !value)}
-          className={`om-liquid-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs hover:bg-white/[0.1] min-[1200px]:px-3 ${
+          className={`om-liquid-btn om-ico-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs hover:bg-white/[0.1] min-[1200px]:px-3 ${
             open ? 'bg-white/[0.14] text-white' : 'text-white/65 hover:text-white'
           }`}
           aria-label="修改主题色"
           aria-expanded={open}
         >
           <span className="relative inline-flex items-center justify-center">
-            <Palette className="h-4 w-4 shrink-0" />
+            <Palette className="om-ico om-ico--palette h-4 w-4 shrink-0" />
             <span
               aria-hidden="true"
               className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-1 ring-black/60 transition-colors duration-300"

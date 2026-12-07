@@ -15,7 +15,7 @@ export interface ActiveQueuePulse {
   expiresAt: number;
 }
 
-const PULSE_DURATION_MS = 920;
+const PULSE_DURATION_MS = 1420;
 const timers = new Set<number>();
 
 interface QueuePulseStore {

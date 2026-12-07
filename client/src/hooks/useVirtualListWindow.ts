@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useScrollJelly } from './useScrollJelly';
 
 interface Options {
   count: number;
@@ -7,6 +8,7 @@ interface Options {
   minVirtualCount?: number;
   defaultViewportHeight?: number;
   resetKey?: string | number;
+  jellyScroll?: boolean;
 }
 
 interface VirtualWindowResult {
@@ -88,6 +90,7 @@ export function useVirtualListWindow(
     minVirtualCount = 120,
     defaultViewportHeight = 520,
     resetKey,
+    jellyScroll = true,
   }: Options,
 ): VirtualWindowResult {
   const [range, setRange] = useState<{ start: number; end: number }>(() =>
@@ -107,6 +110,11 @@ export function useVirtualListWindow(
   }, [syncWindow, resetKey]);
 
   const hasItems = count > 0;
+  useScrollJelly(scrollRef, {
+    enabled: jellyScroll && hasItems,
+    resetKey,
+  });
+
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || !hasItems) return;

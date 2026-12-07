@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getMusicVerificationSandbox } from '../lib/harmonyMediaSession';
 import { Heart, Library, Loader2, QrCode, Trash2 } from 'lucide-react';
 import MusicLoading from './MusicLoading';
-import type { RoomMusicAccount, RoomMusicAccounts } from '../types';
+import type { FavoritePlatformSyncPrefs, RoomMusicAccount, RoomMusicAccounts } from '../types';
+import {
+  DEFAULT_FAVORITE_SYNC_PREFS,
+  fetchFavoriteSyncPrefs,
+  updateFavoriteSyncPrefs,
+} from '../api/accountMusic';
 import {
   KUGOU_EDITION_META,
   isAlreadySharedCode,
@@ -793,6 +798,52 @@ export default function RoomMusicAccountPanel({
 
   const shareBannerText = useMemo(() => getShareBannerText(accounts), [accounts]);
   const activeMeta = PLATFORM_META[activePlatform];
+  const [favoriteSyncPrefs, setFavoriteSyncPrefs] = useState<FavoritePlatformSyncPrefs>(DEFAULT_FAVORITE_SYNC_PREFS);
+  const [favoriteSyncLoading, setFavoriteSyncLoading] = useState(true);
+  const [favoriteSyncSaving, setFavoriteSyncSaving] = useState(false);
+  const [favoriteSyncError, setFavoriteSyncError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setFavoriteSyncLoading(true);
+    void fetchFavoriteSyncPrefs()
+      .then((prefs) => {
+        if (!active) return;
+        setFavoriteSyncPrefs(prefs);
+        setFavoriteSyncError('');
+      })
+      .catch(() => {
+        if (!active) return;
+        setFavoriteSyncPrefs(DEFAULT_FAVORITE_SYNC_PREFS);
+      })
+      .finally(() => {
+        if (active) setFavoriteSyncLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleFavoriteSync = useCallback(async (patch: Partial<FavoritePlatformSyncPrefs>) => {
+    if (favoriteSyncSaving) return;
+    const prev = favoriteSyncPrefs;
+    const optimistic: FavoritePlatformSyncPrefs = {
+      ...prev,
+      ...patch,
+    };
+    setFavoriteSyncPrefs(optimistic);
+    setFavoriteSyncSaving(true);
+    setFavoriteSyncError('');
+    try {
+      const saved = await updateFavoriteSyncPrefs(patch);
+      setFavoriteSyncPrefs(saved);
+    } catch (err) {
+      setFavoriteSyncPrefs(prev);
+      setFavoriteSyncError(err instanceof Error ? err.message : '保存收藏同步设置失败');
+    } finally {
+      setFavoriteSyncSaving(false);
+    }
+  }, [favoriteSyncPrefs, favoriteSyncSaving]);
 
   if (platforms.length === 0) return null;
 
@@ -851,6 +902,79 @@ export default function RoomMusicAccountPanel({
       >
         <PlatformCard {...cardProps(activePlatform, activeMeta.label)} />
       </div>
+
+      <div className="space-y-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h4 className="text-sm font-medium text-white">平台收藏同步</h4>
+            <p className="mt-0.5 text-[11px] text-netease-muted">
+              仅使用你本人已绑定的对应平台账号，不影响 OpenMusic 本地收藏
+            </p>
+          </div>
+          {favoriteSyncLoading && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-white/45" />}
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2.5">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-white">同步收藏到对应平台</p>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-netease-muted">
+              在 OpenMusic 收藏歌曲时，自动加入已绑定对应平台的「我喜欢」
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-label="同步收藏到对应平台"
+            aria-checked={favoriteSyncPrefs.syncEnabled}
+            disabled={favoriteSyncLoading || favoriteSyncSaving}
+            onClick={() => void handleToggleFavoriteSync({ syncEnabled: !favoriteSyncPrefs.syncEnabled })}
+            className={`relative h-6 w-11 flex-shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+              favoriteSyncPrefs.syncEnabled ? 'bg-netease-red' : 'bg-white/20'
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                favoriteSyncPrefs.syncEnabled ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className={`flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 transition-opacity ${
+          favoriteSyncPrefs.syncEnabled ? '' : 'opacity-50'
+        }`}>
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-white">取消收藏时同步取消平台喜欢</p>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-netease-muted">
+              {favoriteSyncPrefs.syncUnfavorite
+                ? '在 OpenMusic 取消收藏时，同时从对应平台「我喜欢」移除'
+                : '关闭时仅同步加入喜欢，取消收藏不改动原平台旧收藏'}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-label="取消收藏时同步取消平台喜欢"
+            aria-checked={favoriteSyncPrefs.syncUnfavorite}
+            disabled={favoriteSyncLoading || favoriteSyncSaving || !favoriteSyncPrefs.syncEnabled}
+            onClick={() => void handleToggleFavoriteSync({ syncUnfavorite: !favoriteSyncPrefs.syncUnfavorite })}
+            className={`relative h-6 w-11 flex-shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+              favoriteSyncPrefs.syncEnabled && favoriteSyncPrefs.syncUnfavorite ? 'bg-netease-red' : 'bg-white/20'
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                favoriteSyncPrefs.syncUnfavorite ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
+        {favoriteSyncError && (
+          <p className="text-xs text-red-300">{favoriteSyncError}</p>
+        )}
+      </div>
+
       <p className="text-center text-[10px] leading-relaxed text-netease-muted/80">
         {SECURITY_NOTE}
       </p>

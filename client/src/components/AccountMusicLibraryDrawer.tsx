@@ -27,6 +27,7 @@ import {
 } from '../api/myMusicLibrary';
 import { KUGOU_EDITION_META, normalizeKugouEdition, type MusicAccountPlatform } from '../lib/musicAccountQr';
 import { resizeCoverUrl } from '../lib/coverUrl';
+import { useScrollJelly } from '../hooks/useScrollJelly';
 import {
   immersiveGlassChip,
   immersiveGlassInput,
@@ -205,6 +206,7 @@ export default function AccountMusicLibraryDrawer({
   const tracksCacheRef = useRef(new Map<string, SearchResult[]>());
   const overviewAbortRef = useRef<AbortController | null>(null);
   const tracksAbortRef = useRef<AbortController | null>(null);
+  const overviewScrollRef = useRef<HTMLDivElement | null>(null);
   const tracksScrollRef = useRef<HTMLDivElement | null>(null);
   const accountsRef = useRef(accounts);
   accountsRef.current = accounts;
@@ -499,6 +501,17 @@ export default function AccountMusicLibraryDrawer({
     onArtistClick(artist);
   }, [onArtistClick, onClose]);
 
+  useScrollJelly(overviewScrollRef, {
+    enabled: open && !selectedPlaylist,
+    resetKey: `${activePlatform}:${categoryFilter}`,
+    itemSelector: ':scope > .grid > button, :scope > button',
+  });
+
+  useScrollJelly(tracksScrollRef, {
+    enabled: open && Boolean(selectedPlaylist),
+    resetKey: `${selectedPlaylist?.id || ''}:${safeTrackPage}:${trackPageSize}`,
+  });
+
   if (!open) return null;
 
   const activeAccount = accounts[activePlatform];
@@ -693,7 +706,7 @@ export default function AccountMusicLibraryDrawer({
               )}
             </div>
 
-            <div className="room-modal-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 space-y-3.5">
+            <div ref={overviewScrollRef} className="room-modal-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 space-y-3.5">
               {/* 账号资料胶囊条 */}
               <div
                 className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl px-3.5 py-3 ${

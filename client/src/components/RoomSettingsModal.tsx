@@ -9,6 +9,7 @@ import SourceBadge from './SourceBadge';
 import ConfirmModal from './ConfirmModal';
 import Tooltip from './Tooltip';
 import { modalEventBoundary } from './Modal';
+import { useScrollJelly } from '../hooks/useScrollJelly';
 import RoomMusicAccountPanel from './RoomMusicAccountPanel';
 import { useDeskPetStore } from '../stores/deskPetStore';
 import { useChatNotificationStore } from '../stores/chatNotificationStore';
@@ -49,6 +50,14 @@ const JOIN_NOTICE_COOLDOWN_MINUTES_MAX = 24 * 60;
 const FORBIDDEN_WORD_MAX_LEN = 20;
 const COOLDOWN_OPTIONS = [0, 10, 30, 60, 120] as const;
 const QUEUE_LIMIT_OPTIONS = [50, 100, 200] as const;
+const SETTINGS_SCROLL_JELLY_SELECTOR = [
+  ':scope > div > section',
+  ':scope > div > div',
+  ':scope > section > div.space-y-3 > *',
+  ':scope > section > div.space-y-1\\.5 > button',
+  ':scope > section > section',
+  ':scope > section > div.rounded-xl',
+].join(', ');
 
 type SettingsTab = 'fm' | 'account' | 'member' | 'room' | 'identity' | 'announcement' | 'chat' | 'songRequest';
 
@@ -684,6 +693,12 @@ export default memo(function RoomSettingsModal({
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const scrollIdleTimerRef = useRef<number>(0);
   const initialScrollDoneRef = useRef(false);
+
+  useScrollJelly(scrollContainerRef, {
+    enabled: open,
+    resetKey: `${activeTab}:${roamingView}`,
+    itemSelector: SETTINGS_SCROLL_JELLY_SELECTOR,
+  });
 
   // 滚动期间临时关闭子项 hover 命中，避免滚轮经过几十个开关/卡片时逐帧触发样式重算与掉帧
   useEffect(() => {

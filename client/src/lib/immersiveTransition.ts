@@ -9,7 +9,7 @@ import {
 } from './immersiveEntry';
 import { getCoverUrl } from '../api/music';
 import { ensureGalaxyAudioOutput } from '../components/galaxy/lib/galaxyAudio';
-import { resetSharedAudioElement } from './audioElement';
+import { resetSharedAudioElement, setSharedAudioRouting } from './audioElement';
 import { useAudioStore } from '../stores/audioStore';
 import { waitForCurrentTrackReady } from './immersiveEntry';
 
@@ -220,11 +220,13 @@ export async function runImmersiveExitPrep(options: RunImmersiveExitPrepOptions)
       const nextNeedsProxy = shouldProxySongPlaybackUrl('cover-bg');
       const currentIsQishui = (song?.source || '') === 'qishui';
       const currentIsKugou = (song?.source || '') === 'kugou';
-      if (prevNeedsProxy !== nextNeedsProxy && song && !currentIsQishui && !currentIsKugou) {
+      const reloadAudio = prevNeedsProxy !== nextNeedsProxy && Boolean(song) && !currentIsQishui && !currentIsKugou;
+      const rebuilt = setSharedAudioRouting(false, { preserveCurrentOutput: !reloadAudio });
+      if (reloadAudio && song) {
         // 只做一次 reload，避免和 applyVisualMode 内部的 reload 叠加造成二次等待
-        resetSharedAudioElement();
-        useAudioStore.getState().requestTrackReload();
+        if (!rebuilt) resetSharedAudioElement();
         applyVisualMode('cover-bg', { notifyProxyChange: false, reloadAudio: false });
+        useAudioStore.getState().requestTrackReload();
         await waitForCurrentTrackReady(song, 4000);
       } else {
         applyVisualMode('cover-bg', { notifyProxyChange: false, reloadAudio: false });

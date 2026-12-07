@@ -276,6 +276,7 @@ function QueueRow({
   const canRemove = !song.isCurrent && (canControlPlayback || isMine);
   const isAdminPriority = Boolean(song.ownerPriority && song.priorityBy);
   const isOwnerPriority = Boolean(song.ownerPriority && !song.priorityBy);
+  const priorityClass = isAdminPriority ? 'om-queue-row-admin' : isOwnerPriority ? 'om-queue-row-owner' : '';
   const allowDrag = canReorder && !song.isCurrent;
   const rowContainerRef = useRef<HTMLDivElement>(null);
   const likeAnchorRef = useRef<HTMLElement | null>(null);
@@ -391,7 +392,7 @@ function QueueRow({
   const likePulseSeq = isLikePulse ? pulseSeq : undefined;
   const likeIcon = (
     <span key={likePulseSeq} className={`inline-flex items-center justify-center${likePulseSeq !== undefined ? ' om-queue-like-icon' : ''}`}>
-      <ThumbsUp className="h-3.5 w-3.5" />
+      <ThumbsUp className="om-ico om-ico--thumb-up h-3.5 w-3.5" />
     </span>
   );
 
@@ -454,7 +455,7 @@ function QueueRow({
             <QueueText
               text={song.priorityBy!}
               as="span"
-              className="flex-shrink-0 max-w-[4.5rem] rounded-full bg-sky-400/15 px-1.5 py-0 text-[9px] leading-4 text-sky-300 truncate"
+              className="om-queue-admin-pill flex-shrink-0 max-w-[5rem] rounded-full px-1.5 py-0 text-[9px] font-medium leading-4 truncate"
             />
           )}
           {memberTier && <MemberTierBadge tier={memberTier} />}
@@ -463,7 +464,7 @@ function QueueRow({
             <QueueText
               text={song.priorityBy!}
               as="span"
-              className="flex-shrink-0 max-w-[4.5rem] rounded-full bg-sky-400/15 px-1.5 py-0 text-[9px] leading-4 text-sky-300 truncate"
+              className="om-queue-admin-pill flex-shrink-0 max-w-[5rem] rounded-full px-1.5 py-0 text-[9px] font-medium leading-4 truncate"
             />
           )}
           <div ref={categoryPickerRootRef} className="relative flex flex-shrink-0 items-center">
@@ -496,10 +497,10 @@ function QueueRow({
               <button
                 type="button"
                 onClick={() => onShare(song)}
-                className="om-press rounded-full p-1.5 text-white/55 hover:bg-sky-400/14 hover:text-sky-300 sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                className="om-press om-ico-btn rounded-full p-1.5 text-white/55 hover:bg-sky-400/14 hover:text-sky-300 sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                 aria-label="分享到聊天"
               >
-                <Share2 className="h-3.5 w-3.5" />
+                <Share2 className="om-ico om-ico--share h-3.5 w-3.5" />
               </button>
             </QueueTip>
           )}
@@ -511,7 +512,7 @@ function QueueRow({
                 onClick={() => onLike(song.queueId)}
                 aria-label={likedByMe ? '取消点赞' : '点赞'}
                 aria-pressed={likedByMe}
-                className={`om-press flex min-w-8 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${likedByMe ? 'bg-netease-red/18 text-netease-red' : 'text-white/60 hover:bg-white/[0.1] hover:text-white'}`}
+                className={`om-press om-ico-btn flex min-w-8 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${likedByMe ? 'bg-netease-red/[0.18] text-netease-red' : 'text-white/60 hover:bg-white/[0.1] hover:text-white'}`}
               >
                 {likeIcon}
                 <RollingNumber value={likeCount} />
@@ -528,7 +529,7 @@ function QueueRow({
                   if (!pureMode && !dislikedByMe) setDislikeNodSeq((s) => s + 1);
                   onDislike();
                 }}
-                className={`om-press flex min-w-7 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${
+                className={`om-press om-ico-btn flex min-w-7 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${
                   dislikedByMe
                     ? 'bg-netease-red/18 text-netease-red'
                     : nearDislikeThreshold
@@ -538,7 +539,7 @@ function QueueRow({
                 aria-label="踩歌"
               >
                 <span key={dislikeNodSeq} className={dislikeNodSeq > 0 ? 'om-dislike-nod' : 'inline-flex items-center justify-center'}>
-                  <ThumbsDown className="h-3.5 w-3.5" />
+                  <ThumbsDown className="om-ico om-ico--thumb-down h-3.5 w-3.5" />
                 </span>
                 {dislikeCount > 0 && <RollingNumber value={dislikeCount} />}
               </button>
@@ -554,10 +555,10 @@ function QueueRow({
                     ref={setLikeAnchorRef}
                     type="button"
                     onClick={() => onLike(song.queueId)}
-                    className={`om-press flex min-w-8 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${
+                    className={`om-press om-ico-btn flex min-w-8 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${
                       likedByMe
-                        ? 'bg-netease-red/18 text-netease-red'
-                        : 'text-white/58 hover:bg-white/[0.1] hover:text-white'
+                        ? 'bg-netease-red/[0.18] text-netease-red'
+                        : 'text-white/[0.58] hover:bg-white/[0.1] hover:text-white'
                     }`}
                     aria-label={likedByMe ? '取消点赞' : '点赞'}
                   >
@@ -580,11 +581,11 @@ function QueueRow({
                       if (!pureMode) setZapSeq((s) => s + 1);
                       onJump(song.queueId);
                     }}
-                    className="om-press rounded-full p-1.5 text-amber-400/80 hover:bg-amber-400/14 hover:text-amber-300 sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                    className="om-press om-ico-btn rounded-full p-1.5 text-amber-400/80 hover:bg-amber-400/[0.14] hover:text-amber-300 sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                     aria-label="插队"
                   >
                     <span key={zapSeq} className={zapSeq > 0 ? 'om-zap-jolt' : 'inline-flex items-center justify-center'}>
-                      <Zap className="h-3.5 w-3.5" />
+                      <Zap className="om-ico om-ico--zap h-3.5 w-3.5" />
                     </span>
                   </button>
                 </QueueTip>
@@ -594,10 +595,10 @@ function QueueRow({
                   <button
                     type="button"
                     onClick={() => onRemove(song.queueId)}
-                    className="om-press rounded-full p-1.5 text-white/55 hover:bg-netease-red/14 hover:text-netease-red sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                    className="om-press om-ico-btn rounded-full p-1.5 text-white/55 hover:bg-netease-red/14 hover:text-netease-red sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                     aria-label="删除"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="om-ico om-ico--trash h-3.5 w-3.5" />
                   </button>
                 </QueueTip>
               )}
@@ -606,10 +607,10 @@ function QueueRow({
                   <button
                     type="button"
                     onClick={() => onBan(song)}
-                    className="om-press rounded-full p-1.5 text-white/55 hover:bg-amber-400/14 hover:text-amber-300 sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+                    className="om-press om-ico-btn rounded-full p-1.5 text-white/55 hover:bg-amber-400/14 hover:text-amber-300 sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                     aria-label="禁播"
                   >
-                    <Ban className="h-3.5 w-3.5" />
+                    <Ban className="om-ico om-ico--ban h-3.5 w-3.5" />
                   </button>
                 </QueueTip>
               )}
@@ -704,12 +705,17 @@ function QueueRow({
   );
 
   if (memberTier) {
-    const memberInnerClassName = song.isCurrent ? 'bg-netease-red/12' : 'bg-transparent';
+    const memberInnerClassName = song.isCurrent ? 'bg-netease-red/[0.12]' : '';
     return (
       <div ref={rowContainerRef} className={`relative${rowJellyClass}`} {...dropHandlers}>
         {dropIndicator}
         {pulseOverlay}
-        <MemberQueueFrame variant="queue" tier={memberTier} innerClassName={memberInnerClassName}>
+        <MemberQueueFrame
+          variant="queue"
+          tier={memberTier}
+          className={priorityClass}
+          innerClassName={memberInnerClassName}
+        >
           <div
             ref={rowRef}
             className={`group flex items-center gap-2.5 px-2.5 py-2 transition-[background-color] duration-150 hover:bg-white/[0.055] ${dragCursor}`}
@@ -732,13 +738,9 @@ function QueueRow({
         className={`group flex items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-[background-color,border-color,transform] duration-150 ${dragCursor} ${
           isDragOver ? 'translate-y-[2px]' : ''
         } ${
-          song.isCurrent
+          priorityClass || (song.isCurrent
             ? 'om-queue-row-current'
-            : isAdminPriority
-              ? 'border-sky-400/22 bg-sky-400/[0.11] hover:border-sky-400/32 hover:bg-sky-400/[0.16]'
-              : isOwnerPriority
-                ? 'border-amber-400/22 bg-amber-400/[0.11] hover:border-amber-400/32 hover:bg-amber-400/[0.16]'
-                : 'border-transparent bg-white/[0.024] hover:border-white/[0.075] hover:bg-white/[0.06]'
+            : 'border-transparent bg-white/[0.024] hover:border-white/[0.075] hover:bg-white/[0.06]')
         }`}
         style={{ minHeight: QUEUE_ROW_HEIGHT }}
         {...dragProps}

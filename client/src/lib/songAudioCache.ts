@@ -1,4 +1,5 @@
 import type { Song } from '../types';
+import { isWebAudioSafeMediaUrl } from './mediaProxyUrl';
 
 const DATABASE_NAME = 'openmusic-song-audio-v1';
 const AUDIO_STORAGE_BUCKET = 'openmusic-song-audio';
@@ -104,7 +105,14 @@ async function readStorageEstimate(): Promise<{ quota?: number; usage?: number }
 }
 
 type CacheMetadata = { key: string; size: number; createdAt: number; usedAt: number };
-type LocalAudioSource = { key: string; objectUrl: string; remoteUrl: string; resolveFallback?: () => Promise<string> };
+type CachedAudioFallback = (url: string, time: number) => Promise<void>;
+type LocalAudioSource = {
+  key: string;
+  objectUrl: string;
+  remoteUrl: string;
+  resolveFallback?: () => Promise<string>;
+  applyFallback?: CachedAudioFallback;
+};
 
 const pendingDownloads = new Map<string, Promise<void>>();
 const rejectedKeys = new Set<string>();
@@ -498,6 +506,11 @@ export function releaseSongAudioSource(audio: HTMLAudioElement): void {
   sourceRecoveries.delete(audio);
 }
 
+export function hasUnsafeCachedAudioFallback(audio: HTMLAudioElement): boolean {
+  const local = localSources.get(audio);
+  return Boolean(local && !local.applyFallback && !local.resolveFallback && !isWebAudioSafeMediaUrl(local.remoteUrl));
+}
+
 /** 试听初次 play 因本地缓存损坏被拒绝时，等待在线源恢复后续播 */
 export async function playSongAudio(audio: HTMLAudioElement): Promise<void> {
   try {
@@ -519,6 +532,7 @@ export function setSongAudioSource(
   blob: Blob | null,
   key: string,
   resolveFallback?: () => Promise<string>,
+  applyFallback?: CachedAudioFallback,
 ): void {
   releaseSongAudioSource(audio);
   if (!recoveryListeners.has(audio)) {
@@ -536,7 +550,11 @@ export function setSongAudioSource(
       releaseSongAudioSource(audio);
       const recover = async () => {
         const fallbackUrl = local.resolveFallback ? await local.resolveFallback() : local.remoteUrl;
-        if (audio.src !== local.objectUrl) return;
+        if (sourceRecoveries.get(audio) !== recovery || audio.src !== local.objectUrl) return;
+        if (local.applyFallback) {
+          await local.applyFallback(fallbackUrl, time);
+          return;
+        }
         audio.src = fallbackUrl;
         const expectedUrl = audio.src;
         audio.addEventListener('loadedmetadata', () => {
@@ -546,7 +564,7 @@ export function setSongAudioSource(
         }, { once: true });
         audio.load();
       };
-      const recovery = recover();
+      const recovery: Promise<void> = Promise.resolve().then(recover);
       sourceRecoveries.set(audio, recovery);
       void recovery.catch(() => {
         if (audio.src === local.objectUrl) audio.dispatchEvent(new Event('error'));
@@ -555,7 +573,9 @@ export function setSongAudioSource(
   }
   if (blob) {
     const objectUrl = URL.createObjectURL(blob);
-    localSources.set(audio, { key, objectUrl, remoteUrl: new URL(remoteUrl, document.baseURI).href, resolveFallback });
+    localSources.set(audio, {
+      key, objectUrl, remoteUrl: new URL(remoteUrl, document.baseURI).href, resolveFallback, applyFallback,
+    });
     audio.src = objectUrl;
   } else {
     audio.src = remoteUrl;

@@ -13,7 +13,17 @@ import {
   resolveTrackDurationSeconds,
 } from '../hooks/useTrackDuration';
 import { reportTrackDurationToServer } from '../lib/reportTrackDuration';
-import { applyTailFadeForTime, applyTrackLoudness, cancelAudioFade, fadeInSharedAudio, resetSharedAudioElement, resumeSharedAudioOutput, setSharedAudioRouting } from '../lib/audioElement';
+import {
+  applyTailFadeForTime,
+  applyTrackLoudness,
+  cancelAudioFade,
+  ensureSharedAudioOutputHealthy,
+  fadeInSharedAudio,
+  getSharedAudioOutput,
+  resetSharedAudioElement,
+  resumeSharedAudioOutput,
+  setSharedAudioRouting,
+} from '../lib/audioElement';
 import type { QueueItem } from '../types';
 import { getAudioController } from '../lib/audioController';
 import {
@@ -70,7 +80,7 @@ import {
 } from '../lib/songAudioCache';
 import { seekAudioTo, isExpectedAudioSeek, finishAudioSeek } from '../lib/audioSeek';
 import { refreshSignedApiUrl, resolveSignedApiUrl, stripApiSignParams } from '../lib/signedApiUrl';
-import { isProxiedMediaUrl, isSameOriginMediaUrl, toProxiedMediaUrl } from '../lib/mediaProxyUrl';
+import { isProxiedMediaUrl, isSameOriginMediaUrl, isWebAudioSafeMediaUrl, shouldProxyPlaybackUrl, toProxiedMediaUrl } from '../lib/mediaProxyUrl';
 import { shouldProxySongPlaybackUrl } from '../lib/roomVisualPreset';
 import {
   classifyMediaPlaybackError,
@@ -99,9 +109,9 @@ import {
 } from '../lib/audioRecoveryPolicy';
 import { applyFollowerSync, applyVisibilityResume, applyPostBufferSync, isEndedWhileServerPlaying } from '../lib/playbackSync';
 import { resetDriftController } from '../lib/driftController';
-import { getClientPlaybackState, getPlaybackTime, optimisticSeekPosition, optimisticSetPlaying } from '../lib/playbackState';
+import { getClientPlaybackState, getPlaybackTime, optimisticSeekPosition, optimisticSetPlaying, wasLastPlaybackCommitASeek } from '../lib/playbackState';
 import { attachAudioBufferingListeners, isAudioBuffering, setAudioBufferEndHandler } from '../lib/audioBuffering';
-import { flushPendingPlaybackSnapshot } from '../lib/playbackSchedule';
+import { alignPlaybackSnapshotForTrack, flushPendingPlaybackSnapshot } from '../lib/playbackSchedule';
 import { stopSongPreview } from '../lib/songPreviewPlayer';
 import {
   getRoomAudioOwner,
@@ -212,11 +222,14 @@ function notifyLocalRecoveryToast(
 }
 
 /** 播放出错/卡顿时换发新签名并续播，避免 om_ts 过期后 Range 请求 403 */
-async function reloadAudioWithFreshSign(audio: HTMLAudioElement, targetQueueId?: string): Promise<void> {
+async function reloadAudioWithFreshSign(
+  audio: HTMLAudioElement,
+  targetQueueId: string,
+  resumePlayback: (audio: HTMLAudioElement, queueId: string) => Promise<void>,
+): Promise<void> {
   if (isHumanCheckPending() || isSessionBootstrapLoginRequired()) return;
   const checkStillValid = () => {
     if (getAudioController().audio !== audio) return false;
-    if (!targetQueueId) return true;
     const live = useRoomStore.getState().room;
     return live?.current?.queueId === targetQueueId && isAudioBoundToQueue(audio, targetQueueId);
   };
@@ -224,10 +237,7 @@ async function reloadAudioWithFreshSign(audio: HTMLAudioElement, targetQueueId?:
   const prevSrc = audio.currentSrc || audio.src;
   if (!prevSrc) {
     audio.load();
-    const live = useRoomStore.getState().room;
-    if (checkStillValid() && live?.isPlaying && !isRoomAudioTakenOver()) {
-      await audio.play().catch(() => {});
-    }
+    await resumePlayback(audio, targetQueueId);
     return;
   }
   let fresh: string;
@@ -250,10 +260,7 @@ async function reloadAudioWithFreshSign(audio: HTMLAudioElement, targetQueueId?:
   const resumeAt = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
   // 若代理流仍在正常加载且地址未变，勿调 load() 清空已有缓冲重头拉取
   if (normalizedFresh === normalizedPrev && !audio.error && audio.networkState === HTMLMediaElement.NETWORK_LOADING) {
-    const live = useRoomStore.getState().room;
-    if (live?.isPlaying && !isRoomAudioTakenOver()) {
-      await audio.play().catch(() => {});
-    }
+    await resumePlayback(audio, targetQueueId);
     return;
   }
   if (normalizedFresh !== normalizedPrev) {
@@ -269,10 +276,7 @@ async function reloadAudioWithFreshSign(audio: HTMLAudioElement, targetQueueId?:
       // ignore
     }
   }
-  const live = useRoomStore.getState().room;
-  if (checkStillValid() && live?.isPlaying && !isRoomAudioTakenOver()) {
-    await audio.play().catch(() => {});
-  }
+  await resumePlayback(audio, targetQueueId);
 }
 
 let audioListenersAttached = false;
@@ -314,6 +318,7 @@ interface AudioRuntime {
   stallRetryTimer: MutableRefObject<number | null>;
   /** 首次解密较慢时，metadata 到达后补一次播放和进度对齐 */
   readyRecoveryTimer: MutableRefObject<number | null>;
+  loadGeneration: MutableRefObject<number>;
   /** 主控本机失败：仅本地重试，不触发全屋切歌 */
   scheduleLocalRecovery: (song: QueueItem, reason: string) => void;
   recoverStalledPlayback: (
@@ -326,12 +331,7 @@ interface AudioRuntime {
     reason?: 'manual' | 'source_error' | 'system';
   }) => boolean;
   finishSong: (queueId: string) => void;
-  playAudio: (audio: HTMLAudioElement) => Promise<PlayResult>;
-  applyPlaybackResult: (
-    result: PlayResult,
-    audio: HTMLAudioElement,
-    liveRoom: NonNullable<ReturnType<typeof useRoomStore.getState>['room']>,
-  ) => void;
+  resumeRecoveredAudio: (audio: HTMLAudioElement, queueId: string) => Promise<void>;
   recoverReadyAudio: (audio: HTMLAudioElement) => void;
 }
 
@@ -379,11 +379,6 @@ function capSeekTime(time: number, song: QueueItem | null | undefined, mediaDur:
   const capBase = fileDur || trackDur || (song ? resolveAutoSkipThresholdSeconds(song, sources, fileDur) : 0) || displayDur;
   const cap = capBase > 0 ? capBase - 0.05 : time;
   return Math.max(0, Math.min(time, cap));
-}
-
-function playbackStateMatchesCurrentTrack(song: QueueItem): boolean {
-  const state = getClientPlaybackState();
-  return !state?.trackId || state.trackId === song.queueId;
 }
 
 function tryFlushPendingSnapshot(): boolean {
@@ -495,6 +490,10 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     if (
       !latestRoom?.current
       || !liveRoom.current
+      || latestRoom.id !== liveRoom.id
+      || !latestRoom.isPlaying
+      || controller.audio !== audio
+      || !isAudioBoundToQueue(audio, latestRoom.current.queueId)
       || trackKeyOf(latestRoom.current) !== trackKeyOf(liveRoom.current)
     ) {
       return;
@@ -514,12 +513,13 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
 
       if (isAudioSessionUnlocked()) {
         controller.enqueue(async () => {
-          if (isRoomAudioTakenOver()) {
-            if (!audio.paused) audio.pause();
-            return;
-          }
-          await audio.play().catch(() => {});
-          if (audio.paused) {
+          const live = useRoomStore.getState().room;
+          if (!live?.isPlaying || !live.current || live.id !== latestRoom.id || live.current.queueId !== latestRoom.current?.queueId
+            || controller.audio !== audio || !isAudioBoundToQueue(audio, live.current.queueId) || isRoomAudioTakenOver()) return;
+          const retry = await playAudio(audio);
+          if (playbackNeedsUnlock(retry, audio) && audio.paused && controller.audio === audio
+            && useRoomStore.getState().room?.current?.queueId === live.current.queueId
+            && useRoomStore.getState().room?.isPlaying && !isRoomAudioTakenOver()) {
             resetAudioSessionUnlocked();
             if (shouldShowUnlockOverlay()) {
               useAudioStore.getState().setNeedsAudioUnlock(true);
@@ -534,7 +534,63 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       return;
     }
     setNeedsAudioUnlock(false);
-  }, [controller, setNeedsAudioUnlock]);
+  }, [controller, playAudio, setNeedsAudioUnlock]);
+
+  const resumeRecoveredAudio = useCallback(async (audio: HTMLAudioElement, queueId: string) => {
+    const live = useRoomStore.getState().room;
+    if (live?.current?.queueId !== queueId || !live.isPlaying || controller.audio !== audio
+      || !isAudioBoundToQueue(audio, queueId) || isRoomAudioTakenOver()) return;
+    alignPlaybackSnapshotForTrack(audio, queueId, { seedFromRoom: !useAudioStore.getState().trackLoading });
+    const latest = useRoomStore.getState().room;
+    if (!latest?.isPlaying || latest.id !== live.id || latest.current?.queueId !== queueId) return;
+    const result = await playAudio(audio);
+    applyPlaybackResult(result, audio, latest);
+  }, [controller, playAudio, applyPlaybackResult]);
+
+  const prepareRecoveryUrl = useCallback(async (url: string, source: QueueItem['source'], keepProxy = false) => {
+    const useProxy = source !== 'qishui'
+      && shouldProxyPlaybackUrl(url, keepProxy || shouldProxySongPlaybackUrl());
+    const routedUrl = useProxy ? toProxiedMediaUrl(url) : url;
+    return (await resolveSignedApiUrl(routedUrl)) || routedUrl;
+  }, []);
+
+  const replaceRecoverySource = useCallback(async (
+    previousAudio: HTMLAudioElement,
+    queueId: string,
+    url: string,
+    { resumeAt = 0, rebuild = false }: { resumeAt?: number; rebuild?: boolean } = {},
+  ) => {
+    const live = useRoomStore.getState().room;
+    if (live?.current?.queueId !== queueId || controller.audio !== previousAudio
+      || !isAudioBoundToQueue(previousAudio, queueId)) return;
+
+    const safeOutput = isWebAudioSafeMediaUrl(url);
+    suppressAutoResumeRef.current = true;
+    let audio = previousAudio;
+    try {
+      previousAudio.pause();
+      const rebuiltForRouting = !safeOutput && setSharedAudioRouting(false, { preserveQueue: true });
+      if (rebuild && !rebuiltForRouting) resetSharedAudioElement({ preserveQueue: true });
+      if (rebuild || rebuiltForRouting) audio = initAudioRef.current?.() ?? controller.audio;
+      if (safeOutput && (isIOS() || shouldProxySongPlaybackUrl())) setSharedAudioRouting(true);
+      releaseSongAudioSource(audio);
+      applyTrackLoudness(currentLoudnessRef.current);
+      audio.src = url;
+      bindAudioQueueId(audio, queueId);
+      audio.load();
+      if (resumeAt > 0) {
+        await waitForAudioMinimumReady(audio);
+        if (controller.audio !== audio || useRoomStore.getState().room?.current?.queueId !== queueId
+          || !isAudioBoundToQueue(audio, queueId)) return;
+        try { seekAudioTo(audio, resumeAt); } catch { /* metadata 尚未就绪 */ }
+      }
+    } finally {
+      if (controller.audio === audio && useRoomStore.getState().room?.current?.queueId === queueId) {
+        suppressAutoResumeRef.current = false;
+      }
+    }
+    await resumeRecoveredAudio(audio, queueId);
+  }, [controller, resumeRecoveredAudio]);
 
   const handleSyncResult = useCallback((
     result: Awaited<ReturnType<typeof applyFollowerSync>>,
@@ -568,7 +624,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
   }, [controller]);
 
   const applySync = useCallback((
-    options: { forceZero?: boolean; forceTime?: number; forceCorrection?: boolean } = {},
+    options: { forceZero?: boolean; forceTime?: number; forceCorrection?: boolean; afterTrackLoad?: boolean } = {},
   ) => {
     const queueId = useRoomStore.getState().room?.current?.queueId;
     controller.enqueue(async () => {
@@ -581,14 +637,24 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       const audio = controller.audio;
       if (!isAudioBoundToQueue(audio, song.queueId)) return;
       if (shouldSkipForEndedTrackKey(song, audio)) return;
-      if (!playbackStateMatchesCurrentTrack(song)) return;
+      if (!alignPlaybackSnapshotForTrack(audio, song.queueId, { seedFromRoom: !useAudioStore.getState().trackLoading })) return;
       if (!audio.src) return;
+      let forceTime = options.forceTime;
+      if (options.afterTrackLoad) {
+        const state = getClientPlaybackState();
+        const target = state ? getPlaybackTime(state) : Math.max(0, Number(liveRoom.currentTime) || 0);
+        const remoteSeek = wasLastPlaybackCommitASeek();
+        const roomPlaying = useRoomStore.getState().room?.isPlaying;
+        if (!roomPlaying || audio.paused || audio.currentTime <= 0 || Math.abs(target - audio.currentTime) >= 6 || remoteSeek) {
+          forceTime = roomPlaying && !remoteSeek && target < 6 && audio.currentTime < 1 ? 0 : target;
+        }
+      }
       const result = await applyFollowerSync(audio, {
         song,
         capTime: (time, mediaDur) => capSeekTime(time, song, mediaDur),
         tvMode,
         forceZero: options.forceZero,
-        forceTime: options.forceTime,
+        forceTime,
         forceCorrection: options.forceCorrection,
       });
 
@@ -605,6 +671,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     if (!isAudioBoundToQueue(audio, liveRoom.current.queueId)) return;
     if (audio.readyState < HTMLMediaElement.HAVE_METADATA) return;
 
+    if (!alignPlaybackSnapshotForTrack(audio, liveRoom.current.queueId)) return;
     const playbackState = getClientPlaybackState();
     const targetTime = playbackState
       ? getPlaybackTime(playbackState)
@@ -625,12 +692,12 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       const audio = controller.audio;
       if (!isAudioBoundToQueue(audio, song.queueId)) return;
       if (shouldSkipForEndedTrackKey(song, audio)) return;
-      if (!playbackStateMatchesCurrentTrack(song)) return;
+      if (!alignPlaybackSnapshotForTrack(audio, song.queueId)) return;
       if (!audio.src) return;
 
       // 长时间后台后媒体可能 error / 签名失效，先换签再续播
       if (audio.error || audio.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) {
-        await reloadAudioWithFreshSign(audio, song.queueId);
+        await reloadAudioWithFreshSign(audio, song.queueId, resumeRecoveredAudio);
         const latestAfterReload = useRoomStore.getState().room;
         if (!latestAfterReload?.current || latestAfterReload.current.queueId !== song.queueId || !latestAfterReload.isPlaying || isRoomAudioTakenOver()) return;
       }
@@ -645,7 +712,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
 
       // 媒体错误时再换签重试（常见于抢焦点后解码器被掐 / 签名过期）
       if (result === 'error' && audio.paused && latestAfterResume.isPlaying) {
-        await reloadAudioWithFreshSign(audio, song.queueId);
+        await reloadAudioWithFreshSign(audio, song.queueId, resumeRecoveredAudio);
         const latestAfterRetryReload = useRoomStore.getState().room;
         if (!latestAfterRetryReload?.current || latestAfterRetryReload.current.queueId !== song.queueId || !latestAfterRetryReload.isPlaying || isRoomAudioTakenOver()) return;
         const retry = await applyVisibilityResume(audio, {
@@ -661,7 +728,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
 
       handleSyncResult(result, audio, latestAfterResume, song);
     });
-  }, [controller, tvMode, shouldSkipForEndedTrackKey, handleSyncResult]);
+  }, [controller, tvMode, shouldSkipForEndedTrackKey, handleSyncResult, resumeRecoveredAudio]);
 
   /**
    * 本机加载或播放失败时按指数退避与上限做本地恢复，避免看门狗与定时器互抢穿透后端取链
@@ -747,6 +814,11 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
 
     const stage = forcedStage ?? playbackProgressWatchdogRef.current.markRecoveryTriggered(targetQueueId, Date.now());
     const audioBefore = controller.audio;
+    const generation = loadGeneration.current;
+    const isCurrentRecovery = () => loadGeneration.current === generation
+      && useRoomStore.getState().room?.current?.queueId === targetQueueId
+      && controller.audio === audioBefore
+      && isAudioBoundToQueue(audioBefore, targetQueueId);
     const currentSrc = audioBefore.currentSrc || audioBefore.src || '';
     const source = song.source || 'netease';
     const isQishui = source === 'qishui';
@@ -785,39 +857,19 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       proxied: isProxied,
     }));
 
-    stallRecoveryInFlightRef.current = { queueId: targetQueueId };
+    const recovery = { queueId: targetQueueId };
+    stallRecoveryInFlightRef.current = recovery;
 
     const applyUrlOnAudio = async (nextUrl: string, rebuildElement: boolean) => {
-      const liveCheck = useRoomStore.getState().room;
-      if (!liveCheck?.current || liveCheck.current.queueId !== targetQueueId || !liveCheck.isPlaying || isRoomAudioTakenOver()) {
-        return;
-      }
-      if (rebuildElement) {
-        resetSharedAudioElement();
-        initAudioRef.current?.();
-      }
       await controller.exec(async () => {
         const liveNow = useRoomStore.getState().room;
-        if (!liveNow?.current || liveNow.current.queueId !== targetQueueId || !liveNow.isPlaying || isRoomAudioTakenOver()) {
+        if (!isCurrentRecovery() || !liveNow?.isPlaying || isRoomAudioTakenOver()) {
           return;
         }
-        const a = controller.audio;
-        suppressAutoResumeRef.current = true;
-        a.pause();
-        applyTrackLoudness(currentLoudnessRef.current);
-        a.src = nextUrl;
-        bindAudioQueueId(a, targetQueueId);
-        a.load();
-        suppressAutoResumeRef.current = false;
-        if (resumeAt > 0.25) {
-          await waitForAudioMinimumReady(a);
-          if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
-          try { seekAudioTo(a, resumeAt); } catch { /* metadata 尚未就绪 */ }
-        }
-        const liveAfter = useRoomStore.getState().room;
-        if (liveAfter?.current?.queueId === targetQueueId && liveAfter.isPlaying && !isRoomAudioTakenOver()) {
-          await a.play().catch(() => {});
-        }
+        await replaceRecoverySource(audioBefore, targetQueueId, nextUrl, {
+          resumeAt: resumeAt > 0.25 ? resumeAt : 0,
+          rebuild: rebuildElement,
+        });
       });
     };
 
@@ -838,13 +890,10 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           invalidateTrackUrlCache(song);
           const fallbackEntry = await fetchServiceFallbackEntry(song, { lockGlobalLowest: false });
           const liveNow = useRoomStore.getState().room;
-          if (!liveNow?.current || liveNow.current.queueId !== targetQueueId || !liveNow.isPlaying) return;
+          if (!isCurrentRecovery() || !liveNow?.isPlaying) return;
           if (fallbackEntry?.url) {
             currentLoudnessRef.current = fallbackEntry.loudness;
-            const routedUrl = (isProxied && !isProxiedMediaUrl(fallbackEntry.url) && !isSameOriginMediaUrl(fallbackEntry.url))
-              ? toProxiedMediaUrl(fallbackEntry.url)
-              : fallbackEntry.url;
-            const signedFallback = (await resolveSignedApiUrl(routedUrl)) || routedUrl;
+            const signedFallback = await prepareRecoveryUrl(fallbackEntry.url, fallbackEntry.crossSourceFrom || song.source, isProxied);
             await applyUrlOnAudio(signedFallback, true);
             const nextLabel = useAudioStore.getState().actualQualityByTrack[trackKeyOf(song)];
             const now = Date.now();
@@ -866,9 +915,10 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
             targetUrl = resolved?.url || '';
           }
           const liveNow = useRoomStore.getState().room;
-          if (!liveNow?.current || liveNow.current.queueId !== targetQueueId || !liveNow.isPlaying) return;
+          if (!isCurrentRecovery() || !liveNow?.isPlaying) return;
           if (targetUrl) {
-            const signed = (await refreshSignedApiUrl(targetUrl)) || targetUrl;
+            const routed = await prepareRecoveryUrl(targetUrl, getTrackCrossSourceFrom(song) || song.source);
+            const signed = (await refreshSignedApiUrl(routed)) || routed;
             await applyUrlOnAudio(signed, true);
             return;
           }
@@ -876,33 +926,33 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
 
         if (action === 'reload_same') {
           await controller.exec(async () => {
-            if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
-            await reloadAudioWithFreshSign(controller.audio, targetQueueId);
+            if (!isCurrentRecovery()) return;
+            await reloadAudioWithFreshSign(audioBefore, targetQueueId, resumeRecoveredAudio);
           });
           return;
         }
 
         const liveFallback = useRoomStore.getState().room;
-        if (!liveFallback?.current || liveFallback.current.queueId !== targetQueueId || !liveFallback.isPlaying) return;
+        if (!isCurrentRecovery() || !liveFallback?.isPlaying) return;
         resetSharedAudioElement();
         initAudioRef.current?.();
         scheduleLocalRecovery(song, isQishui ? 'qishui_playback_failed' : 'playback_stalled');
       } catch (error) {
         if (isAuthPlaybackError(error) || isSessionBootstrapLoginRequired()) {
-          controller.audio.pause();
+          if (isCurrentRecovery()) audioBefore.pause();
           return;
         }
         const liveErr = useRoomStore.getState().room;
-        if (liveErr?.current?.queueId === targetQueueId && liveErr.isPlaying) {
+        if (loadGeneration.current === generation && liveErr?.current?.queueId === targetQueueId && liveErr.isPlaying) {
           scheduleLocalRecovery(song, isQishui ? 'qishui_playback_failed' : 'playback_stalled');
         }
       } finally {
-        if (stallRecoveryInFlightRef.current?.queueId === targetQueueId) {
+        if (stallRecoveryInFlightRef.current === recovery) {
           stallRecoveryInFlightRef.current = null;
         }
       }
     })();
-  }, [controller, scheduleLocalRecovery]);
+  }, [controller, prepareRecoveryUrl, replaceRecoverySource, resumeRecoveredAudio, scheduleLocalRecovery]);
   recoverStalledPlaybackRef.current = recoverStalledPlayback;
 
   const requestSkip = useCallback((options: {
@@ -993,12 +1043,12 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       successRecordedTrackKey,
       stallRetryTimer,
       readyRecoveryTimer,
+      loadGeneration,
       scheduleLocalRecovery,
       recoverStalledPlayback,
       requestSkip,
       finishSong,
-      playAudio,
-      applyPlaybackResult,
+      resumeRecoveredAudio,
       recoverReadyAudio,
     };
 
@@ -1105,12 +1155,26 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         if (!isAudioBoundToQueue(audio, live.room.current.queueId)) return;
 
         const song = live.room.current;
+        const generation = runtime.loadGeneration.current;
+        const failedSrc = audio.src;
+        const isCurrentError = () => runtime.loadGeneration.current === generation
+          && controller.audio === audio
+          && useRoomStore.getState().room?.current?.queueId === song.queueId
+          && isAudioBoundToQueue(audio, song.queueId)
+          && audio.src === failedSrc;
+        const recoverFailedAttempt = (error: unknown) => {
+          if (!isCurrentError()) return;
+          if (isAuthPlaybackError(error) || isSessionBootstrapLoginRequired()) {
+            audio.pause();
+            return;
+          }
+          runtime.scheduleLocalRecovery(song, 'load_track_failed');
+        };
 
         if (isHumanCheckPending() || isSessionBootstrapLoginRequired()) return;
 
         recordSongPlaybackFailure();
 
-        const failedSrc = audio.currentSrc || audio.src;
         if (
           (song.source || 'netease') !== 'qishui'
           && failedSrc
@@ -1122,46 +1186,21 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           if (proxied && proxied !== failedSrc) {
             runtime.tempRetries.current += 1;
             const targetQueueId = song.queueId;
-            controller.enqueue(async () => {
-              const live = useRoomStore.getState().room;
-              if (!live?.current || live.current.queueId !== targetQueueId) return;
-              let freshProxied: string;
-              try {
-                freshProxied = (await refreshSignedApiUrl(proxied)) || proxied;
-              } catch (error) {
-                if (isAuthPlaybackError(error) || isSessionBootstrapLoginRequired()) {
-                  controller.audio.pause();
-                  return;
-                }
-                throw error;
-              }
-              const latest = useRoomStore.getState().room;
-              if (!latest?.current || latest.current.queueId !== targetQueueId) return;
-              const resumeAt = Number.isFinite(controller.audio.currentTime) ? controller.audio.currentTime : 0;
-              runtime.suppressAutoResumeRef.current = true;
-              controller.audio.pause();
-              controller.audio.src = freshProxied;
-              bindAudioQueueId(controller.audio, targetQueueId);
-              controller.audio.load();
-              runtime.suppressAutoResumeRef.current = false;
-              if (resumeAt > 0) {
-                await waitForAudioMinimumReady(controller.audio);
-                if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
-                try { seekAudioTo(controller.audio, resumeAt); } catch { /* ignore */ }
-              }
-              const liveAfter = useRoomStore.getState().room;
-              if (liveAfter?.current?.queueId !== targetQueueId || !liveAfter.isPlaying || isRoomAudioTakenOver()) return;
-              await controller.audio.play().catch(() => {});
-            });
+            void controller.exec(async () => {
+              if (!isCurrentError()) return;
+              const freshProxied = (await refreshSignedApiUrl(proxied)) || proxied;
+              if (!isCurrentError()) return;
+              const resumeAt = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+              await replaceRecoverySource(audio, targetQueueId, freshProxied, { resumeAt });
+            }).catch(recoverFailedAttempt);
             return;
           }
         }
 
         // 汽水严禁回退到 media-proxy（那是服务端拉密文/解密路径）；只走本地解密或恢复逻辑。
         if ((song.source || 'netease') === 'qishui') {
-          const targetQueueId = song.queueId;
           void classifyMediaPlaybackError(audio).then((errorClass) => {
-            if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
+            if (!isCurrentError()) return;
             if (errorClass === 'auth') {
               controller.audio.pause();
               return;
@@ -1173,13 +1212,13 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
               return;
             }
             runtime.scheduleLocalRecovery(song, 'qishui_playback_failed');
-          });
+          }).catch(recoverFailedAttempt);
           return;
         }
 
         const targetQueueId = song.queueId;
         void classifyMediaPlaybackError(audio).then((errorClass) => {
-          if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
+          if (!isCurrentError()) return;
           if (errorClass === 'auth') {
             controller.audio.pause();
             return;
@@ -1187,10 +1226,10 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           if (errorClass === 'temporary') {
             if (runtime.tempRetries.current < MAX_TEMP_PLAYBACK_RETRIES) {
               runtime.tempRetries.current += 1;
-              controller.enqueue(async () => {
-                if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
-                await reloadAudioWithFreshSign(controller.audio, targetQueueId);
-              });
+              void controller.exec(async () => {
+                if (!isCurrentError()) return;
+                await reloadAudioWithFreshSign(audio, targetQueueId, runtime.resumeRecoveredAudio);
+              }).catch(recoverFailedAttempt);
               return;
             }
             // 重试耗尽：只本地恢复，不因房主网络差而全屋切歌
@@ -1219,8 +1258,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           const isCodecUnsupported = audio.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
           runtime.lowestFallbackAttempted.current = true;
           const beforeLocked = isPlaybackQualityLockedToLowest();
-          void fetchServiceFallbackEntry(song, { lockGlobalLowest: !isCodecUnsupported }).then(async (fallbackEntry) => {
-            if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
+          return fetchServiceFallbackEntry(song, { lockGlobalLowest: !isCodecUnsupported }).then(async (fallbackEntry) => {
+            if (!isCurrentError()) return;
             if (fallbackEntry?.url) {
               if (!isCodecUnsupported) {
                 const qualityDowngraded = ensureLowestQualityForLocalRecovery(song)
@@ -1231,33 +1270,13 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
               if (isCachedUrlCrossSource(song) || isTrackCrossSource(song)) {
                 markTrackCrossSource(song, getCachedUrlCrossSourceFrom(song));
               }
-              let freshFallback: string;
-              try {
-                freshFallback = (await resolveSignedApiUrl(fallbackEntry.url)) || fallbackEntry.url;
-              } catch (error) {
-                if (isAuthPlaybackError(error) || isSessionBootstrapLoginRequired()) {
-                  controller.audio.pause();
-                  return;
-                }
-                throw error;
-              }
-              if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
-              controller.enqueue(async () => {
-                if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
-                const a = controller.audio;
-                runtime.suppressAutoResumeRef.current = true;
+              const freshFallback = await prepareRecoveryUrl(fallbackEntry.url, fallbackEntry.crossSourceFrom || song.source);
+              if (!isCurrentError()) return;
+              await controller.exec(async () => {
+                if (!isCurrentError()) return;
                 runtime.currentLoudnessRef.current = fallbackEntry.loudness;
-                applyTrackLoudness(fallbackEntry.loudness);
-                a.pause();
                 // 直接换 src，勿对旧媒体 seek 0（否则可能闪播旧源开头）
-                a.src = freshFallback;
-                bindAudioQueueId(a, targetQueueId);
-                a.load();
-                runtime.suppressAutoResumeRef.current = false;
-                const liveAfter = useRoomStore.getState().room;
-                if (liveAfter?.current?.queueId === targetQueueId && liveAfter.isPlaying && !isRoomAudioTakenOver()) {
-                  await a.play().catch(() => {});
-                }
+                await replaceRecoverySource(audio, targetQueueId, freshFallback);
               });
               return;
             }
@@ -1272,7 +1291,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
             }
             runtime.scheduleLocalRecovery(song, 'service_no_fallback');
           });
-        });
+        }).catch(recoverFailedAttempt);
       });
 
       audio.addEventListener('stalled', () => {
@@ -1300,6 +1319,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         const targetQueueId = live.room.current.queueId;
         runtime.stallRetryTimer.current = window.setTimeout(() => {
           runtime.stallRetryTimer.current = null;
+          if (controller.audio !== audio || !isAudioBoundToQueue(audio, targetQueueId)) return;
           if (audio.paused || audio.ended) return;
           if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
           const latestRoom = useRoomStore.getState().room;
@@ -1310,6 +1330,12 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       });
 
       audio.addEventListener('playing', () => {
+        const liveRoom = useRoomStore.getState().room;
+        if (liveRoom?.isPlaying && liveRoom.current && isAudioBoundToQueue(audio, liveRoom.current.queueId)
+          && controller.audio === audio && !audio.paused && !audio.ended) {
+          getSharedAudioOutput();
+          ensureSharedAudioOutputHealthy();
+        }
         const runtime = activeAudioRuntime;
         if (runtime) {
           runtime.tempRetries.current = 0;
@@ -1318,7 +1344,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
             runtime.stallRetryTimer.current = null;
           }
 
-          const live = useRoomStore.getState().room?.current;
+          const live = liveRoom?.current;
           if (live) {
             clearLocalRecoveryTimer(live.queueId);
             localRecoveryTracker.reset(live.queueId);
@@ -1403,7 +1429,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     }
 
     return audio;
-  }, [controller, scheduleLocalRecovery, recoverStalledPlayback, requestSkip, finishSong, playAudio, applyPlaybackResult, recoverReadyAudio]);
+  }, [controller, scheduleLocalRecovery, recoverStalledPlayback, requestSkip, finishSong, prepareRecoveryUrl, replaceRecoverySource, resumeRecoveredAudio, recoverReadyAudio]);
   initAudioRef.current = initAudio;
 
   const retryPlayback = useCallback(async (fromUserGesture = false) => {
@@ -1606,7 +1632,6 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         let crossSourceFrom: ReturnType<typeof getTrackCrossSourceFrom>;
         let loudness: { gain?: number; peak?: number; lra?: number } | undefined;
         let duration: number | undefined;
-        let qishuiWebAudio = false;
         let cachedAudio: Blob | null = null;
         let audioCacheKey = '';
         try {
@@ -1686,7 +1711,6 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
             }
             if (localResult.status === 'ok' && localResult.url !== playbackUrl) {
               playbackUrl = localResult.url;
-              qishuiWebAudio = isIOS() || shouldProxySongPlaybackUrl();
             }
           }
           qualityLabel = resolvedMeta.qualityLabel;
@@ -1746,23 +1770,19 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
 
         if (gen !== loadGeneration.current) return;
 
-        const effectiveSource = crossSourceFrom || current.source || 'netease';
-        const useWebAudioOutput = isIOS()
-          || qishuiWebAudio
-          || (Boolean(cachedAudio) && shouldProxySongPlaybackUrl())
-          || (shouldProxySongPlaybackUrl() && isProxiedMediaUrl(playbackUrl))
-          || (isIOS() && effectiveSource === 'kugou' && isProxiedMediaUrl(playbackUrl));
-        setSharedAudioRouting(useWebAudioOutput);
-        initAudio();
+        // 前一曲已接入 Web Audio 时，换到直链需要新的媒体元素
 
         let backgroundAutoStart = false;
         await controller.exec(async () => {
           if (gen !== loadGeneration.current) return;
-          const audio = controller.audio;
           const liveNow = useRoomStore.getState().room?.current;
           if (!liveNow || liveNow.queueId !== current.queueId) return;
           // 换源前保持 suppress：禁止对旧 src seek 0，否则后台竞态 play 会闪播旧曲开头
           suppressAutoResumeRef.current = true;
+          const useWebAudioOutput = (Boolean(cachedAudio) || isWebAudioSafeMediaUrl(playbackUrl))
+            && (isIOS() || shouldProxySongPlaybackUrl());
+          setSharedAudioRouting(useWebAudioOutput, { preserveQueue: true });
+          const audio = initAudio();
           currentLoudnessRef.current = loudness;
           applyTrackLoudness(loudness);
           audio.pause();
@@ -1770,7 +1790,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           // 先用已知进度占位，避免换源瞬间进度条跳回 0；真正对齐在 load 完成后 forceTime
           {
             const pb = getClientPlaybackState();
-            const previewTime = pb
+            const previewTime = pb?.trackId === current.queueId
               ? getPlaybackTime(pb)
               : Math.max(0, Number(useRoomStore.getState().room?.currentTime) || 0);
             snapSmoothPlaybackTime(justSkippedRef.current ? 0 : previewTime);
@@ -1784,7 +1804,22 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
               return local.url;
             }
             : undefined;
-          setSongAudioSource(audio, playbackUrl, cachedAudio, audioCacheKey, recoverQishui);
+          setSongAudioSource(audio, playbackUrl, cachedAudio, audioCacheKey, recoverQishui, async (fallbackUrl, time) => {
+            try {
+              const nextUrl = await prepareRecoveryUrl(fallbackUrl, crossSourceFrom || current.source);
+              await controller.exec(async () => {
+                if (audioCacheAbort.signal.aborted || gen !== loadGeneration.current) return;
+                await replaceRecoverySource(audio, queueId, nextUrl, { resumeAt: time });
+              });
+            } catch (error) {
+              if (audioCacheAbort.signal.aborted || gen !== loadGeneration.current) return;
+              if (isAuthPlaybackError(error) || isSessionBootstrapLoginRequired()) {
+                controller.audio.pause();
+                return;
+              }
+              scheduleLocalRecovery(current, 'load_track_failed');
+            }
+          });
           bindAudioQueueId(audio, current.queueId);
           audio.load();
           if (
@@ -2011,30 +2046,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
               || (isAudioBoundToQueue(controller.audio, live.current.queueId) && !controller.audio.paused)
             )
           ) {
-            const wasNewTrack = justSkippedRef.current;
             justSkippedRef.current = false;
-            tryFlushPendingSnapshot();
-            if (wasNewTrack) {
-              if (!controller.audio.paused && controller.audio.currentTime > 0 && controller.audio.currentTime < 6) {
-                applySync();
-              } else {
-                applySync({ forceZero: true });
-              }
-            } else {
-              const pb = getClientPlaybackState();
-              const targetTime = pb
-                ? getPlaybackTime(pb)
-                : Math.max(0, Number(live.currentTime) || 0);
-              if (
-                !controller.audio.paused
-                && controller.audio.currentTime > 0
-                && Math.abs(targetTime - controller.audio.currentTime) < 6
-              ) {
-                applySync();
-              } else {
-                applySync({ forceTime: targetTime < 6 && controller.audio.currentTime < 1 ? 0 : targetTime });
-              }
-            }
+            applySync({ afterTrackLoad: true });
           }
         }
       }
@@ -2060,6 +2073,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     setNeedsAudioUnlock,
     playAudio,
     applyPlaybackResult,
+    prepareRecoveryUrl,
+    replaceRecoverySource,
     reportPlaybackMedia,
   ]);
 
@@ -2214,6 +2229,9 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       const audio = controller.audio;
       const audioStore = useAudioStore.getState();
       const queueId = current?.queueId ?? null;
+      if (liveRoom?.isPlaying && queueId && isAudioBoundToQueue(audio, queueId) && !audio.paused && !audio.ended) {
+        ensureSharedAudioOutputHealthy();
+      }
       const observation = playbackProgressWatchdogRef.current.observe({
         nowMs: Date.now(),
         queueId,
@@ -2247,14 +2265,14 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     const liveRoom = useRoomStore.getState().room;
     if (!liveRoom?.current) return;
     if (!canSyncAudioForQueue(controller.audio, liveRoom.current.queueId)) return;
-    if (!playbackStateMatchesCurrentTrack(liveRoom.current)) return;
+    if (!alignPlaybackSnapshotForTrack(controller.audio, liveRoom.current.queueId)) return;
     if (skippingRef.current) return;
 
     const wasNewTrack = justSkippedRef.current;
     justSkippedRef.current = false;
     if (!wasNewTrack && shouldSkipForEndedTrackKey(liveRoom.current, controller.audio)) return;
 
-    applySync(wasNewTrack ? { forceZero: true } : { forceCorrection: true });
+    applySync(wasNewTrack ? { afterTrackLoad: true } : { forceCorrection: true });
   }, [playbackVersion, trackLoading, applySync, shouldSkipForEndedTrackKey, controller]);
 
   // 离散同步：Worker 驱动保活，后台可补播或利用已有缓冲追赶，前台仅曲末对齐
@@ -2269,8 +2287,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       if (useAudioStore.getState().trackLoading) return;
       if (isAudioBuffering(controller.audio)) return;
       if (!canSyncAudioForQueue(controller.audio, liveRoom.current.queueId)) return;
-      tryFlushPendingSnapshot();
-      if (!playbackStateMatchesCurrentTrack(liveRoom.current)) return;
+      if (!alignPlaybackSnapshotForTrack(controller.audio, liveRoom.current.queueId)) return;
       if (shouldSkipForEndedTrackKey(liveRoom.current, controller.audio)) return;
       if (!controller.audio.src) return;
       applySync();
@@ -2283,8 +2300,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       const liveRoom = useRoomStore.getState().room;
       if (!liveRoom?.current || skippingRef.current) return;
       if (!canSyncAudioForQueue(controller.audio, liveRoom.current.queueId)) return;
-      if (!playbackStateMatchesCurrentTrack(liveRoom.current)) return;
       if (useAudioStore.getState().trackLoading) return;
+      if (!alignPlaybackSnapshotForTrack(controller.audio, liveRoom.current.queueId)) return;
 
       const song = liveRoom.current;
       controller.enqueue(async () => {
@@ -2369,12 +2386,11 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         return;
       }
 
-      if (!playbackStateMatchesCurrentTrack(current)) return;
       if (shouldSkipForEndedTrackKey(current, controller.audio)) return;
       if (useAudioStore.getState().trackLoading) return;
       if (!controller.audio.src) return;
 
-      tryFlushPendingSnapshot();
+      if (!alignPlaybackSnapshotForTrack(controller.audio, current.queueId)) return;
       applyVisibilitySync();
 
       // 部分 Android WebView 抢焦点后首次 play 会静默失败，短延迟再补一次
@@ -2525,8 +2541,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       const liveRoom = useRoomStore.getState().room;
       if (isRoomAudioTakenOver()) return;
       if (!controller.audio.src || !liveRoom?.current || !liveRoom.isPlaying) return;
-      if (!playbackStateMatchesCurrentTrack(liveRoom.current)) return;
       if (useAudioStore.getState().trackLoading || skippingRef.current) return;
+      if (!alignPlaybackSnapshotForTrack(controller.audio, liveRoom.current.queueId)) return;
       applySync();
     });
   }, [applySync]);
@@ -2556,10 +2572,9 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       if (skippingRef.current || controller.isRunning) return;
       if (!controller.audio.src || !controller.audio.paused) return;
       if (!canSyncAudioForQueue(controller.audio, liveRoom.current.queueId)) return;
-      if (!playbackStateMatchesCurrentTrack(liveRoom.current)) return;
+      if (!alignPlaybackSnapshotForTrack(controller.audio, liveRoom.current.queueId, { seedFromRoom: !loading })) return;
       if (shouldSkipForEndedTrackKey(liveRoom.current, controller.audio)) return;
 
-      tryFlushPendingSnapshot();
       // 等待解锁期间也要把暂停的 audio 对齐到服务端，点击后不会从旧进度开播
       applySync({ forceCorrection: true });
     };

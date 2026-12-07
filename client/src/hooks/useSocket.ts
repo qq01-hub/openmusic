@@ -15,7 +15,7 @@ import { songKey } from '../api/music';
 import { invalidateRoomHighlightsCache } from '../api/music/toplist';
 import { isElectronRenderer } from '../lib/electronLyrics';
 
-import type { ChatMention, ChatReplyRef, ChatMessage, FavoriteSong, PlaybackMediaShare, PlaybackState, QueueItem, RoomAiConfig, RoomSongPulse, RoomState, Song, SongHistoryItem } from '../types';
+import type { ChatMention, ChatReplyRef, ChatMessage, FavoritePlatformSyncResult, FavoriteSong, PlaybackMediaShare, PlaybackState, QueueItem, RoomAiConfig, RoomSongPulse, RoomState, Song, SongHistoryItem } from '../types';
 import { sanitizeIncomingChatMessage } from '../lib/chatAi';
 
 import { stopSharedAudio } from '../lib/audioElement';
@@ -1097,6 +1097,31 @@ export function useSocket() {
 
     s.on('chat_message', onChatMessage);
     s.on('room_song_pulse', onRoomSongPulse);
+    s.on('favorite_platform_sync_result', (result: FavoritePlatformSyncResult) => {
+      if (!result || typeof result !== 'object') return;
+      const platformNames: Record<string, string> = {
+        netease: '网易云',
+        tencent: 'QQ 音乐',
+        kugou: '酷狗',
+        qishui: '汽水',
+      };
+      const label = platformNames[result.platform] || result.platform;
+      if (result.ok) {
+        window.dispatchEvent(new CustomEvent('openmusic:visual-toast', {
+          detail: {
+            message: result.like ? `已同步加入${label}「我喜欢」` : `已同步取消${label}「我喜欢」`,
+            type: 'success',
+          },
+        }));
+      } else {
+        const message = result.code === 'MUSIC_ACCOUNT_INVALID'
+          ? `${label}登录已失效，未同步喜欢，请重新扫码绑定`
+          : (result.error || `${label}喜欢同步失败`);
+        window.dispatchEvent(new CustomEvent('openmusic:visual-toast', {
+          detail: { message, type: 'error' },
+        }));
+      }
+    });
     s.on('chat_history_cleared', ({ roomId, clearedAt }: { roomId: string; clearedAt: number }) => {
       useChatStore.getState().clearHistory(roomId, clearedAt);
     });

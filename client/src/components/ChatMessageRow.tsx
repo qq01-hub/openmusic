@@ -441,10 +441,10 @@ function ChatMessageRow({
 }: ChatMessageRowProps) {
   const [menuPos, setMenuPos] = useState<ChatMessageMenuPos | null>(null);
   const [expandProcessingSteps, setExpandProcessingSteps] = useState(false);
+  const hasAiProcessing = Boolean(aiProcessing);
   useLayoutEffect(() => {
-    if (!aiProcessing) return;
     onContentResize?.();
-  }, [aiProcessing?.status, aiProcessing?.stepText, aiProcessing?.thoughtSteps?.length, onContentResize]);
+  }, [hasAiProcessing, aiProcessing?.status, aiProcessing?.stepText, aiProcessing?.error, aiProcessing?.thoughtSteps?.length, onContentResize]);
   const myAvatarUrl = useRoomStore((s) => s.avatar_url);
   const { userMap, nicknames } = getRoomUserIndex(room.users);
   const canRecall = canRecallChatMessage(msg, myUserId, {
@@ -720,18 +720,18 @@ function ChatMessageRow({
             )}
             {aiProcessing && (
               <div
-                className={`mt-1.5 flex max-w-full flex-col gap-1 rounded-xl border px-3 py-2 text-[11px] ${
+                className={`mt-1 flex w-fit max-w-full flex-col gap-0.5 rounded-md border px-2 py-0.5 text-[10px] leading-[15px] ${
                   aiProcessing.status === 'error'
-                    ? 'border-amber-400/30 bg-amber-950/40 text-amber-100'
-                    : 'border-white/10 bg-netease-dark/80 text-netease-muted'
+                    ? 'border-amber-300/20 bg-amber-900/20 text-amber-100/90'
+                    : 'om-ai-thinking-card'
                 } ${isMe ? 'self-end' : 'self-start'}`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5 font-medium">
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex min-w-0 items-center gap-1 font-medium">
                     {aiProcessing.status !== 'error' && (
-                      <Loader2 className="h-3.5 w-3.5 flex-shrink-0 animate-spin text-amber-200" aria-hidden="true" />
+                      <Loader2 className="om-ai-thinking-icon h-2.5 w-2.5 flex-shrink-0 motion-safe:animate-spin" aria-hidden="true" />
                     )}
-                    <span className="min-w-0 whitespace-pre-wrap break-words leading-relaxed" role="status" aria-live="polite">
+                    <span className="min-w-0 whitespace-pre-wrap break-words leading-[15px]" role="status" aria-live="polite">
                       {aiProcessing.status === 'error'
                         ? `AI 连续重试失败：${aiProcessing.error || '请稍后再试'}`
                         : aiProcessing.status === 'queued'
@@ -746,16 +746,18 @@ function ChatMessageRow({
                         setExpandProcessingSteps((v) => !v);
                         requestAnimationFrame(() => onContentResize?.());
                       }}
-                      className="flex flex-shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-[10px] hover:bg-white/10 hover:text-white/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-200"
+                      className={`flex flex-shrink-0 items-center gap-0.5 rounded px-1 py-0 text-[9.5px] hover:bg-white/10 hover:text-white/90 focus-visible:outline focus-visible:outline-2 ${
+                        aiProcessing.status === 'error' ? 'focus-visible:outline-amber-200' : 'focus-visible:outline-sky-200'
+                      }`}
                       aria-expanded={expandProcessingSteps}
                     >
                       <span>进展({aiProcessing.thoughtSteps.length})</span>
-                      {expandProcessingSteps ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                      {expandProcessingSteps ? <ChevronDown className="h-2.5 w-2.5" /> : <ChevronRight className="h-2.5 w-2.5" />}
                     </button>
                   )}
                 </div>
                 {expandProcessingSteps && Array.isArray(aiProcessing.thoughtSteps) && aiProcessing.thoughtSteps.length > 0 && (
-                  <ul className="mt-1 space-y-1 border-t border-white/10 pt-1.5 text-[10px]">
+                  <ul className="mt-0.5 space-y-0.5 border-t border-white/10 pt-1 text-[9.5px]">
                     {aiProcessing.thoughtSteps.map((step, idx) => (
                       <li key={`proc-step-${idx}`} className="flex items-start gap-1.5">
                         <span className="opacity-70">{idx + 1}.</span>

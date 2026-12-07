@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, Sparkles, Trash2, UserPlus, X } from 'lucide-react';
+import { useScrollJelly } from '../hooks/useScrollJelly';
 import type { RoomMemberSettings, RoomMemberTier, RoomUser } from '../types';
 import {
   BADGE_LABEL_PRESETS,
@@ -207,6 +208,19 @@ export default function RoomMemberModal({
     previewNickname,
   );
 
+  const memberListScrollRef = useRef<HTMLDivElement>(null);
+  const memberConfigScrollRef = useRef<HTMLDivElement>(null);
+
+  useScrollJelly(memberListScrollRef, {
+    enabled: open,
+    resetKey: `${userFilter}:${query.trim()}`,
+  });
+  useScrollJelly(memberConfigScrollRef, {
+    enabled: open && Boolean(selectedUser),
+    resetKey: selectedUser?.id || '',
+    itemSelector: ':scope > div',
+  });
+
   if (!open) return null;
 
   const selectUser = (userId: string) => {
@@ -310,7 +324,7 @@ export default function RoomMemberModal({
               </div>
             </div>
 
-            <div className="min-h-0 max-h-[150px] flex-1 overflow-y-auto px-2 pb-2 lg:max-h-none">
+            <div ref={memberListScrollRef} className="min-h-0 max-h-[150px] flex-1 overflow-y-auto overflow-x-hidden px-2 pb-2 lg:max-h-none">
               {assignableUsers.length === 0 ? (
                 <p className="px-2 py-8 text-center text-xs text-netease-muted">暂无可设置的成员</p>
               ) : selectableUsers.length === 0 ? (
@@ -362,7 +376,7 @@ export default function RoomMemberModal({
               </div>
             ) : (
               <>
-                <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-3 sm:px-4">
+                <div ref={memberConfigScrollRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-3 py-3 sm:px-4">
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-2">
                       <MemberTierBadge tier={draft} />

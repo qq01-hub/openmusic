@@ -1,8 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { X, Sparkles } from 'lucide-react';
 import type { PlaylistSearchItem } from '../api/music/playlist';
 import RecommendedPlaylistsPanel from './RecommendedPlaylistsPanel';
 import { immersiveGlassModal, immersiveGlassSheetHeader } from '../lib/immersiveGlass';
+import { useScrollJelly } from '../hooks/useScrollJelly';
 
 interface Props {
   open: boolean;
@@ -12,6 +13,12 @@ interface Props {
 }
 
 export default function RecommendedPlaylistsDrawer({ open, immersive = false, onClose, onSelectPlaylist }: Props) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useScrollJelly(scrollRef, {
+    enabled: open,
+    itemSelector: '.modal-card-grid-item',
+  });
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -58,7 +65,7 @@ export default function RecommendedPlaylistsDrawer({ open, immersive = false, on
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="room-modal-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div ref={scrollRef} className="room-modal-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <RecommendedPlaylistsPanel hideHeader immersive={immersive} onSelectPlaylist={handleSelect} />
         </div>
       </div>

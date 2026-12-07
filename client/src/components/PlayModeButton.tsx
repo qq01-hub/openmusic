@@ -261,7 +261,7 @@ export default function PlayModeButton({
           onContextMenu={handleContextMenu}
           onDoubleClick={handleDoubleClick}
           disabled={busy}
-          className={`inline-flex min-h-[40px] min-w-[40px] flex-shrink-0 items-center justify-center rounded-full transition-[color,background-color,opacity,transform] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-netease-red/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black disabled:cursor-wait disabled:opacity-50 ${
+          className={`om-ico-btn inline-flex min-h-[40px] min-w-[40px] flex-shrink-0 items-center justify-center rounded-full transition-[color,background-color,opacity,transform] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-netease-red/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black disabled:cursor-wait disabled:opacity-50 ${
             !canControl ? 'cursor-not-allowed opacity-50' : 'active:scale-95'
           } ${
             playMode === 'order'
@@ -276,7 +276,7 @@ export default function PlayModeButton({
           data-play-mode={playMode}
         >
           <span key={modeAnimSeq} className={modeAnimSeq > 0 ? 'om-mode-switch-pop' : 'inline-flex items-center justify-center'}>
-            <Icon className={iconClassName} />
+            <Icon className={`om-ico om-ico--mode ${iconClassName}`} />
           </span>
         </button>
       </Tooltip>

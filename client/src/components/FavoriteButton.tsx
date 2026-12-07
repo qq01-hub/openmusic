@@ -121,7 +121,7 @@ const FavoriteButtonView = memo(function FavoriteButtonView({
 
   const tip = error || `${titlePrefix}${favorited ? '取消收藏' : '收藏'}${onDoubleClick ? '（双击选分类）' : ''}`;
   const TipWrapper = useQueueTip ? QueueTip : Tooltip;
-  const heartIcon = <Heart className={`${iconClassName} ${favorited ? 'fill-current text-rose-400' : ''}`} />;
+  const heartIcon = <Heart className={`om-ico om-ico--heart ${iconClassName} ${favorited ? 'fill-current text-rose-400' : ''}`} />;
   const showSparks = burst?.kind === 'add';
   const heartAnimKey = pulseSeq !== undefined
     ? `p-${pulseSeq}`
@@ -142,7 +142,7 @@ const FavoriteButtonView = memo(function FavoriteButtonView({
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         disabled={!song || loading}
-        className={`om-press relative flex flex-shrink-0 items-center justify-center overflow-visible rounded-full disabled:opacity-50 ${hoverClass} ${className} ${favorited ? '!text-rose-400' : ''}`}
+        className={`om-press om-ico-btn relative flex flex-shrink-0 items-center justify-center overflow-visible rounded-full disabled:opacity-50 ${hoverClass} ${className} ${favorited ? '!text-rose-400' : ''}`}
         aria-label={favorited ? '取消收藏' : '收藏'}
       >
         {showSparks && (

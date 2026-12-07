@@ -15,6 +15,7 @@ import TruncateTip from "./TruncateTip";
 import UserRoleMarks from "./UserRoleMarks";
 import type { RoomUser } from "../types";
 import { useScrollToTopOnPageChange } from "../hooks/useScrollToTopOnPageChange";
+import { useScrollJelly } from "../hooks/useScrollJelly";
 import { isHostPageHidden, subscribeHostVisibility } from "../hooks/useVisualRenderPolicy";
 
 const USERS_PAGE_SIZE = 50;
@@ -126,6 +127,11 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
     currentPage * USERS_PAGE_SIZE,
   );
   useScrollToTopOnPageChange(currentPage, listRef);
+  useScrollJelly(listRef, {
+    enabled: open && Boolean(dropdownPos),
+    resetKey: currentPage,
+    itemSelector: ":scope > div",
+  });
 
   useEffect(() => {
     setPage((current) => open ? Math.min(current, totalPages) : 1);
@@ -377,10 +383,10 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
         <button
           type="button"
           onClick={() => setOpen((value) => !value)}
-          className="om-press-sm flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-xs text-netease-muted transition-colors hover:border-white/15 hover:bg-white/[0.07] hover:text-white"
+          className="om-press-sm om-ico-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-xs text-netease-muted transition-colors hover:border-white/15 hover:bg-white/[0.07] hover:text-white"
           aria-label="查看房间用户"
         >
-          <Users className="h-3.5 w-3.5 shrink-0" />
+          <Users className="om-ico om-ico--users h-3.5 w-3.5 shrink-0" />
           <div className="flex -space-x-2">
             {orderedUsers.slice(0, 5).map((user) => (
               <Tooltip key={user.id} content={user.id === creatorId ? `${user.nickname}（房主）` : user.nickname} side="bottom" disabled={open}>
@@ -438,7 +444,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
             </button>
           </div>
 
-          <div ref={listRef} className="min-h-0 flex-1 max-h-80 space-y-1.5 overflow-y-auto pr-0.5">
+          <div ref={listRef} className="min-h-0 flex-1 max-h-80 space-y-1.5 overflow-y-auto overflow-x-hidden pr-0.5">
             {pagedUsers.map((user) => {
               const isMe = user.id === mySocketId;
               const isRoomCreator = Boolean(creatorId && user.id === creatorId);

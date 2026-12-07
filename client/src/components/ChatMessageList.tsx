@@ -150,7 +150,9 @@ function VirtualChatRow({ index, style, data }: ListChildComponentProps<VirtualR
   const reportSize = useCallback(() => {
     const el = rowRef.current;
     if (!el || !msg) return;
-    const measured = Math.ceil(el.getBoundingClientRect().height) + ROW_GAP_PX;
+    // 使用未受 transform 缩放影响的真实布局高度，避免入场缩放动画把行高测小导致底部裁切
+    const layoutHeight = Math.max(el.offsetHeight, el.scrollHeight);
+    const measured = Math.ceil(layoutHeight) + ROW_GAP_PX;
     if (measured > 0) setRowHeightRef.current(index, msg.id, measured);
   }, [index, msg]);
 
@@ -595,9 +597,18 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
   }, [handleScroll, messages]);
 
   useEffect(() => () => {
-    if (scrollbarHideTimerRef.current !== null) window.clearTimeout(scrollbarHideTimerRef.current);
-    if (measureFrameRef.current !== null) cancelAnimationFrame(measureFrameRef.current);
-    if (welcomeConfettiRafRef.current !== null) cancelAnimationFrame(welcomeConfettiRafRef.current);
+    if (scrollbarHideTimerRef.current !== null) {
+      window.clearTimeout(scrollbarHideTimerRef.current);
+      scrollbarHideTimerRef.current = null;
+    }
+    if (measureFrameRef.current !== null) {
+      cancelAnimationFrame(measureFrameRef.current);
+      measureFrameRef.current = null;
+    }
+    if (welcomeConfettiRafRef.current !== null) {
+      cancelAnimationFrame(welcomeConfettiRafRef.current);
+      welcomeConfettiRafRef.current = null;
+    }
     for (const timer of freshCleanupTimersRef.current) window.clearTimeout(timer);
     freshCleanupTimersRef.current.clear();
   }, []);

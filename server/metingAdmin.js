@@ -1490,3 +1490,71 @@ export async function fetchMetingUserPlaylistTracks(platform, cookie, playlistId
     .filter(Boolean);
   return { ok: true, data: songs };
 }
+
+export async function syncMetingUserFavorite({
+  platform,
+  id,
+  like,
+  cookie,
+  kugouPlatform = '',
+  name = '',
+  artist = '',
+  signal,
+} = {}) {
+  const plat = normalizeMusicAccountPlatform(platform);
+  if (!plat) {
+    return { ok: false, status: 400, code: 'INVALID_MUSIC_PLATFORM', error: '不支持的音源平台' };
+  }
+  const songId = String(id || '').trim();
+  if (!songId || songId.length > 128) {
+    return { ok: false, status: 400, code: 'INVALID_SONG_ID', error: '歌曲 ID 无效' };
+  }
+  if (typeof like !== 'boolean') {
+    return { ok: false, status: 400, code: 'INVALID_LIKE_FLAG', error: '收藏状态无效' };
+  }
+  const credential = ensureKugouCookiePlatform(plat, cookie, kugouPlatform);
+  if (!credential) {
+    return { ok: false, status: 400, code: 'MUSIC_COOKIE_REQUIRED', error: '未绑定该平台音乐账号' };
+  }
+  const result = await metingAdminFetch('/admin/openmusic/favorite', {
+    method: 'POST',
+    timeoutMs: 18_000,
+    signal,
+    extraHeaders: { 'X-OpenMusic-Cookie': credential },
+    body: {
+      server: plat,
+      id: songId,
+      like,
+      ...(name ? { name: String(name).trim().slice(0, 120) } : {}),
+      ...(artist ? { artist: String(artist).trim().slice(0, 120) } : {}),
+    },
+  });
+  if (!result.ok) {
+    if (result.status === 404 || result.code === 'FAVORITE_SYNC_UNSUPPORTED') {
+      return {
+        ok: false,
+        status: 501,
+        code: 'METING_FAVORITE_SYNC_UNSUPPORTED',
+        error: '当前音源服务版本暂不支持收藏同步，请升级 Meting-API',
+      };
+    }
+    if (result.code === 'FAVORITE_SYNC_REJECTED') {
+      return {
+        ok: false,
+        status: 422,
+        code: 'FAVORITE_SYNC_REJECTED',
+        error: result.error || '平台暂不支持同步该歌曲的喜欢状态',
+      };
+    }
+    if (result.code === 'SONG_NOT_FOUND') {
+      return {
+        ok: false,
+        status: 404,
+        code: 'SONG_NOT_FOUND',
+        error: result.error || '对应平台未找到该歌曲',
+      };
+    }
+    return classifyPersonalLibraryFailure(result, { allowUnsupported400: false });
+  }
+  return { ok: true, data: result.data };
+}

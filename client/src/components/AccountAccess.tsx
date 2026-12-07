@@ -50,7 +50,14 @@ import { refreshSocketSession } from '../hooks/useSocket';
 import { announceAccountSessionChanged } from '../lib/accountSessionSignal';
 import { hasAnonymousAccess, hasVerifiedAccountSession } from '../lib/accountAccessSession';
 import { isAccountSessionSupersededError } from '../lib/accountSessionRecovery';
-import { fetchAccountMusicAccounts, setAccountMusicShared, deleteAccountMusicAccount } from '../api/accountMusic';
+import {
+  DEFAULT_FAVORITE_SYNC_PREFS,
+  fetchAccountMusicAccounts,
+  fetchFavoriteSyncPrefs,
+  setAccountMusicShared,
+  deleteAccountMusicAccount,
+  updateFavoriteSyncPrefs,
+} from '../api/accountMusic';
 import { listAccountRooms } from '../api/accountRooms';
 import type { AccountRoomSummary, RoomMusicAccounts } from '../types';
 
@@ -208,6 +215,7 @@ export default function AccountAccess({
   const [challengeAttempt, setChallengeAttempt] = useState(0);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [musicAccounts, setMusicAccounts] = useState<RoomMusicAccounts>({ netease: null, tencent: null, kugou: null, qishui: null });
+  const [favoriteSyncPrefs, setFavoriteSyncPrefs] = useState(DEFAULT_FAVORITE_SYNC_PREFS);
   const [accountRooms, setAccountRooms] = useState<AccountRoomSummary[]>([]);
   const [accountDataLoading, setAccountDataLoading] = useState(false);
   const [deletionConfirmation, setDeletionConfirmation] = useState('');
@@ -236,8 +244,16 @@ export default function AccountAccess({
 
   const refreshAccountDetails = useCallback(() => {
     setAccountDataLoading(true);
-    void Promise.all([fetchAccountMusicAccounts(), listAccountRooms()])
-      .then(([accounts, rooms]) => { setMusicAccounts(accounts); setAccountRooms(rooms); })
+    void Promise.all([
+      fetchAccountMusicAccounts(),
+      listAccountRooms(),
+      fetchFavoriteSyncPrefs().catch(() => DEFAULT_FAVORITE_SYNC_PREFS),
+    ])
+      .then(([accounts, rooms, syncPrefs]) => {
+        setMusicAccounts(accounts);
+        setAccountRooms(rooms);
+        setFavoriteSyncPrefs(syncPrefs);
+      })
       .catch(() => undefined)
       .finally(() => setAccountDataLoading(false));
   }, []);
@@ -258,6 +274,7 @@ export default function AccountAccess({
       }
     } else {
       setMusicAccounts({ netease: null, tencent: null, kugou: null, qishui: null });
+      setFavoriteSyncPrefs(DEFAULT_FAVORITE_SYNC_PREFS);
       setAccountRooms([]);
     }
     if (status.status === 'fulfilled') setError('');
@@ -781,6 +798,60 @@ export default function AccountAccess({
                     );
                   })}
                   {!accountDataLoading && !Object.values(musicAccounts).some(Boolean) && <p className="py-2 text-xs text-white/40">还没有保存音乐会员账号</p>}
+                </div>
+                <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
+                  <div className="account-row flex items-center justify-between gap-3 rounded-xl px-3 py-2">
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs font-medium text-white">同步收藏到对应平台</span>
+                      <span className="block text-[11px] text-netease-muted">收藏歌曲时自动加入已绑定平台的「我喜欢」</span>
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label="同步收藏到对应平台"
+                      aria-checked={favoriteSyncPrefs.syncEnabled}
+                      disabled={submitting || accountDataLoading}
+                      onClick={() => {
+                        const prev = favoriteSyncPrefs;
+                        const next = { ...prev, syncEnabled: !prev.syncEnabled };
+                        setFavoriteSyncPrefs(next);
+                        setSubmitting(true);
+                        void updateFavoriteSyncPrefs({ syncEnabled: next.syncEnabled })
+                          .then((saved) => { setFavoriteSyncPrefs(saved); setToast({ message: saved.syncEnabled ? '已开启平台收藏同步' : '已关闭平台收藏同步', type: 'success' }); })
+                          .catch((err) => { setFavoriteSyncPrefs(prev); setToast({ message: err instanceof Error ? err.message : '保存失败', type: 'error' }); })
+                          .finally(() => setSubmitting(false));
+                      }}
+                      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-40 ${favoriteSyncPrefs.syncEnabled ? 'bg-netease-red' : 'bg-white/20'}`}
+                    >
+                      <span className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${favoriteSyncPrefs.syncEnabled ? 'translate-x-5' : ''}`} />
+                    </button>
+                  </div>
+                  <div className={`account-row flex items-center justify-between gap-3 rounded-xl px-3 py-2 transition-opacity ${favoriteSyncPrefs.syncEnabled ? '' : 'opacity-50'}`}>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs font-medium text-white">取消收藏时同步取消平台喜欢</span>
+                      <span className="block text-[11px] text-netease-muted">关闭则仅同步加入，避免误删原平台旧收藏</span>
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label="取消收藏时同步取消平台喜欢"
+                      aria-checked={favoriteSyncPrefs.syncUnfavorite}
+                      disabled={submitting || accountDataLoading || !favoriteSyncPrefs.syncEnabled}
+                      onClick={() => {
+                        const prev = favoriteSyncPrefs;
+                        const next = { ...prev, syncUnfavorite: !prev.syncUnfavorite };
+                        setFavoriteSyncPrefs(next);
+                        setSubmitting(true);
+                        void updateFavoriteSyncPrefs({ syncUnfavorite: next.syncUnfavorite })
+                          .then((saved) => { setFavoriteSyncPrefs(saved); setToast({ message: saved.syncUnfavorite ? '取消收藏将同步移除平台喜欢' : '已切换为仅同步加入喜欢', type: 'success' }); })
+                          .catch((err) => { setFavoriteSyncPrefs(prev); setToast({ message: err instanceof Error ? err.message : '保存失败', type: 'error' }); })
+                          .finally(() => setSubmitting(false));
+                      }}
+                      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-40 ${favoriteSyncPrefs.syncEnabled && favoriteSyncPrefs.syncUnfavorite ? 'bg-netease-red' : 'bg-white/20'}`}
+                    >
+                      <span className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${favoriteSyncPrefs.syncUnfavorite ? 'translate-x-5' : ''}`} />
+                    </button>
+                  </div>
                 </div>
               </div>
                <div className="account-section-card rounded-2xl p-3.5">

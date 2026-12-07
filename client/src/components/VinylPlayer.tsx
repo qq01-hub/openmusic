@@ -1,7 +1,15 @@
-import { memo, useEffect, useId, useRef, useState } from 'react';
+import { memo, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { useSignedApiUrl } from '../lib/signedApiUrl';
 import { useQueuePulseStore } from '../stores/queuePulseStore';
 import { usePureModeStore } from '../stores/pureModeStore';
+import {
+  buildCroppedCoverDataUrl,
+  canUseAnonymousCorsForCover,
+  getCachedCoverBorderTrim,
+  inspectCoverBorderTrim,
+  supportsObjectViewBox,
+  type CoverBorderTrim,
+} from '../lib/coverBorderTrim';
 
 interface Props {
   coverUrl: string;
@@ -26,12 +34,22 @@ function VinylPlayer({ coverUrl, isPlaying, className = '', size = 'default', on
   const gradId = useId().replace(/:/g, '');
   const heartGradId = `om-vinyl-heart-${gradId}`;
   const signedCover = useSignedApiUrl(coverUrl);
+  const [corsFailedFor, setCorsFailedFor] = useState<string | null>(null);
+  const [trimFor, setTrimFor] = useState<{ src: string; trim: CoverBorderTrim | null; croppedUrl: string | null } | null>(null);
   const pureMode = usePureModeStore((s) => s.enabled);
   const currentPulse = useQueuePulseStore((s) => s.latestCurrentPulse);
   const ringToneClass = 'border-netease-red/35';
   const prevCoverRef = useRef(signedCover);
   const [coverChangeSeq, setCoverChangeSeq] = useState(0);
   const [activeHeartSeq, setActiveHeartSeq] = useState(0);
+  const allowCors = Boolean(signedCover && corsFailedFor !== signedCover && canUseAnonymousCorsForCover(signedCover));
+  const cachedTrim = allowCors && signedCover ? getCachedCoverBorderTrim(signedCover) : null;
+  const activeTrim = trimFor?.src === signedCover ? trimFor.trim : (cachedTrim ?? null);
+  const activeCroppedUrl = trimFor?.src === signedCover ? trimFor.croppedUrl : null;
+  const renderCoverSrc = activeCroppedUrl || signedCover || '';
+  const vinylCoverStyle = !activeCroppedUrl && activeTrim && supportsObjectViewBox()
+    ? ({ objectViewBox: activeTrim.objectViewBox } as CSSProperties)
+    : undefined;
 
   useEffect(() => {
     if (prevCoverRef.current && signedCover && prevCoverRef.current !== signedCover) {
@@ -133,13 +151,33 @@ function VinylPlayer({ coverUrl, isPlaying, className = '', size = 'default', on
           <div className="absolute inset-0 flex items-center justify-center">
             <div className="w-[62%] h-[62%] rounded-full overflow-hidden ring-2 ring-black/50 shadow-inner">
               <img
-                key={coverChangeSeq}
-                src={signedCover || ''}
+                key={`${coverChangeSeq}:${allowCors ? 'cors' : 'plain'}`}
+                src={renderCoverSrc}
                 alt=""
                 className={`w-full h-full object-cover${coverChangeSeq > 0 ? ' om-vinyl-cover-in' : ''}`}
+                style={vinylCoverStyle}
+                crossOrigin={allowCors && !activeCroppedUrl ? 'anonymous' : undefined}
+                referrerPolicy="no-referrer"
                 draggable={false}
                 loading="eager"
                 decoding="async"
+                onLoad={(event) => {
+                  if (!allowCors || !signedCover || activeCroppedUrl) return;
+                  const img = event.currentTarget;
+                  const existing = getCachedCoverBorderTrim(signedCover);
+                  const detected = existing !== undefined ? existing : inspectCoverBorderTrim(img, signedCover);
+                  if (!detected) return;
+                  if (supportsObjectViewBox()) {
+                    img.style.setProperty('object-view-box', detected.objectViewBox);
+                    setTrimFor({ src: signedCover, trim: detected, croppedUrl: null });
+                  } else {
+                    const cropped = buildCroppedCoverDataUrl(img, signedCover, detected, 320);
+                    if (cropped) setTrimFor({ src: signedCover, trim: detected, croppedUrl: cropped });
+                  }
+                }}
+                onError={() => {
+                  if (allowCors && signedCover) setCorsFailedFor(signedCover);
+                }}
               />
             </div>
           </div>

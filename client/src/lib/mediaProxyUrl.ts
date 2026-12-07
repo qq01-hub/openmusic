@@ -71,6 +71,11 @@ function isInlineAssetUrl(url: string): boolean {
   return url.startsWith('data:') || url.startsWith('blob:');
 }
 
+/** 只有已知直出音频可安全接入 Web Audio，本站 Meting 地址也可能重定向到跨域 CDN */
+export function isWebAudioSafeMediaUrl(url: string): boolean {
+  return isInlineAssetUrl(url) || isProxiedMediaUrl(url);
+}
+
 /** 是否为本站同源、无需再包一层 media-proxy 的地址 */
 export function isSameOriginMediaUrl(url: string): boolean {
   if (!url || isInlineAssetUrl(url) || isProxiedMediaUrl(url)) return true;

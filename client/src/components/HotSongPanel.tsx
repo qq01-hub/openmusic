@@ -14,6 +14,11 @@ import {
   getRoomHighlights,
   peekNeteaseHotToplist,
 } from '../api/music/toplist';
+import {
+  readStoredHotRankSource,
+  resolveEffectiveHotRankSource,
+  writeStoredHotRankSource,
+} from '../lib/hotRankSource';
 import SongCover from './SongCover';
 import TruncateTip from './TruncateTip';
 import Tooltip from './Tooltip';
@@ -32,7 +37,6 @@ const TOPLIST_LIMIT = 200;
 const PLATFORM_LIMIT = 100;
 const HIGHLIGHTS_LIMIT = 40;
 const COMPACT_LIMIT = 30;
-const SOURCE_STORAGE_KEY = 'openmusic:hot-rank-source';
 type HotRankSong = SearchResult & Partial<Pick<RoomHighlightItem, 'favoriteCount' | 'likeCount' | 'playCount'>>;
 type HotRankView = {
   title: string;
@@ -40,16 +44,6 @@ type HotRankView = {
   loading: boolean;
   error: string;
 };
-
-function readStoredSource(): HotRankSource {
-  try {
-    const v = localStorage.getItem(SOURCE_STORAGE_KEY);
-    if (v === 'platform' || v === 'netease' || v === 'highlights') return v;
-  } catch {
-    // private mode
-  }
-  return 'netease';
-}
 
 function rankClass(rank: number) {
   if (rank === 1) return 'text-amber-300 font-bold tabular-nums drop-shadow-[0_0_8px_rgba(251,191,36,0.35)]';
@@ -141,7 +135,7 @@ const ToplistRow = memo(function ToplistRow({
           type="button"
           onClick={() => onAdd(song)}
           disabled={isAdding}
-          className={`om-press flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full disabled:opacity-50 ${
+          className={`om-press om-ico-btn flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full disabled:opacity-50 ${
             isAdding
               ? 'bg-netease-red/20 text-netease-red opacity-100'
               : inQueue
@@ -157,7 +151,7 @@ const ToplistRow = memo(function ToplistRow({
               <Check className="h-3.5 w-3.5" />
             </span>
           ) : (
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="om-ico om-ico--plus h-3.5 w-3.5" />
           )}
         </button>
       </Tooltip>
@@ -307,10 +301,11 @@ export default memo(function HotSongPanel({
 }: Props) {
   const roomId = useRoomStore((s) => s.room?.id || '');
   const queueKeys = useRoomQueueKeys();
-  const [source, setSource] = useState<HotRankSource>(() => {
-    const stored = readStoredSource();
-    if (!neteaseEnabled && stored === 'netease') return 'platform';
-    return stored;
+  // preferredSource 仅由用户手动点击切换写入，避免音源列表异步加载/重连期间把偏好误改写成「平台」
+  const [preferredSource, setPreferredSource] = useState<HotRankSource>(readStoredHotRankSource);
+  const source = resolveEffectiveHotRankSource(preferredSource, {
+    neteaseEnabled,
+    hasRoom: Boolean(roomId),
   });
   const cached = source === 'netease' ? peekNeteaseHotToplist(TOPLIST_LIMIT) : null;
   const [views, setViews] = useState<Record<HotRankSource, HotRankView>>(() => ({
@@ -347,18 +342,9 @@ export default memo(function HotSongPanel({
     resetKey: source,
   });
 
-  useEffect(() => {
-    if (!neteaseEnabled && source === 'netease') setSource('platform');
-    if (!roomId && source === 'highlights') setSource(neteaseEnabled ? 'netease' : 'platform');
-  }, [neteaseEnabled, roomId, source]);
-
   const handleSourceChange = useCallback((next: HotRankSource) => {
-    setSource(next);
-    try {
-      localStorage.setItem(SOURCE_STORAGE_KEY, next);
-    } catch {
-      // private mode
-    }
+    setPreferredSource(next);
+    writeStoredHotRankSource(next);
   }, []);
 
   useEffect(() => {
@@ -549,11 +535,11 @@ export default memo(function HotSongPanel({
   };
 
   const header = (
-    <div className="flex flex-shrink-0 items-center gap-1.5 px-3.5 py-2.5">
+    <div className="om-ico-btn flex flex-shrink-0 items-center gap-1.5 px-3.5 py-2.5">
       {source === 'highlights' ? (
-        <Sparkles className="h-3.5 w-3.5 flex-shrink-0 text-white/75" />
+        <Sparkles className="om-ico om-ico--pop h-3.5 w-3.5 flex-shrink-0 text-white/75" />
       ) : (
-        <Flame className="h-3.5 w-3.5 flex-shrink-0 text-orange-400/90" />
+        <Flame className="om-ico om-ico--flame h-3.5 w-3.5 flex-shrink-0 text-orange-400/90" />
       )}
       <h2 className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight text-white/95">{currentView.title}</h2>
       <SourceSwitch source={source} onChange={handleSourceChange} neteaseEnabled={neteaseEnabled} hasRoom={Boolean(roomId)} />

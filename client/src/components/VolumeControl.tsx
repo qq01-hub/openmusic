@@ -128,12 +128,12 @@ export default function VolumeControl({
               setExpanded((v) => !v);
             }}
             onDoubleClick={(e) => { e.preventDefault(); toggleMute(); }}
-            className={`om-press flex items-center justify-center rounded-full hover:bg-white/[0.09] ${buttonClassName}`}
+            className={`om-press om-ico-btn flex items-center justify-center rounded-full hover:bg-white/[0.09] ${buttonClassName}`}
             aria-label="音量"
             aria-expanded={expanded}
           >
             <span key={muteShakeSeq} className={muteShakeSeq > 0 ? 'om-mute-shake' : 'inline-flex items-center justify-center'}>
-              <Icon className={iconClassName} />
+              <Icon className={`om-ico om-ico--volume ${iconClassName}`} />
             </span>
           </button>
         </Tooltip>

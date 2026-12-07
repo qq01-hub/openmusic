@@ -3,8 +3,8 @@ import { useAudioStore } from '../stores/audioStore';
 import { getAudioController } from './audioController';
 import { clearAudioQueueBinding } from './audioTrackBinding';
 import { resetGalaxyAudioWireIfLoaded } from './galaxyAudioBridge';
-import { isSameOriginMediaUrl } from './mediaProxyUrl';
-import { releaseSongAudioSource } from './songAudioCache';
+import { isWebAudioSafeMediaUrl } from './mediaProxyUrl';
+import { hasUnsafeCachedAudioFallback, releaseSongAudioSource } from './songAudioCache';
 import {
   computeTrackLoudnessMultiplier,
   DEFAULT_LOUDNESS_PREAMP_DB,
@@ -23,8 +23,10 @@ let loudnessMultiplier = 1;
 let fadeMultiplier = 1;
 let fadeIntervalTimer: number | null = null;
 let fadeInActive = false;
+let gainFadeEndsAt = 0;
 let outputContext: AudioContext | null = null;
 let output: AudioOutputNode | null = null;
+let pendingOutputResume: Promise<void> | null = null;
 const independentOutputs = new WeakMap<HTMLAudioElement, AudioOutputNode>();
 const independentLoudnessMultipliers = new WeakMap<HTMLAudioElement, number>();
 const trackedIndependentAudios = new Set<HTMLAudioElement>();
@@ -40,22 +42,35 @@ function getAudioContextClass(): (typeof AudioContext) | undefined {
     || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
 }
 
+function writeOutputGain(node: AudioOutputNode, target: number): void {
+  const now = node.context.currentTime;
+  const gain = node.gain.gain;
+  gain.cancelScheduledValues(now);
+  gain.setValueAtTime(target, now);
+  gain.value = target;
+}
+
+function isGainFadeActive(): boolean {
+  return Boolean(output && output.context.currentTime < gainFadeEndsAt);
+}
+
 function writeSharedEffectiveVolume(volume: number): void {
   const audio = sharedAudio;
   if (!audio) return;
   const userVolume = Math.min(1, Math.max(0, volume));
   const rawEffective = Math.max(0, userVolume * loudnessMultiplier * fadeMultiplier);
-  if (!output && isIOS() && outputContext?.state === 'running') {
-    getSharedAudioOutput();
-  }
   if (output) {
     audio.muted = false;
     audio.volume = 1;
     // Web Audio GainNode 支持安全正增益（loudnessMultiplier 已受 1/peak 防削波限幅）
     const gainEffective = Math.min(MAX_LOUDNESS_MULTIPLIER, rawEffective);
     // iOS 静音时保持输出管线活跃，避免丢失耳机键焦点
-    output.gain.gain.value = isIOS() && userVolume === 0 ? 0.00001 : gainEffective;
-    if (!audio.paused && !audio.ended && outputContext?.state !== 'running') resumeSharedAudioOutput();
+    if (!isGainFadeActive()) {
+      writeOutputGain(output, isIOS() && userVolume === 0 ? 0.00001 : gainEffective);
+    }
+    if (!audio.paused && !audio.ended && output.context.state !== 'running') {
+      requestOutputResume(output.context);
+    }
   } else {
     audio.muted = false;
     audio.volume = Math.min(1, rawEffective);
@@ -68,16 +83,13 @@ export function cancelAudioFade(restore = true): void {
     fadeIntervalTimer = null;
   }
   fadeInActive = false;
-  if (output && outputContext) {
-    try {
-      output.gain.gain.cancelScheduledValues(outputContext.currentTime);
-    } catch {
-      // ignore
-    }
-  }
+  const hadGainFade = gainFadeEndsAt !== 0;
+  gainFadeEndsAt = 0;
   fadeMultiplier = 1;
   if (restore) {
     writeSharedEffectiveVolume(useAudioStore.getState().volume);
+  } else if (output && hadGainFade) {
+    output.gain.gain.cancelScheduledValues(output.context.currentTime);
   }
 }
 
@@ -106,10 +118,12 @@ export function fadeInSharedAudio(durationMs = 650): void {
     try {
       output.gain.gain.cancelScheduledValues(now);
       output.gain.gain.setValueAtTime(Math.max(0.00001, targetEffective * 0.08), now);
-      output.gain.gain.linearRampToValueAtTime(targetEffective, now + clampedMs / 1000);
+      gainFadeEndsAt = now + clampedMs / 1000;
+      output.gain.gain.linearRampToValueAtTime(targetEffective, gainFadeEndsAt);
       fadeMultiplier = 1;
       return;
     } catch {
+      gainFadeEndsAt = 0;
       // 回退到定时器渐变
     }
   }
@@ -140,11 +154,11 @@ const TAIL_FADE_MIN_GAIN = 0.16;
 /** 歌曲自然播至尾声（最后 ~1.35s）时柔和淡出，避免硬切感 */
 export function applyTailFadeForTime(currentTimeSec: number, durationSec: number): void {
   const state = useAudioStore.getState();
+  if (fadeInActive || isGainFadeActive()) return;
   if (!state.smoothTransition || state.volume <= 0) {
-    if (fadeMultiplier !== 1 && !fadeInActive) cancelAudioFade(true);
+    if (fadeMultiplier !== 1) cancelAudioFade(true);
     return;
   }
-  if (fadeInActive) return;
   if (isIOS() && !output) return;
   if (!Number.isFinite(currentTimeSec) || !Number.isFinite(durationSec) || durationSec < 15) {
     if (fadeMultiplier !== 1) cancelAudioFade(true);
@@ -166,6 +180,9 @@ function ensureIndependentAudioOutput(audio: HTMLAudioElement): AudioOutputNode 
   const existing = independentOutputs.get(audio);
   if (existing) return existing;
   if (!isIOS() || outputContext?.state !== 'running') return null;
+  const src = audio.src;
+  if (!src || hasUnsafeCachedAudioFallback(audio)) return null;
+  if (!isWebAudioSafeMediaUrl(src) && audio.crossOrigin !== 'anonymous') return null;
   try {
     const gain = outputContext.createGain();
     gain.gain.value = 1;
@@ -193,8 +210,8 @@ export function applyIndependentAudioVolume(audio: HTMLAudioElement, volume: num
       audio.muted = false;
       audio.volume = 1;
       const gainEffective = Math.min(MAX_LOUDNESS_MULTIPLIER, rawEffective);
-      node.gain.gain.value = userVolume === 0 ? 0.00001 : gainEffective;
-      if (!audio.paused && !audio.ended && outputContext?.state !== 'running') resumeSharedAudioOutput();
+      writeOutputGain(node, userVolume === 0 ? 0.00001 : gainEffective);
+      if (!audio.paused && !audio.ended && node.context.state !== 'running') requestOutputResume(node.context);
       return;
     }
   }
@@ -213,60 +230,55 @@ export function applyIndependentAudioLoudness(
 
 export function resetIndependentAudioLoudness(audio: HTMLAudioElement): void {
   independentLoudnessMultipliers.delete(audio);
+  trackedIndependentAudios.delete(audio);
 }
 
 /** 音量与频谱共用唯一媒体源，防止重复接管 audio */
 export function getSharedAudioOutput(): typeof output {
   if (output) return output;
-  if (!audioRoutingEnabled && !isIOS()) return null;
-  if (isIOS() && outputContext?.state !== 'running') return null;
+  if (!audioRoutingEnabled) return null;
   const audio = getSharedAudio();
-  if (!isIOS()) {
-    const src = audio.currentSrc || audio.src;
-    if (!src || !isSameOriginMediaUrl(src)) return null;
+  // 以待加载的 src 为准，并等旧媒体完成切换后再接管
+  if (!isWebAudioSafeMediaUrl(audio.src)
+    || (audio.currentSrc && !isWebAudioSafeMediaUrl(audio.currentSrc))) return null;
+  const context = getOrCreateOutputContext();
+  if (!context) return null;
+  if (context.state !== 'running') {
+    requestOutputResume(context);
+    return null;
   }
   try {
-    const AudioContextClass = getAudioContextClass();
-    if (!AudioContextClass) return null;
-    outputContext ??= new AudioContextClass();
-    if (outputContext.state !== 'running') void outputContext.resume().catch(() => {});
-    const gain = outputContext.createGain();
-    gain.gain.value = Math.min(
-      MAX_LOUDNESS_MULTIPLIER,
-      Math.max(0.00001, useAudioStore.getState().volume * loudnessMultiplier),
-    );
-    gain.connect(outputContext.destination);
-    if (!audio.src && !audio.crossOrigin) {
-      audio.crossOrigin = 'anonymous';
-    }
-    const source = outputContext.createMediaElementSource(audio);
+    const gain = context.createGain();
+    const source = context.createMediaElementSource(audio);
+    gain.connect(context.destination);
     source.connect(gain);
-    output = { context: outputContext, source, gain };
-    applyAudioVolume(useAudioStore.getState().volume);
+    output = { context, source, gain };
+    writeSharedEffectiveVolume(useAudioStore.getState().volume);
     return output;
   } catch {
     return null;
   }
 }
 
-/** 设置当前曲目的 Web Audio 路由，切换时重建媒体元素避免复用旧 source */
-export function setSharedAudioRouting(enabled: boolean): void {
-  const next = isIOS() || Boolean(enabled);
-  if (audioRoutingEnabled === next) return;
-  audioRoutingEnabled = next;
-  if (sharedAudio) resetSharedAudioElement();
+/** 关闭时重建已接管的元素，保留当前音源的转场可延后到下一次换源 */
+export function setSharedAudioRouting(
+  enabled: boolean,
+  { preserveCurrentOutput = false, preserveQueue = false } = {},
+): boolean {
+  audioRoutingEnabled = enabled;
+  if (enabled || !output || preserveCurrentOutput) return false;
+  resetSharedAudioElement({ preserveQueue });
+  return true;
 }
 
 let syncingOutputs = false;
 
-function syncAllIosOutputs(): void {
-  if (syncingOutputs || !isIOS() || outputContext?.state !== 'running') return;
+function syncRunningOutputs(): void {
+  if (syncingOutputs || outputContext?.state !== 'running') return;
   syncingOutputs = true;
   try {
-    if (sharedAudio) {
-      getSharedAudioOutput();
-      applyAudioVolume(useAudioStore.getState().volume);
-    }
+    if (sharedAudio && !output) getSharedAudioOutput();
+    if (!isIOS()) return;
     const currentVolume = useAudioStore.getState().volume;
     for (const audio of trackedIndependentAudios) {
       applyIndependentAudioVolume(audio, currentVolume);
@@ -276,44 +288,51 @@ function syncAllIosOutputs(): void {
   }
 }
 
+function getOrCreateOutputContext(): AudioContext | null {
+  if (outputContext) return outputContext;
+  const AudioContextClass = getAudioContextClass();
+  if (!AudioContextClass) return null;
+  try {
+    const context = new AudioContextClass();
+    context.addEventListener('statechange', syncRunningOutputs);
+    outputContext = context;
+    return context;
+  } catch {
+    return null;
+  }
+}
+
+function requestOutputResume(context: AudioContext, fromGesture = false): void {
+  if (context.state === 'running' || context.state === 'closed' || (pendingOutputResume && !fromGesture)) return;
+  const resume = context.resume();
+  pendingOutputResume = resume;
+  const settle = () => {
+    if (pendingOutputResume === resume) pendingOutputResume = null;
+  };
+  void resume.then(settle, settle);
+}
+
 export function resumeSharedAudioOutput(): void {
-  if (!outputContext) {
-    if (!isIOS()) return;
-    const AudioContextClass = getAudioContextClass();
-    if (!AudioContextClass) return;
-    try {
-      outputContext = new AudioContextClass();
-    } catch {
-      return;
-    }
-  }
-  if (outputContext.state === 'running') {
-    syncAllIosOutputs();
-    return;
-  }
-  void outputContext.resume().then(() => {
-    syncAllIosOutputs();
-  }).catch(() => {});
+  const context = outputContext ?? (isIOS() ? getOrCreateOutputContext() : null);
+  if (context?.state === 'running') syncRunningOutputs();
+  else if (context) requestOutputResume(context);
+  else getSharedAudioOutput();
+}
+
+export function ensureSharedAudioOutputHealthy(): void {
+  const audio = sharedAudio;
+  if (!audio || audio.paused || audio.ended) return;
+  if (output && output.context.state !== 'running') resumeSharedAudioOutput();
+  const volume = useAudioStore.getState().volume;
+  if (volume > 0 && audio.muted) writeSharedEffectiveVolume(volume);
 }
 
 function installAudioOutputGestures(): void {
-  if (!isIOS() || gestureListenersInstalled || typeof document === 'undefined') return;
+  if (gestureListenersInstalled || typeof document === 'undefined') return;
   gestureListenersInstalled = true;
   const unlockOutput = () => {
-    try {
-      const AudioContextClass = getAudioContextClass();
-      if (!AudioContextClass) return;
-      outputContext ??= new AudioContextClass();
-      if (outputContext.state === 'running') {
-        syncAllIosOutputs();
-      } else {
-        void outputContext.resume().then(() => {
-          syncAllIosOutputs();
-        }).catch(() => {});
-      }
-    } catch {
-      // 保留原生输出，等待下一次手势重试
-    }
+    const context = outputContext ?? (isIOS() ? getOrCreateOutputContext() : null);
+    if (context && context.state !== 'running') requestOutputResume(context, true);
   };
   for (const event of ['pointerdown', 'touchend', 'click', 'touchstart', 'keydown']) {
     document.addEventListener(event, unlockOutput, { capture: true, passive: true });
@@ -340,10 +359,8 @@ export function getSharedAudio(): HTMLAudioElement {
   if (!sharedAudio) {
     sharedAudio = new Audio();
     configureInlineAudio(sharedAudio);
-    if (audioRoutingEnabled || isIOS()) sharedAudio.crossOrigin = 'anonymous';
-    sharedAudio.addEventListener('play', resumeSharedAudioOutput);
+    sharedAudio.addEventListener('play', getSharedAudioOutput);
     installAudioOutputGestures();
-    if (isIOS() && outputContext?.state === 'running') getSharedAudioOutput();
     applyAudioVolume(useAudioStore.getState().volume);
   }
   return sharedAudio;
@@ -353,9 +370,9 @@ export function getSharedAudio(): HTMLAudioElement {
  * 释放 Web Audio 劫持并重建共享 audio 元素。
  * 在离开房间或从频谱/代理模式切回直链播放时必须调用，否则可能永久无声。
  */
-export function resetSharedAudioElement(): HTMLAudioElement {
+export function resetSharedAudioElement({ preserveQueue = false } = {}): HTMLAudioElement {
   cancelAudioFade(false);
-  getAudioController().clearQueue();
+  if (!preserveQueue) getAudioController().clearQueue();
   if (sharedAudio) {
     sharedAudio.pause();
     releaseSongAudioSource(sharedAudio);
@@ -365,17 +382,13 @@ export function resetSharedAudioElement(): HTMLAudioElement {
   }
   resetGalaxyAudioWireIfLoaded();
   releaseAudioOutput();
-  sharedAudio = new Audio();
+  sharedAudio = null;
   sharedAudioGeneration += 1;
-  configureInlineAudio(sharedAudio);
-  if (audioRoutingEnabled || isIOS()) sharedAudio.crossOrigin = 'anonymous';
-  sharedAudio.addEventListener('play', resumeSharedAudioOutput);
-  if (isIOS() && outputContext?.state === 'running') getSharedAudioOutput();
-  applyAudioVolume(useAudioStore.getState().volume);
-  return sharedAudio;
+  return getSharedAudio();
 }
 
 export function stopSharedAudio(): void {
+  cancelAudioFade(false);
   getAudioController().clearQueue();
   if (sharedAudio) {
     sharedAudio.pause();

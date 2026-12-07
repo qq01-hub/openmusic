@@ -849,10 +849,10 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
               type="button"
               onClick={() => setShowEmoji((value) => !value)}
               disabled={chatMuted}
-              className={`om-press flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl disabled:opacity-40 ${showEmoji ? 'bg-netease-red/18 text-netease-red' : 'text-white/55 hover:bg-white/[0.08] hover:text-white'}`}
+              className={`om-press om-ico-btn flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl disabled:opacity-40 ${showEmoji ? 'bg-netease-red/18 text-netease-red' : 'text-white/55 hover:bg-white/[0.08] hover:text-white'}`}
               aria-label="表情贴纸"
             >
-              <Smile className="h-4 w-4" />
+              <Smile className="om-ico om-ico--smile h-4 w-4" />
             </button>
           </Tooltip>
           {chatUploadEnabled && (
@@ -861,10 +861,10 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
                 disabled={chatMuted || uploadingImage || sending}
-                className="om-press flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl text-white/55 hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+                className="om-press om-ico-btn flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl text-white/55 hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
                 aria-label="发送图片"
               >
-                <ImagePlus className="h-4 w-4" />
+                <ImagePlus className="om-ico om-ico--pop h-4 w-4" />
               </button>
             </Tooltip>
           )}
@@ -946,7 +946,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
                 ))}
               </div>
             )}
-            {!hasDraft && <span className="pointer-events-none absolute left-1.5 right-1.5 top-1/2 -translate-y-1/2 truncate text-sm text-white/38">{nickname || '你'}说点什么...</span>}
+            {!hasDraft && <span className="pointer-events-none absolute left-1.5 right-1.5 top-1/2 -translate-y-1/2 truncate text-sm text-white/35">{nickname || '你'}说点什么...</span>}
             <div
               ref={inputRef}
               role="textbox"
@@ -1040,7 +1040,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
           <button
             onClick={() => { void handleSend(); }}
             disabled={sending || uploadingImage || (!hasDraft && !pendingImage) || chatMuted}
-            className={`om-press flex h-8 w-9 flex-shrink-0 items-center justify-center rounded-xl disabled:cursor-not-allowed ${
+            className={`om-press om-ico-btn flex h-8 w-9 flex-shrink-0 items-center justify-center rounded-xl disabled:cursor-not-allowed ${
               (hasDraft || pendingImage) && !chatMuted
                 ? 'bg-netease-red text-white shadow-[0_4px_14px_rgb(var(--om-accent-rgb)/0.34)] hover:brightness-110 disabled:opacity-55'
                 : 'bg-white/[0.06] text-white/35'
@@ -1051,7 +1051,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
               <span key={sendSwooshSeq} className={sendSwooshSeq > 0 ? 'om-send-swoosh' : 'inline-flex items-center justify-center'}>
-                <Send className="h-4 w-4" />
+                <Send className="om-ico om-ico--send h-4 w-4" />
               </span>
             )}
           </button>

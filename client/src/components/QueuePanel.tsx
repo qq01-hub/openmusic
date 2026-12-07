@@ -11,6 +11,10 @@ import { useQueueRowActions, type QueueSourceStatus } from '../hooks/useQueueRow
 import { filterQueueSongs, type QueueRowSong, type QueueSearchMatch } from '../lib/queueSearch';
 import { usePureModeStore } from '../stores/pureModeStore';
 import { useRoomStore } from '../stores/roomStore';
+import {
+  createVirtualIndexScrollJellyController,
+  type VirtualScrollJellyController,
+} from '../lib/scrollJelly';
 
 const VISIBLE_ROWS = 3;
 const LIST_HEIGHT = VISIBLE_ROWS * QUEUE_ROW_HEIGHT + (VISIBLE_ROWS - 1) * QUEUE_ROW_GAP;
@@ -177,6 +181,7 @@ export default memo(function QueuePanel({
   const roomId = useRoomStore((s) => s.room?.id ?? '');
   const listRef = useRef<FixedSizeList>(null);
   const scrollRootRef = useRef<HTMLDivElement>(null);
+  const scrollJellyRef = useRef<VirtualScrollJellyController | null>(null);
   const listContainerRef = useRef<HTMLDivElement>(null);
   const heroInnerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -240,7 +245,38 @@ export default memo(function QueuePanel({
 
   useEffect(() => {
     listRef.current?.scrollTo(0);
-  }, [trimmedKeyword]);
+    scrollJellyRef.current?.reset();
+  }, [trimmedKeyword, roomId]);
+
+  useEffect(() => {
+    if (!hasWaitingSongs || pureMode) {
+      scrollJellyRef.current?.destroy();
+      scrollJellyRef.current = null;
+      return;
+    }
+    const scrollEl = scrollRootRef.current;
+    if (!scrollEl) return;
+    const controller = createVirtualIndexScrollJellyController(scrollEl, {
+      disabled: () => usePureModeStore.getState().enabled,
+      resolveSlot: (root, visualIndex) => root.querySelector<HTMLElement>(
+        `[data-queue-visual-index="${visualIndex}"] [data-queue-row-slot]`,
+      ),
+    });
+    scrollJellyRef.current = controller;
+    return () => {
+      controller.destroy();
+      if (scrollJellyRef.current === controller) {
+        scrollJellyRef.current = null;
+      }
+    };
+  }, [hasWaitingSongs, pureMode]);
+
+  const handleItemsRendered = useCallback(
+    ({ visibleStartIndex, visibleStopIndex }: { visibleStartIndex: number; visibleStopIndex: number }) => {
+      scrollJellyRef.current?.onVisibleWindowChange(visibleStartIndex, visibleStopIndex);
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     if (!fillHeight || !hasRoom || !hasWaitingSongs) return;
@@ -759,6 +795,7 @@ export default memo(function QueuePanel({
                 itemData={rowData}
                 itemKey={(index, data) => data.matches[index]?.song.queueId ?? index}
                 overscanCount={VIRTUAL_OVERSCAN_COUNT}
+                onItemsRendered={handleItemsRendered}
               >
                 {VirtualQueueRow}
               </FixedSizeList>

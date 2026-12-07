@@ -397,10 +397,10 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
               type="button"
               disabled={clearingHistory}
               onClick={() => isOwner ? setShowClearPicker(true) : void clearHistory('self')}
-              className="om-press rounded-full p-1.5 text-netease-muted hover:bg-white/[0.09] hover:text-white disabled:opacity-40"
+              className="om-press om-ico-btn rounded-full p-1.5 text-netease-muted hover:bg-white/[0.09] hover:text-white disabled:opacity-40"
               aria-label="清空聊天记录"
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2 className="om-ico om-ico--trash h-4 w-4" />
             </button>
           </Tooltip>
           {canModerate && (
@@ -408,10 +408,10 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
               <button
                 type="button"
                 onClick={() => setShowMutePicker(true)}
-                className="om-press rounded-full p-1.5 text-netease-muted hover:bg-white/[0.09] hover:text-white"
+                className="om-press om-ico-btn rounded-full p-1.5 text-netease-muted hover:bg-white/[0.09] hover:text-white"
                 aria-label="禁言管理"
               >
-                <MicOff className="h-4 w-4" />
+                <MicOff className="om-ico om-ico--mute h-4 w-4" />
               </button>
             </Tooltip>
           )}

@@ -42,6 +42,7 @@ import {
   fetchMetingUserProfile,
   fetchMetingUserPlaylists,
   fetchMetingUserPlaylistTracks,
+  syncMetingUserFavorite,
   normalizePersonalLibraryProfile,
   getMetingQualityCapabilities,
   hasMetingVipAccount,
@@ -334,6 +335,10 @@ import {
   verifyPassword,
 } from './accountAuth.js';
 import { createAccountMusicService } from './accountMusic.js';
+import {
+  createFavoritePlatformSyncCoordinator,
+  createFavoriteSyncPrefsStore,
+} from './favoritePlatformSync.js';
 import { createAccountDeletionService, validateAccountDeletion } from './accountDeletion.js';
 import { removeMemberAiContext } from './roomAiContext.js';
 import { removeMemberAiUserState } from './roomAiUserState.js';
@@ -346,6 +351,17 @@ let handleGithubAdminCallback = null;
 
 const wechatUinStore = createWechatUinStore();
 const wechatAccountLogin = createWechatAccountLogin({ getStore: getRedisClient });
+const favoriteSyncPrefs = createFavoriteSyncPrefsStore({ getStore: getRedisClient });
+const favoritePlatformSync = createFavoritePlatformSyncCoordinator({
+  getPrefs: (userId) => favoriteSyncPrefs.getPrefs(userId),
+  isPlatformEnabled: (platform) => isMusicSourceEnabled(platform, getRuntimeConfig().musicSourcesEnabled),
+  syncUpstream: ({ metingContext, ...payload }) => (
+    metingContext
+      ? runWithMetingRequestContext(metingContext, () => syncMetingUserFavorite(payload))
+      : syncMetingUserFavorite(payload)
+  ),
+  onInvalidCredential: (entry, platform) => handlePersonalLibraryInvalidation(entry, platform),
+});
 const accountMusic = createAccountMusicService({
   getStore: getRedisClient,
   getConfig: getRuntimeConfig,
@@ -2888,6 +2904,7 @@ async function syncAccountRoomIdentity(req, res, account) {
   if (currentIdentity?.userId && (!sourceIdentityOwnerId || sourceIdentityOwnerId === account.id)
     && (currentIdentity.userId === roomUserId || migrateGuest)) {
     await accountMusic.migrateAnonymous(account.id, currentIdentity.userId);
+    await favoriteSyncPrefs.migratePrefs(currentIdentity.userId, roomUserId);
   }
   if (roomMigration.claimedRoomIds.length > 0) {
     await Promise.all(roomMigration.claimedRoomIds.map((roomId) => addRoomToAccountIndex(account.id, roomId)));
@@ -4682,6 +4699,34 @@ app.delete('/api/account/music-accounts/:platform', async (req, res) => {
     return res.json({ success: true, accounts: await accountMusic.remove(account.id, req.params.platform) });
   } catch (error) {
     return res.status(error.status || 500).json({ error: error.message || '删除账户会员信息失败', code: error.code || 'ACCOUNT_MUSIC_DELETE_FAILED' });
+  }
+});
+
+app.get('/api/account/favorite-sync', async (req, res) => {
+  const identity = requireSessionIdentity(req, res);
+  if (!identity) return;
+  if (!limitProxyRequest(proxyLimitKey('favorite-sync-read', req))) {
+    return res.status(429).json({ success: false, error: '请求过于频繁，请稍后再试' });
+  }
+  try {
+    const prefs = await favoriteSyncPrefs.getPrefs(identity.userId);
+    return res.json({ success: true, prefs });
+  } catch (error) {
+    return res.status(error.status || 500).json({ success: false, error: error.message || '读取收藏同步配置失败', code: error.code || 'FAVORITE_SYNC_READ_FAILED' });
+  }
+});
+
+app.put('/api/account/favorite-sync', async (req, res) => {
+  const identity = requireSessionIdentity(req, res);
+  if (!identity) return;
+  if (!limitProxyRequest(proxyLimitKey('favorite-sync-write', req))) {
+    return res.status(429).json({ success: false, error: '请求过于频繁，请稍后再试' });
+  }
+  try {
+    const prefs = await favoriteSyncPrefs.setPrefs(identity.userId, req.body);
+    return res.json({ success: true, prefs });
+  } catch (error) {
+    return res.status(error.status || 500).json({ success: false, error: error.message || '保存收藏同步配置失败', code: error.code || 'FAVORITE_SYNC_WRITE_FAILED' });
   }
 });
 
@@ -8309,8 +8354,65 @@ io.on('connection', (socket) => {
     }
     callback?.({ success: true, favorites: result.favorites, favorite: result.favorite });
 
+    const activeRoomId = socketToRoom.get(socket.id) || '';
+    const socketAccountId = String(socket.data?.accountId || '').trim();
+    const syncPresence = findUserRoomPresence(identity.userId);
+    const syncClientIp = getClientIp(socket);
+    favoritePlatformSync.schedule({
+      userId: identity.userId,
+      song: clean,
+      favorite: result.favorite,
+      metingContext: {
+        userId: identity.userId,
+        accountId: socketAccountId,
+        userNickname: syncPresence?.userNickname || '',
+        clientIp: syncClientIp,
+        roomId: activeRoomId || syncPresence?.roomId || '',
+        roomName: syncPresence?.roomName || '',
+      },
+      resolveCredential: async (platform) => {
+        if (activeRoomId) {
+          const room = getRoomInternal(activeRoomId);
+          // 严格隔离：仅当当前操作人本人是房主时才允许读取本房绑定的音乐账号凭证
+          if (room && room.creatorId === identity.userId) {
+            const roomAccount = room.musicAccounts?.[platform] || null;
+            const roomCookie = String(room.musicAccountSecrets?.[platform] || '').trim();
+            if (roomAccount && roomCookie && roomAccount.isValid !== false) {
+              return {
+                source: 'room',
+                roomId: room.id,
+                accountId: socketAccountId,
+                account: roomAccount,
+                cookie: roomCookie,
+              };
+            }
+          }
+        }
+        if (socketAccountId) {
+          try {
+            const saved = await accountMusic.getCredential(socketAccountId, platform);
+            if (saved?.cookie && saved.metadata && saved.metadata.isValid !== false) {
+              return {
+                source: 'account',
+                roomId: '',
+                accountId: socketAccountId,
+                account: saved.metadata,
+                cookie: saved.cookie,
+              };
+            }
+          } catch {
+            // Redis 暂不可用时静默跳过，不影响 OpenMusic 本地收藏
+          }
+        }
+        return null;
+      },
+      onResult: (syncResult) => {
+        if (!syncResult) return;
+        socket.emit('favorite_platform_sync_result', syncResult);
+      },
+    });
+
     if (result.favorite) {
-      const activeRoomId = socketToRoom.get(socket.id);
       if (activeRoomId) {
         void inspectRoomFavoriteInteraction(activeRoomId, getSocketUserId(socket), clean)
           .then((interaction) => {

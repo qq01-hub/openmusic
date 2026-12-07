@@ -191,8 +191,8 @@ import {
   patchRoomVisualFx,
   roomVisualFxLive,
 } from '../lib/roomVisualFxLive';
-import { getSharedAudio, resetSharedAudioElement } from '../lib/audioElement';
-import { isProxiedMediaUrl, isSameOriginMediaUrl } from '../lib/mediaProxyUrl';
+import { getSharedAudio, resetSharedAudioElement, setSharedAudioRouting } from '../lib/audioElement';
+import { isWebAudioSafeMediaUrl } from '../lib/mediaProxyUrl';
 import { useAudioStore } from '../stores/audioStore';
 import { markGuideFeatureUsed } from '../lib/userGuide';
 import UserGuideTour from '../components/UserGuideTour';
@@ -490,6 +490,7 @@ export default function Room() {
 
 
   const [sources, setSources] = useState<MusicProviderMeta[]>([]);
+  const [sourcesLoaded, setSourcesLoaded] = useState(false);
   const enabledFmSources = useMemo(
     () => sources
       .map((source) => source.id)
@@ -513,6 +514,8 @@ export default function Room() {
     () => sources.some((s) => s.id === 'netease'),
     [sources],
   );
+  // 音源清单尚未拉回前先乐观允许网易热榜，避免进房首帧闪跳到「平台」并多发一次无用热榜请求
+  const hotNeteaseEnabled = !sourcesLoaded || neteaseEnabled;
 
   const [query, setQuery] = useState('');
   const [songSearchHistory, setSongSearchHistory] = useState<string[]>(() => readSearchHistory('song'));
@@ -1676,7 +1679,10 @@ export default function Room() {
   useEffect(() => {
     let cancelled = false;
     void getAvailableSources().then((nextSources) => {
-      if (!cancelled) setSources(nextSources);
+      if (!cancelled) {
+        setSources(nextSources);
+        setSourcesLoaded(true);
+      }
     }).catch(() => undefined);
     return () => {
       cancelled = true;
@@ -2783,8 +2789,12 @@ export default function Room() {
       // 汽水始终本地解密为 blob:，沉浸开关不改变代理需求，避免无谓重解密占内存
       const currentIsQishui = (room?.current?.source || '') === 'qishui';
       const currentIsKugou = (room?.current?.source || '') === 'kugou';
-      if (shouldReloadAudio && prevNeedsProxy !== nextNeedsProxy && room?.current && !currentIsQishui && !currentIsKugou) {
-        resetSharedAudioElement();
+      const willReloadAudio = Boolean(
+        shouldReloadAudio && prevNeedsProxy !== nextNeedsProxy && room?.current && !currentIsQishui && !currentIsKugou,
+      );
+      const rebuilt = setSharedAudioRouting(nextNeedsProxy, { preserveCurrentOutput: !willReloadAudio });
+      if (willReloadAudio) {
+        if (!rebuilt) resetSharedAudioElement();
         useAudioStore.getState().requestTrackReload();
         if (options?.notifyProxyChange !== false) {
           showToast('背景已切换，当前歌曲正在重新加载', 'success');
@@ -2892,7 +2902,7 @@ export default function Room() {
     const currentAudio = getSharedAudio();
     const currentAudioSrc = currentAudio.currentSrc || currentAudio.src || '';
     const alreadyProxiedOrSameOrigin = Boolean(
-      currentAudioSrc && (isProxiedMediaUrl(currentAudioSrc) || isSameOriginMediaUrl(currentAudioSrc)),
+      currentAudioSrc && isWebAudioSafeMediaUrl(currentAudioSrc),
     );
     const needsProxyReload =
       Boolean(currentSong)
@@ -3249,7 +3259,7 @@ export default function Room() {
             <button
               type="button"
               onClick={handleToggleQueueSearch}
-              className={`om-press inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
+              className={`om-press om-ico-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
                 queueSearchOpen
                   ? 'bg-netease-red/18 text-netease-red'
                   : 'text-netease-muted hover:bg-white/[0.09] hover:text-white'
@@ -3257,7 +3267,7 @@ export default function Room() {
               aria-label={queueSearchOpen ? '收起队列搜索' : '搜索播放队列'}
               aria-expanded={queueSearchOpen}
             >
-              <Search className="h-3.5 w-3.5" />
+              <Search className="om-ico om-ico--search h-3.5 w-3.5" />
             </button>
           </QueueTip>
           <div className="flex min-h-6 min-w-0 flex-1 items-center">
@@ -3280,14 +3290,14 @@ export default function Room() {
                 type="button"
                 onClick={() => void handleShuffleQueue()}
                 disabled={shufflingQueue || queueLength < 2}
-                className="om-press inline-flex h-7 w-7 items-center justify-center rounded-full text-netease-muted hover:bg-white/[0.09] hover:text-white disabled:opacity-40"
+                className="om-press om-ico-btn inline-flex h-7 w-7 items-center justify-center rounded-full text-netease-muted hover:bg-white/[0.09] hover:text-white disabled:opacity-40"
                 aria-label="随机打乱播放队列"
               >
                 {shufflingQueue ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <span key={shuffleFlipSeq} className={shuffleFlipSeq > 0 ? 'om-shuffle-flip' : 'inline-flex items-center justify-center'}>
-                    <Shuffle className="h-3.5 w-3.5" />
+                    <Shuffle className="om-ico om-ico--shuffle h-3.5 w-3.5" />
                   </span>
                 )}
               </button>
@@ -3298,14 +3308,14 @@ export default function Room() {
               type="button"
               onClick={() => void handleAddRandomFavorite()}
               disabled={addingRandomFavorite}
-              className="om-press inline-flex h-7 w-7 items-center justify-center rounded-full text-netease-muted hover:bg-white/[0.09] hover:text-white disabled:opacity-50"
+              className="om-press om-ico-btn inline-flex h-7 w-7 items-center justify-center rounded-full text-netease-muted hover:bg-white/[0.09] hover:text-white disabled:opacity-50"
               aria-label="从收藏随机点歌"
             >
               {addingRandomFavorite ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <span key={diceRollSeq} className={diceRollSeq > 0 ? 'om-dice-roll' : 'inline-flex items-center justify-center'}>
-                  <Dices className="h-3.5 w-3.5" />
+                  <Dices className="om-ico om-ico--dice h-3.5 w-3.5" />
                 </span>
               )}
             </button>
@@ -3373,7 +3383,7 @@ export default function Room() {
           searching={searching}
           suggestionsEnabled={searchMode === 'song' && !showDesktopSearchOverlay}
           clearable
-          className="w-full bg-transparent py-2 pl-8 pr-2 text-sm text-white placeholder:text-white/38 focus:outline-none sm:py-2.5 sm:pl-9 sm:text-[15px]"
+          className="w-full bg-transparent py-2 pl-8 pr-2 text-sm text-white placeholder:text-white/35 focus:outline-none sm:py-2.5 sm:pl-9 sm:text-[15px]"
         />
       </div>
       <button
@@ -3386,7 +3396,7 @@ export default function Room() {
         className={`om-press flex flex-shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium disabled:cursor-not-allowed sm:px-4 sm:text-sm ${
           hasSearchQuery
             ? 'bg-netease-red text-white shadow-[0_6px_16px_rgb(var(--om-accent-rgb)/0.34)] hover:brightness-110 disabled:opacity-55'
-            : 'bg-white/[0.06] text-white/38'
+            : 'bg-white/[0.06] text-white/35'
         }`}
       >
         {externalSearchButtonLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-3.5 w-3.5 sm:hidden" />}
@@ -3453,7 +3463,7 @@ export default function Room() {
           searching={overlaySearchMode === 'song' && searching}
           suggestionsEnabled={overlaySearchMode === 'song'}
           clearable
-          className="w-full bg-transparent py-2 pl-9 pr-3 text-sm text-white placeholder:text-white/38 focus:outline-none"
+          className="w-full bg-transparent py-2 pl-9 pr-3 text-sm text-white placeholder:text-white/35 focus:outline-none"
         />
       </div>
       <button
@@ -3463,7 +3473,7 @@ export default function Room() {
         className={`om-press flex flex-shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium disabled:cursor-not-allowed sm:text-sm ${
           overlayQuery.trim()
             ? 'bg-netease-red text-white shadow-[0_6px_16px_rgb(var(--om-accent-rgb)/0.34)] hover:brightness-110 disabled:opacity-55'
-            : 'bg-white/[0.06] text-white/38'
+            : 'bg-white/[0.06] text-white/35'
         }`}
       >
         {overlaySearchButtonLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-3.5 w-3.5 sm:hidden" />}
@@ -4055,32 +4065,32 @@ export default function Room() {
                       <button
                         type="button"
                         onClick={openRenameModal}
-                        className="flex-shrink-0 rounded-lg p-1 text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
+                        className="om-ico-btn flex-shrink-0 rounded-lg p-1 text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
                         aria-label="修改房间名"
                       >
-                        <Pencil className="w-3.5 h-3.5" />
+                        <Pencil className="om-ico om-ico--write w-3.5 h-3.5" />
                       </button>
                     </Tooltip>
                     <Tooltip side="bottom" content={room.customCoverUrl ? '修改封面' : '设置封面'}>
                       <button
                         type="button"
                         onClick={openCoverModal}
-                        className={`flex-shrink-0 rounded-lg p-1 transition-colors hover:bg-white/10 sm:hidden ${
+                        className={`om-ico-btn flex-shrink-0 rounded-lg p-1 transition-colors hover:bg-white/10 sm:hidden ${
                           room.customCoverUrl ? 'text-amber-400' : 'text-netease-muted hover:text-white'
                         }`}
                         aria-label={room.customCoverUrl ? '修改房间封面' : '设置房间封面'}
                       >
-                        <ImagePlus className="w-3.5 h-3.5" />
+                        <ImagePlus className="om-ico om-ico--pop w-3.5 h-3.5" />
                       </button>
                     </Tooltip>
                     <Tooltip side="bottom" content={room.isLocked ? '房间已上锁' : '房间上锁'}>
                       <button
                         type="button"
                         onClick={openLockModal}
-                        className={`flex-shrink-0 rounded-lg p-1 transition-colors hover:bg-white/10 ${room.isLocked ? 'text-amber-400' : 'text-netease-muted hover:text-white'}`}
+                        className={`om-ico-btn flex-shrink-0 rounded-lg p-1 transition-colors hover:bg-white/10 ${room.isLocked ? 'text-amber-400' : 'text-netease-muted hover:text-white'}`}
                         aria-label={room.isLocked ? '房间已上锁' : '房间上锁'}
                       >
-                        {room.isLocked ? <Lock className="w-3.5 h-3.5" /> : <LockOpen className="w-3.5 h-3.5" />}
+                        {room.isLocked ? <Lock className="om-ico om-ico--lock w-3.5 h-3.5" /> : <LockOpen className="om-ico om-ico--lock w-3.5 h-3.5" />}
                       </button>
                     </Tooltip>
                   </>
@@ -4109,10 +4119,10 @@ export default function Room() {
                         setSettingsInitialTab(isOwner ? 'fm' : 'chat');
                         setSettingsOpen(true);
                       }}
-                      className="flex-shrink-0 rounded-lg p-1 text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
+                      className="om-ico-btn flex-shrink-0 rounded-lg p-1 text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
                       aria-label="房间设置"
                     >
-                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <SlidersHorizontal className="om-ico om-ico--sliders w-3.5 h-3.5" />
                     </button>
                   </Tooltip>
                 )}
@@ -4125,10 +4135,10 @@ export default function Room() {
                         setSettingsInitialTab('identity');
                         setSettingsOpen(true);
                       }}
-                      className="flex-shrink-0 rounded-lg p-1 text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
+                      className="om-ico-btn flex-shrink-0 rounded-lg p-1 text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
                       aria-label="找回房间身份"
                     >
-                      <Shield className="w-3.5 h-3.5" />
+                      <Shield className="om-ico om-ico--shield w-3.5 h-3.5" />
                     </button>
                   </Tooltip>
                 )}
@@ -4191,9 +4201,9 @@ export default function Room() {
                         <button
                           type="button"
                           onClick={() => setAnnouncementPopupOpen(true)}
-                          className="om-press-sm inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-400/12 px-2 py-0.5 text-[10px] font-medium text-amber-300 hover:bg-amber-400/20 hover:text-amber-200"
+                          className="om-press-sm om-ico-btn inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-400/12 px-2 py-0.5 text-[10px] font-medium text-amber-300 hover:bg-amber-400/20 hover:text-amber-200"
                         >
-                          <Megaphone className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                          <Megaphone className="om-ico om-ico--megaphone h-2.5 w-2.5 shrink-0" aria-hidden="true" />
                           <span>查看公告</span>
                         </button>
                       </>
@@ -4274,10 +4284,10 @@ export default function Room() {
                   <button
                     type="button"
                     onClick={() => setDownloadModalOpen(true)}
-                    className="om-liquid-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-netease-muted hover:bg-white/[0.1] hover:text-white"
+                    className="om-liquid-btn om-ico-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-netease-muted hover:bg-white/[0.1] hover:text-white"
                     aria-label="下载客户端"
                   >
-                    <Smartphone className="h-4 w-4 shrink-0" />
+                    <Smartphone className="om-ico om-ico--pop h-4 w-4 shrink-0" />
                   </button>
                 </Tooltip>
               )}
@@ -4292,13 +4302,13 @@ export default function Room() {
                       markGuideFeatureUsed('room-header');
                       handlePureModeToggle();
                     }}
-                    className={`om-liquid-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs hover:bg-white/[0.1] min-[1200px]:px-3 ${
+                    className={`om-liquid-btn om-ico-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs hover:bg-white/[0.1] min-[1200px]:px-3 ${
                       pureMode ? 'bg-sky-400/18 text-sky-300' : 'text-netease-muted hover:text-white'
                     }`}
                     aria-label={pureMode ? '退出纯净模式' : '开启纯净模式'}
                     aria-pressed={pureMode}
                   >
-                    <Shield className="h-4 w-4 shrink-0" />
+                    <Shield className="om-ico om-ico--shield h-4 w-4 shrink-0" />
                     <span className="hidden min-[1200px]:inline">{pureMode ? '纯净中' : '纯净模式'}</span>
                   </button>
                 </Tooltip>
@@ -4313,7 +4323,7 @@ export default function Room() {
                       handleImmersiveToggle();
                     }}
                     disabled={Boolean(immersiveTransition)}
-                    className={`om-liquid-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs disabled:pointer-events-none disabled:opacity-50 min-[1200px]:px-3 ${
+                    className={`om-liquid-btn om-ico-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs disabled:pointer-events-none disabled:opacity-50 min-[1200px]:px-3 ${
                       immersiveMode
                         ? 'bg-violet-400/20 text-violet-200 hover:bg-violet-400/26'
                         : 'bg-white/[0.08] text-white/88 hover:bg-white/[0.14] hover:text-white'
@@ -4321,7 +4331,7 @@ export default function Room() {
                     aria-label={immersiveMode ? '退出沉浸模式' : '进入沉浸模式'}
                     aria-pressed={immersiveMode}
                   >
-                    <Maximize2 className="h-4 w-4 shrink-0" />
+                    <Maximize2 className="om-ico om-ico--expand h-4 w-4 shrink-0" />
                     <span className="hidden min-[1200px]:inline">{immersiveMode ? '沉浸中' : '沉浸模式'}</span>
                   </button>
                 </Tooltip>
@@ -4336,10 +4346,10 @@ export default function Room() {
                     markGuideFeatureUsed('room-header');
                     handleOpenRoomShare();
                   }}
-                  className="om-liquid-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-netease-muted hover:bg-white/[0.1] hover:text-white min-[1200px]:px-3"
+                  className="om-liquid-btn om-ico-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-netease-muted hover:bg-white/[0.1] hover:text-white min-[1200px]:px-3"
                   aria-label="分享房间"
                 >
-                  <Share2 className="h-4 w-4 shrink-0" />
+                  <Share2 className="om-ico om-ico--share h-4 w-4 shrink-0" />
                   <span data-compact-label="" className="hidden min-[1200px]:inline">分享房间</span>
                 </button>
               </Tooltip>
@@ -4349,14 +4359,14 @@ export default function Room() {
                   <button
                     type="button"
                     onClick={handleRoomSwitcherToggle}
-                    className={`om-liquid-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs hover:bg-white/[0.1] min-[1200px]:px-3 ${
+                    className={`om-liquid-btn om-ico-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs hover:bg-white/[0.1] min-[1200px]:px-3 ${
                       roomSwitcherOpen ? 'bg-white/[0.14] text-white' : 'text-netease-muted hover:text-white'
                     }`}
                     aria-label="切换房间"
                     aria-haspopup="menu"
                     aria-expanded={roomSwitcherOpen}
                   >
-                    <MoreHorizontal className="h-4 w-4 shrink-0" />
+                    <MoreHorizontal className="om-ico om-ico--dots h-4 w-4 shrink-0" />
                     <span data-compact-label="" className="hidden min-[1200px]:inline">更多房间</span>
                   </button>
                 </Tooltip>
@@ -4378,10 +4388,10 @@ export default function Room() {
                         type="button"
                         onClick={() => void loadRoomSwitcherRooms()}
                         disabled={roomSwitcherLoading}
-                        className="rounded-lg p-1.5 text-white/45 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
+                        className="om-ico-btn rounded-lg p-1.5 text-white/45 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
                         aria-label="刷新房间列表"
                       >
-                        <RefreshCw className={`h-3.5 w-3.5 ${roomSwitcherLoading ? 'animate-spin' : ''}`} />
+                        <RefreshCw className={`om-ico om-ico--spin h-3.5 w-3.5 ${roomSwitcherLoading ? 'animate-spin' : ''}`} />
                       </button>
                     </div>
 
@@ -4445,10 +4455,10 @@ export default function Room() {
                     leaveRoom();
                     navigate('/');
                   }}
-                  className="om-liquid-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-netease-muted hover:bg-red-500/16 hover:text-red-300 min-[1200px]:px-3"
+                  className="om-liquid-btn om-ico-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-netease-muted hover:bg-red-500/16 hover:text-red-300 min-[1200px]:px-3"
                   aria-label="退出房间"
                 >
-                  <LogOut className="h-4 w-4 shrink-0" />
+                  <LogOut className="om-ico om-ico--exit h-4 w-4 shrink-0" />
                   <span data-compact-label="" className="hidden min-[1200px]:inline">退出房间</span>
                 </button>
               </Tooltip>
@@ -4475,7 +4485,7 @@ export default function Room() {
               data-guide="room-hot"
               className="surface-panel room-main-panel room-main-panel--hot order-0 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl lg:h-full"
             >
-              <HotSongPanel embedded addingId={addingId} onAdd={handleAdd} neteaseEnabled={neteaseEnabled} />
+              <HotSongPanel embedded addingId={addingId} onAdd={handleAdd} neteaseEnabled={hotNeteaseEnabled} />
             </div>
           )}
 
@@ -4483,7 +4493,7 @@ export default function Room() {
           <div className="room-middle-column order-1 flex min-h-0 min-w-0 flex-col rounded-2xl lg:h-full lg:overflow-hidden">
             {!isLgUp && !pureMode && (
               <div className="mb-3" data-guide="room-hot">
-                <HotSongPanel compact addingId={addingId} onAdd={handleAdd} neteaseEnabled={neteaseEnabled} />
+                <HotSongPanel compact addingId={addingId} onAdd={handleAdd} neteaseEnabled={hotNeteaseEnabled} />
               </div>
             )}
 
@@ -4542,7 +4552,7 @@ export default function Room() {
                         onClick={() => openAccountMusicLibrary()}
                         className="om-liquid-pill om-quick-pill group inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] text-white/88 hover:text-white sm:text-xs"
                       >
-                        <Library className="om-quick-icon h-3.5 w-3.5 text-sky-300/90 group-hover:text-sky-200" aria-hidden="true" />
+                        <Library className="om-quick-icon om-quick-icon--library h-3.5 w-3.5 text-sky-300/90 group-hover:text-sky-200" aria-hidden="true" />
                         <span>个人歌单</span>
                       </button>
                     )}

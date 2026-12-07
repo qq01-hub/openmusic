@@ -524,3 +524,20 @@ export interface FavoriteSong extends Song {
   /** 用户为此收藏选择的分类；缺失时归入“未分类”。 */
   category?: string;
 }
+
+export interface FavoritePlatformSyncPrefs {
+  /** 是否在 OpenMusic 收藏时同步到已绑定对应平台的「我喜欢」（默认关闭） */
+  syncEnabled: boolean;
+  /** 取消 OpenMusic 收藏时是否同时取消对应平台「我喜欢」（默认关闭，仅同步加入） */
+  syncUnfavorite: boolean;
+}
+
+export interface FavoritePlatformSyncResult {
+  platform: MusicSource;
+  songId: string;
+  songName: string;
+  like: boolean;
+  ok: boolean;
+  code?: string;
+  error?: string;
+}

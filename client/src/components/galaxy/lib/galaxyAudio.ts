@@ -1,5 +1,5 @@
 import { getSharedAudio, getSharedAudioOutput } from '../../../lib/audioElement';
-import { isProxiedMediaUrl, isSameOriginMediaUrl } from '../../../lib/mediaProxyUrl';
+import { isWebAudioSafeMediaUrl } from '../../../lib/mediaProxyUrl';
 import type { RoomVisualPresetId } from '../../../lib/roomVisualPreset';
 import { shouldProxySongPlaybackUrl } from '../../../lib/roomVisualPreset';
 import {
@@ -45,9 +45,8 @@ function canWireGalaxyAudioNow(): boolean {
   if (!shouldProxySongPlaybackUrl()) return false;
   const src = currentAudioSrc();
   if (!src) return false;
-  // 汽水解密后的 blob: 同源，沉浸频谱必须接这个，不能再去拉服务端解密流
-  if (src.startsWith('blob:')) return true;
-  return isProxiedMediaUrl(src) || isSameOriginMediaUrl(src);
+  // 汽水解密后的 blob: 与同源 media-proxy 均可安全接入 Web Audio，避免劫持跨域直链或 Meting 重定向导致无声
+  return isWebAudioSafeMediaUrl(src);
 }
 
 export interface GalaxyAudioBands {

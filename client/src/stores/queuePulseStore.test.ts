@@ -84,25 +84,25 @@ test('无队列 ID 的脉冲仍可按照歌曲索引回退', (t) => {
   assert.equal(state().latestCurrentPulse, favorite);
 });
 
-test('同一行的新点赞覆盖旧波纹，并从最后一次点赞起保留 920ms', (t) => {
+test('同一行的新点赞覆盖旧波纹，并从最后一次点赞起保留 1420ms', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   trigger('like', 'target-row');
   t.mock.timers.tick(300);
   const second = trigger('like', 'target-row');
 
-  t.mock.timers.tick(919);
+  t.mock.timers.tick(1419);
   assert.equal(state().byQueueId['target-row'], second);
   t.mock.timers.tick(1);
   assert.deepEqual(state().byQueueId, {});
 });
 
-test('点赞、收藏和同频均保留 920ms', (t) => {
+test('点赞、收藏和同频均保留 1420ms', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const like = trigger('like', 'like-row');
   const favorite = trigger('favorite', undefined);
   const coincidence = trigger('coincidence', 'coincidence-row', true, 'netease:43');
 
-  t.mock.timers.tick(919);
+  t.mock.timers.tick(1419);
   assert.equal(state().byQueueId['like-row'], like);
   assert.equal(state().byQueueId['coincidence-row'], coincidence);
   assert.equal(state().bySongKey[favorite.songKey], favorite);
@@ -125,7 +125,7 @@ test('离房清理同频波纹，旧脉冲到期时不影响重新入房后的�
   assert.equal(state().latestCurrentPulse, null);
 
   const second = trigger('coincidence', 'target-row', true);
-  t.mock.timers.tick(919);
+  t.mock.timers.tick(1419);
   assert.equal(state().byQueueId['target-row'], second);
   assert.equal(state().latestCurrentPulse, second);
 

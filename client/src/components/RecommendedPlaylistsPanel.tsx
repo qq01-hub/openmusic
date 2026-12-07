@@ -9,6 +9,7 @@ import {
   peekRecommendedPlaylists,
   PLATFORM_PLAYLIST_LIMIT,
 } from '../lib/recommendedPlaylists';
+import { useScrollJelly } from '../hooks/useScrollJelly';
 
 const NETEASE_EXTRA_LIMIT = PLATFORM_PLAYLIST_LIMIT;
 const GRID_COLS_CLASS = 'grid grid-cols-4 gap-2';
@@ -170,8 +171,14 @@ export default memo(function RecommendedPlaylistsPanel({
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const onSelectPlaylistRef = useRef(onSelectPlaylist);
   const loadingKeyRef = useRef<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   onSelectPlaylistRef.current = onSelectPlaylist;
   loadingKeyRef.current = loadingKey;
+
+  useScrollJelly(scrollRef, {
+    enabled: !compact && !hideHeader,
+    itemSelector: '.modal-card-grid-item',
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -304,7 +311,7 @@ export default memo(function RecommendedPlaylistsPanel({
         <h2 className="text-sm font-medium">热榜歌单</h2>
       </div>
 
-      <div className="room-modal-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2">
+      <div ref={scrollRef} className="room-modal-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2">
         {renderPlaylistGrid()}
       </div>
     </div>

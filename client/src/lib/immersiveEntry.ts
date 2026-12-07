@@ -14,7 +14,7 @@ import {
 import { getSharedAudio } from './audioElement';
 import { isAudioBoundToQueue } from './audioTrackBinding';
 import { waitForAudioMinimumReady } from './audioReady';
-import { isProxiedMediaUrl, isSameOriginMediaUrl, toProxiedMediaUrl } from './mediaProxyUrl';
+import { isWebAudioSafeMediaUrl, toProxiedMediaUrl } from './mediaProxyUrl';
 import { flushPendingPlaybackSnapshot } from './playbackSchedule';
 import { applyFollowerSync } from './playbackSync';
 import { getClientPlaybackState, getPlaybackTime } from './playbackState';
@@ -85,10 +85,7 @@ async function waitForCurrentTrackProxyReady(
     const loading = useAudioStore.getState().trackLoading;
     const src = audio.currentSrc || audio.src || '';
     const bound = isAudioBoundToQueue(audio, song.queueId);
-    const proxied = Boolean(src && (
-      isProxiedMediaUrl(src) || isSameOriginMediaUrl(src)
-      || (song.source === 'qishui' && src.startsWith('blob:'))
-    ));
+    const proxied = Boolean(src && isWebAudioSafeMediaUrl(src));
 
     if (!loading && bound && proxied && audio.readyState >= HTMLMediaElement.HAVE_METADATA) {
       return song;

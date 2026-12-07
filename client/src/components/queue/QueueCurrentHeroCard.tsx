@@ -144,6 +144,7 @@ function QueueCurrentHeroCard({
   const dislikedByMe = Boolean(myUserId && dislikedByIds.includes(myUserId));
   const isAdminPriority = Boolean(song.ownerPriority && song.priorityBy);
   const isOwnerPriority = Boolean(song.ownerPriority && !song.priorityBy);
+  const priorityClass = isAdminPriority ? 'om-queue-row-admin' : isOwnerPriority ? 'om-queue-row-owner' : '';
 
   const rowContainerRef = useRef<HTMLDivElement>(null);
   const likeAnchorRef = useRef<HTMLButtonElement>(null);
@@ -223,7 +224,7 @@ function QueueCurrentHeroCard({
   const likePulseSeq = isLikePulse ? pulseSeq : undefined;
   const likeIcon = (
     <span key={likePulseSeq} className={`inline-flex items-center justify-center${likePulseSeq !== undefined ? ' om-queue-like-icon' : ''}`}>
-      <ThumbsUp className="h-3.5 w-3.5" />
+      <ThumbsUp className="om-ico om-ico--thumb-up h-3.5 w-3.5" />
     </span>
   );
 
@@ -292,7 +293,7 @@ function QueueCurrentHeroCard({
             <QueueText
               text={song.priorityBy!}
               as="span"
-              className="max-w-[4.5rem] flex-shrink-0 truncate rounded-full bg-sky-400/15 px-1.5 py-0 text-[9px] leading-4 text-sky-300"
+              className="om-queue-admin-pill max-w-[5rem] flex-shrink-0 truncate rounded-full px-1.5 py-0 text-[9px] font-medium leading-4"
             />
           )}
           {memberTier && <MemberTierBadge tier={memberTier} />}
@@ -301,7 +302,7 @@ function QueueCurrentHeroCard({
             <QueueText
               text={song.priorityBy!}
               as="span"
-              className="max-w-[4.5rem] flex-shrink-0 truncate rounded-full bg-sky-400/15 px-1.5 py-0 text-[9px] leading-4 text-sky-300"
+              className="om-queue-admin-pill max-w-[5rem] flex-shrink-0 truncate rounded-full px-1.5 py-0 text-[9px] font-medium leading-4"
             />
           )}
 
@@ -336,10 +337,10 @@ function QueueCurrentHeroCard({
               <button
                 type="button"
                 onClick={() => onShare(song)}
-                className="om-press rounded-full p-1.5 text-white/60 hover:bg-sky-400/14 hover:text-sky-300"
+                className="om-press om-ico-btn rounded-full p-1.5 text-white/60 hover:bg-sky-400/14 hover:text-sky-300"
                 aria-label="分享到聊天"
               >
-                <Share2 className="h-3.5 w-3.5" />
+                <Share2 className="om-ico om-ico--share h-3.5 w-3.5" />
               </button>
             </QueueTip>
           )}
@@ -351,7 +352,7 @@ function QueueCurrentHeroCard({
               onClick={() => onLike(song.queueId)}
               aria-label={likedByMe ? '取消点赞' : '点赞'}
               aria-pressed={likedByMe}
-              className={`om-press flex min-w-8 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${
+              className={`om-press om-ico-btn flex min-w-8 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${
                 likedByMe ? 'bg-netease-red/20 text-netease-red' : 'text-white/65 hover:bg-white/[0.1] hover:text-white'
               }`}
             >
@@ -371,7 +372,7 @@ function QueueCurrentHeroCard({
                   if (!pureMode && !dislikedByMe) setDislikeNodSeq((s) => s + 1);
                   onDislike();
                 }}
-                className={`om-press flex min-w-7 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${
+                className={`om-press om-ico-btn flex min-w-7 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${
                   dislikedByMe
                     ? 'bg-netease-red/20 text-netease-red'
                     : nearDislikeThreshold
@@ -381,7 +382,7 @@ function QueueCurrentHeroCard({
                 aria-label="踩歌"
               >
                 <span key={dislikeNodSeq} className={dislikeNodSeq > 0 ? 'om-dislike-nod' : 'inline-flex items-center justify-center'}>
-                  <ThumbsDown className="h-3.5 w-3.5" />
+                  <ThumbsDown className="om-ico om-ico--thumb-down h-3.5 w-3.5" />
                 </span>
                 {dislikeCount > 0 && <RollingNumber value={dislikeCount} />}
               </button>
@@ -464,7 +465,11 @@ function QueueCurrentHeroCard({
     return (
       <div ref={rowContainerRef} className={`relative flex-shrink-0${rowJellyClass}`} data-queue-row={song.queueId}>
         {pulseOverlay}
-        <MemberQueueFrame variant="queue" tier={memberTier} innerClassName="bg-white/[0.03]">
+        <MemberQueueFrame
+          variant="queue"
+          tier={memberTier}
+          className={`member-queue-compact--hero ${priorityClass}`}
+        >
           <div className="group relative flex items-center gap-3 p-2.5 sm:gap-3.5 sm:p-3">
             {cardInner}
           </div>
@@ -476,7 +481,7 @@ function QueueCurrentHeroCard({
   return (
     <div ref={rowContainerRef} className={`relative flex-shrink-0${rowJellyClass}`} data-queue-row={song.queueId}>
       {pulseOverlay}
-      <div className="om-queue-hero-card group relative flex items-center gap-3 overflow-hidden rounded-2xl border p-2.5 sm:gap-3.5 sm:p-3">
+      <div className={`${priorityClass || 'om-queue-hero-card'} group relative flex items-center gap-3 overflow-hidden rounded-2xl border p-2.5 sm:gap-3.5 sm:p-3`}>
         {cardInner}
       </div>
     </div>

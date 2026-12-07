@@ -473,14 +473,14 @@ export default memo(function MiniPlayer({
             <button
               onClick={handleSkip}
               disabled={trackLoading}
-              className="om-press flex h-8 w-8 items-center justify-center rounded-full text-white/60 hover:bg-white/[0.09] hover:text-white disabled:opacity-50"
+              className="om-press om-ico-btn flex h-8 w-8 items-center justify-center rounded-full text-white/60 hover:bg-white/[0.09] hover:text-white disabled:opacity-50"
               aria-label="切歌"
             >
               {trackLoading ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <span key={skipNudgeSeq} className={skipNudgeSeq > 0 ? 'om-skip-nudge' : 'inline-flex items-center justify-center'}>
-                  <SkipForward className="w-4 h-4" />
+                  <SkipForward className="om-ico om-ico--skip w-4 h-4" />
                 </span>
               )}
             </button>
@@ -490,11 +490,11 @@ export default memo(function MiniPlayer({
             <button
               onClick={handleRequestSkip}
               disabled={hasPendingSkip}
-              className="om-press flex h-8 w-8 items-center justify-center rounded-full text-white/60 hover:bg-white/[0.09] hover:text-white disabled:opacity-40"
+              className="om-press om-ico-btn flex h-8 w-8 items-center justify-center rounded-full text-white/60 hover:bg-white/[0.09] hover:text-white disabled:opacity-40"
               aria-label="申请切歌"
             >
               <span key={skipNudgeSeq} className={skipNudgeSeq > 0 ? 'om-skip-nudge' : 'inline-flex items-center justify-center'}>
-                <SkipForward className="w-4 h-4" />
+                <SkipForward className="om-ico om-ico--skip w-4 h-4" />
               </span>
             </button>
           </Tooltip>
@@ -510,10 +510,10 @@ export default memo(function MiniPlayer({
             type="button"
             data-guide="room-report"
             onClick={() => setReportOpen(true)}
-            className="om-press inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-white/55 hover:bg-white/[0.09] hover:text-white"
+            className="om-press om-ico-btn inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-white/55 hover:bg-white/[0.09] hover:text-white"
             aria-label="上报错误/提交意见"
           >
-            <Flag className="h-3.5 w-3.5" />
+            <Flag className="om-ico om-ico--flag h-3.5 w-3.5" />
           </button>
         </Tooltip>
         </div>
