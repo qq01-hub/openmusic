@@ -51,13 +51,15 @@ export default function AudioUnlockOverlay({ tvMode = false }: Props) {
       type="button"
       onClick={!isMobileDevice() ? handlePointerUnlock : undefined}
       onTouchStart={isMobileDevice() ? handlePointerUnlock : undefined}
-      className="room-feature-scrim fixed inset-0 z-[9999] flex items-center justify-center touch-manipulation cursor-pointer"
+      className="group room-feature-scrim fixed inset-0 z-[9999] flex items-center justify-center touch-manipulation cursor-pointer"
       style={{ WebkitTapHighlightColor: 'transparent' }}
       aria-label="开启声音"
     >
-      <div className="room-modal-panel room-feature-dialog flex flex-col items-center gap-3 px-6 py-5 rounded-2xl border border-netease-border/60 shadow-2xl pointer-events-none select-none">
-        <div className="w-14 h-14 rounded-full bg-netease-red/20 flex items-center justify-center">
-          <Volume2 className="w-7 h-7 text-netease-red" />
+      <div className="room-modal-panel room-feature-dialog animate-fade-in flex flex-col items-center gap-3 px-6 py-5 rounded-2xl border border-netease-border/60 shadow-2xl pointer-events-none select-none transition-transform duration-300 group-hover:scale-[1.03] group-active:scale-[0.97]">
+        <div className="relative flex h-14 w-14 items-center justify-center rounded-full bg-netease-red/20">
+          <span className="om-unlock-wave" aria-hidden="true" />
+          <span className="om-unlock-wave om-unlock-wave--delay" aria-hidden="true" />
+          <Volume2 className="relative w-7 h-7 text-netease-red transition-transform duration-300 group-hover:scale-110" />
         </div>
         <p className="text-base font-medium text-white">
           {tvMode ? '按任意键开启声音' : '点击开启声音'}

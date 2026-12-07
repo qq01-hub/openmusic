@@ -51,6 +51,7 @@ type RuntimeTextField = Exclude<
   | 'riskChallengeCooldownMinutes'
   | 'svipQualityEnabled'
   | 'sharedMembershipEnabled'
+  | 'homeSnowThemeEnabled'
   | 'qqGroupUrl'
   | 'aiEnabled'
   | 'aiApiProtocol'
@@ -376,6 +377,7 @@ export default function RuntimeConfigPanel({
       anonymousLoginEnabled: config.anonymousLoginEnabled === true,
       svipQualityEnabled: Object.assign({ netease: false, tencent: false, kugou: false, qishui: false }, typeof config.svipQualityEnabled === 'object' ? config.svipQualityEnabled : { netease: Boolean(config.svipQualityEnabled), tencent: Boolean(config.svipQualityEnabled), kugou: Boolean(config.svipQualityEnabled), qishui: Boolean(config.svipQualityEnabled) }),
       sharedMembershipEnabled: config.sharedMembershipEnabled !== false,
+      homeSnowThemeEnabled: config.homeSnowThemeEnabled === true,
       favoriteShareTtlMs: Number(config.favoriteShareTtlMs) || 30 * 24 * 60 * 60 * 1000,
       musicSourcesEnabled: Object.assign({ netease: true, tencent: true, kugou: true, qishui: true }, config.musicSourcesEnabled || {}),
       blockedArtistKeywords: Array.isArray(config.blockedArtistKeywords) ? config.blockedArtistKeywords : [],
@@ -1623,6 +1625,22 @@ export default function RuntimeConfigPanel({
     </SettingsSection>
   );
 
+  const homeSnowThemeSection = (
+    <SettingsSection
+      title="首页下雪特效"
+      description="默认关闭。开启后仅在首页顶部区域启用下雪特效（飘雪、顶部容器积雪与边角冰霜纹理），保留原站点配色，不影响房间页与其他页面；保存后生效。"
+    >
+      <Space align="center">
+        <Switch
+          checked={Boolean(draft.homeSnowThemeEnabled)}
+          onChange={(homeSnowThemeEnabled) => setDraft({ ...draft, homeSnowThemeEnabled })}
+          aria-label="启用首页下雪特效"
+        />
+        <Typography.Text>启用首页下雪特效 · 保存后生效</Typography.Text>
+      </Space>
+    </SettingsSection>
+  );
+
   const seoSection = (
     <SettingsSection
       title="搜索引擎优化"
@@ -1755,7 +1773,15 @@ export default function RuntimeConfigPanel({
     {
       key: 'seo',
       label: '站点展示',
-      children: <>{qqGroupSection}<Divider style={{ margin: 0 }} />{seoSection}</>,
+      children: (
+        <>
+          {homeSnowThemeSection}
+          <Divider style={{ margin: 0 }} />
+          {qqGroupSection}
+          <Divider style={{ margin: 0 }} />
+          {seoSection}
+        </>
+      ),
     },
     {
       key: 'music',

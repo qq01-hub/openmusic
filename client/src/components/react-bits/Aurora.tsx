@@ -115,6 +115,7 @@ export interface AuroraProps {
   time?: number;
   speed?: number;
   className?: string;
+  onReady?: () => void;
   onUnavailable?: () => void;
 }
 
@@ -125,10 +126,11 @@ export default function Aurora({
   blend = 0.5,
   speed = 1.0,
   className = '',
+  onReady,
   onUnavailable,
 }: AuroraProps) {
-  const propsRef = useRef({ colorStops, amplitude, blend, speed, onUnavailable });
-  propsRef.current = { colorStops, amplitude, blend, speed, onUnavailable };
+  const propsRef = useRef({ colorStops, amplitude, blend, speed, onReady, onUnavailable });
+  propsRef.current = { colorStops, amplitude, blend, speed, onReady, onUnavailable };
 
   const ctnDom = useRef<HTMLDivElement>(null);
 
@@ -163,15 +165,61 @@ export default function Aurora({
     gl.canvas.style.backgroundColor = 'transparent';
 
     let program: Program | undefined;
+    let mesh: Mesh | undefined;
+    let animateId = 0;
+    let lastFrame = -Infinity;
+    let visible = true;
+    let readyNotified = false;
+    let lastCssWidth = 0;
+    let lastCssHeight = 0;
+    let heldStops = propsRef.current.colorStops;
+
+    const renderFrame = (timestamp: number) => {
+      if (!program || !mesh) return;
+      const current = propsRef.current;
+      program.uniforms.uTime.value = timestamp * 0.01 * current.speed * 0.1;
+      program.uniforms.uAmplitude.value = current.amplitude;
+      program.uniforms.uBlend.value = current.blend;
+      if (heldStops !== current.colorStops) {
+        heldStops = current.colorStops;
+        program.uniforms.uColorStops.value = heldStops.map((hex) => {
+          const color = new Color(hex);
+          return [color.r, color.g, color.b];
+        });
+      }
+      renderer.render({ scene: mesh });
+      if (!readyNotified) {
+        readyNotified = true;
+        current.onReady?.();
+      }
+    };
 
     function resize() {
       if (!ctn) return;
       const width = ctn.offsetWidth;
       const height = ctn.offsetHeight;
-      renderer.dpr = Math.min(1, Math.sqrt(900_000 / Math.max(1, width * height)));
+      if (width <= 0 || height <= 0) return;
+      const nextDpr = Math.min(1, Math.sqrt(900_000 / Math.max(1, width * height)));
+      const nextPixelW = Math.max(1, Math.round(width * nextDpr));
+      const nextPixelH = Math.max(1, Math.round(height * nextDpr));
+      const unchanged =
+        width === lastCssWidth
+        && height === lastCssHeight
+        && gl.canvas.width === nextPixelW
+        && gl.canvas.height === nextPixelH;
+      if (unchanged) return;
+      lastCssWidth = width;
+      lastCssHeight = height;
+      renderer.dpr = nextDpr;
       renderer.setSize(width, height);
       if (program) {
         program.uniforms.uResolution.value = [gl.canvas.width, gl.canvas.height];
+        // WebGL setSize 会立刻清空绘制缓冲，同步补画一帧避免 resize 瞬间闪黑
+        if (!isHostPageHidden() && visible) {
+          const now = performance.now();
+          lastFrame = now;
+          renderFrame(now);
+        }
       }
     }
     const resizeObserver = new ResizeObserver(resize);
@@ -191,41 +239,31 @@ export default function Aurora({
       vertex: VERT,
       fragment: FRAG,
       uniforms: {
-        uTime: { value: 0 },
+        uTime: { value: performance.now() * 0.01 * propsRef.current.speed * 0.1 },
         uAmplitude: { value: propsRef.current.amplitude },
         uColorStops: { value: initialStops },
-        uResolution: { value: [ctn.offsetWidth, ctn.offsetHeight] },
+        uResolution: { value: [Math.max(1, ctn.offsetWidth), Math.max(1, ctn.offsetHeight)] },
         uBlend: { value: propsRef.current.blend },
       },
     });
 
-    const mesh = new Mesh(gl, { geometry, program });
+    mesh = new Mesh(gl, { geometry, program });
+    // 先定尺寸并同步绘制首帧，再挂载到 DOM，避免空白 WebGL 画布闪黑
+    resize();
+    if (!readyNotified && !isHostPageHidden()) {
+      const now = performance.now();
+      lastFrame = now;
+      renderFrame(now);
+    }
     ctn.appendChild(gl.canvas);
 
-    let animateId = 0;
-    let lastFrame = -Infinity;
-    let visible = true;
-    let heldStops = propsRef.current.colorStops;
     const update = (t: number) => {
       animateId = 0;
       if (isHostPageHidden() || !visible) return;
       animateId = requestAnimationFrame(update);
       if (t - lastFrame < 1000 / 30 - .5) return;
       lastFrame = t;
-      const current = propsRef.current;
-      if (program) {
-        program.uniforms.uTime.value = t * 0.01 * current.speed * 0.1;
-        program.uniforms.uAmplitude.value = current.amplitude;
-        program.uniforms.uBlend.value = current.blend;
-        if (heldStops !== current.colorStops) {
-          heldStops = current.colorStops;
-          program.uniforms.uColorStops.value = heldStops.map((hex) => {
-            const color = new Color(hex);
-            return [color.r, color.g, color.b];
-          });
-        }
-        renderer.render({ scene: mesh });
-      }
+      renderFrame(t);
     };
     const syncVisibility = () => {
       cancelAnimationFrame(animateId);
@@ -236,7 +274,9 @@ export default function Aurora({
       }
     };
     const visibilityObserver = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
+      const nextVisible = Boolean(entry?.isIntersecting);
+      if (nextVisible === visible) return;
+      visible = nextVisible;
       syncVisibility();
     });
     const contextLost = () => {
@@ -247,8 +287,6 @@ export default function Aurora({
     const unsubscribeVisibility = subscribeHostVisibility(syncVisibility);
     gl.canvas.addEventListener('webglcontextlost', contextLost);
     syncVisibility();
-
-    resize();
 
     return () => {
       cancelAnimationFrame(animateId);

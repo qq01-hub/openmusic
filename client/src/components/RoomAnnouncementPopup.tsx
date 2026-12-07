@@ -30,7 +30,7 @@ export default function RoomAnnouncementPopup({ open, text, onClose }: Props) {
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-white/40 transition-colors hover:bg-white/10 hover:text-white"
+            className="om-modal-close rounded-lg p-1.5 text-white/40 hover:bg-white/10 hover:text-white"
             aria-label="关闭"
           >
             <X className="h-5 w-5" />
@@ -42,7 +42,7 @@ export default function RoomAnnouncementPopup({ open, text, onClose }: Props) {
         <button
           type="button"
           onClick={onClose}
-          className="mt-4 w-full rounded-xl bg-netease-red py-2.5 text-sm font-medium text-white transition-colors hover:bg-netease-red/90"
+          className="om-press-sm mt-4 w-full rounded-xl bg-netease-red py-2.5 text-sm font-medium text-white transition-colors hover:bg-netease-red/90"
         >
           我知道了
         </button>

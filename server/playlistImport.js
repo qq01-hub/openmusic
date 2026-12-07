@@ -128,18 +128,19 @@ function normalizeMetingPlaylistSong(raw, source) {
 
   const id = extractIdFromApiUrl(raw.url) || String(raw.id || raw.mid || '').trim();
   if (!id) return null;
-  const duration = Number(raw.duration ?? raw.dt);
+  const rawDuration = Number(raw.duration ?? raw.dt ?? raw.interval ?? raw.time);
+  const duration = Number.isFinite(rawDuration) && rawDuration > 0
+    ? Math.round(rawDuration < 10_000 ? rawDuration * 1000 : rawDuration)
+    : undefined;
 
   return {
     id,
     source,
     name: String(raw.title || raw.name || '未知歌曲'),
     artist: String(raw.author || raw.artist || '未知歌手'),
-    album: String(raw.album || ''),
+    album: String(raw.album || raw.album_name || ''),
     pic: String(raw.pic || raw.cover || ''),
-    duration: Number.isFinite(duration) && duration > 0
-      ? Math.round(source === 'netease' || source === 'tencent' ? duration : duration * 1000)
-      : undefined,
+    duration,
     lrc: raw.lrc ? String(raw.lrc) : undefined,
   };
 }

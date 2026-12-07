@@ -140,6 +140,8 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
 }, ref) {
   const [sending, setSending] = useState(false);
   const [sendProgress, setSendProgress] = useState<SendProgress>('idle');
+  const [sendSwooshSeq, setSendSwooshSeq] = useState(0);
+  const [errorSeq, setErrorSeq] = useState(0);
   const [error, setError] = useState('');
   const [showEmoji, setShowEmoji] = useState(false);
   const [showMentionPicker, setShowMentionPicker] = useState(false);
@@ -236,6 +238,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
   useEffect(() => {
     if (!error) return;
     const timer = window.setTimeout(() => setError(''), 5000);
+    setErrorSeq((s) => s + 1);
     return () => window.clearTimeout(timer);
   }, [error]);
 
@@ -441,6 +444,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
     onReplyChange(null);
     // 发送中先藏起预览，但不 revoke；失败时还要回填同一 blob
     clearPendingImage({ revoke: false });
+    setSendSwooshSeq((s) => s + 1);
     setSending(true);
     setError('');
     beginSendProgress();
@@ -647,18 +651,19 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
 
   const renderEmojiTabBar = () => (
     <div className="mb-1.5 flex flex-shrink-0 items-center justify-between px-1">
-      <div className="flex items-center gap-1">
+      <div className="om-segmented inline-grid" style={{ ['--seg-index' as string]: emojiPickerTab === 'wechat' ? 1 : 0 }}>
+        <span aria-hidden="true" className="om-segmented-lens" />
         <button
           type="button"
           onClick={() => setEmojiPickerTab('faces')}
-          className={`rounded-lg px-2 py-0.5 text-[11px] transition-colors ${emojiPickerTab === 'faces' ? 'bg-white/10 text-white' : 'text-netease-muted hover:bg-white/5 hover:text-white'}`}
+          className={`om-segmented-btn rounded-[10px] px-2.5 py-0.5 text-[11px] font-medium ${emojiPickerTab === 'faces' ? 'text-white' : 'text-netease-muted hover:text-white'}`}
         >
           QQ
         </button>
         <button
           type="button"
           onClick={() => setEmojiPickerTab('wechat')}
-          className={`rounded-lg px-2 py-0.5 text-[11px] transition-colors ${emojiPickerTab === 'wechat' ? 'bg-white/10 text-white' : 'text-netease-muted hover:bg-white/5 hover:text-white'}`}
+          className={`om-segmented-btn rounded-[10px] px-2.5 py-0.5 text-[11px] font-medium ${emojiPickerTab === 'wechat' ? 'text-white' : 'text-netease-muted hover:text-white'}`}
         >
           表情包
         </button>
@@ -700,7 +705,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
       return (
         <>
           {renderEmojiTabBar()}
-          <Suspense fallback={<div className="flex h-40 items-center justify-center text-xs text-netease-muted">加载表情面板中…</div>}>
+          <Suspense fallback={<div className="flex min-h-0 flex-1 items-center justify-center text-xs text-netease-muted">加载表情面板中…</div>}>
             <UserStickerPanel
               disabled={chatMuted || sending}
               onSendSticker={handleSendWechatSticker}
@@ -721,7 +726,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
                 data-face-id={face.id}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => insertEmoji(face)}
-                className="flex h-8 items-center justify-center rounded-lg transition-colors hover:bg-white/10 active:bg-white/15"
+                className="om-face-btn flex h-8 items-center justify-center rounded-lg transition-colors hover:bg-white/10 active:bg-white/15"
                 aria-label={face.text}
               >
                 <QFaceImage
@@ -751,7 +756,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
       />
       <div
         ref={emojiPickerPortalRef}
-        className={`room-feature-dialog absolute inset-x-0 bottom-0 flex flex-col rounded-t-2xl border-t border-white/15 p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] shadow-2xl ${emojiPickerTab === 'search' ? '' : emojiPickerTab === 'wechat' ? 'h-[min(68vh,480px)]' : 'max-h-[min(68vh,480px)]'}`}
+        className={`room-feature-dialog absolute inset-x-0 bottom-0 flex flex-col rounded-t-2xl border-t border-white/15 p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] shadow-2xl ${emojiPickerTab === 'search' ? '' : 'h-[min(68vh,480px)]'}`}
         style={emojiPickerTab === 'search' ? { height: STICKER_SEARCH_PICKER_HEIGHT } : undefined}
       >
         {renderEmojiPickerContent('grid min-h-0 flex-1 grid-cols-8 gap-0.5 overflow-y-auto overscroll-contain px-0.5 py-0.5')}
@@ -768,7 +773,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
           </p>
         )}
         {replyTo && (
-          <div className="mb-1.5 flex items-center justify-between rounded-xl bg-white/5 px-2 py-1 text-xs text-netease-muted">
+          <div className="om-composer-bar-in mb-1.5 flex items-center justify-between rounded-xl bg-white/5 px-2 py-1 text-xs text-netease-muted">
             <span className="min-w-0 flex flex-1 items-center gap-1 overflow-hidden leading-5">
               <span className="flex-shrink-0">回复 {replyTo.nickname}：</span>
               <span className="min-w-0 overflow-hidden">{renderReplyRefContent(replyTo, chatScrollRoot, mentionNicknames)}</span>
@@ -789,7 +794,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
             </button>
           </div>
         )}
-        {error && <p className="mb-1 text-xs text-netease-red">{error}</p>}
+        {error && <p key={errorSeq} className="om-micro-shake mb-1 text-xs text-netease-red">{error}</p>}
         {(sending || uploadingImage) && sendProgress !== 'idle' && (
           <p className="mb-1 flex items-center gap-1.5 text-xs text-amber-300/90">
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
@@ -797,7 +802,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
           </p>
         )}
         {pendingImage && (
-          <div className="mb-1.5 flex items-center gap-2 rounded-xl bg-white/5 px-2 py-1.5">
+          <div className="om-composer-bar-in mb-1.5 flex items-center gap-2 rounded-xl bg-white/5 px-2 py-1.5">
             <button
               type="button"
               onClick={() => onPreviewImage(pendingImage.previewUrl || pendingImage.url)}
@@ -833,10 +838,10 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
           />
           {showEmoji && !isMobileLayout && (
             <div
-              className={`om-glass-popover absolute bottom-full left-0 z-20 mb-2 box-border flex w-full max-w-full flex-col rounded-2xl border p-2 ${emojiPickerTab === 'search' ? '' : emojiPickerTab === 'wechat' ? 'h-80' : 'max-h-80'}`}
+              className={`om-glass-popover absolute bottom-full left-0 z-20 mb-2 box-border flex w-full max-w-full flex-col rounded-2xl border p-2 ${emojiPickerTab === 'search' ? '' : 'h-80'}`}
               style={emojiPickerTab === 'search' ? { height: STICKER_SEARCH_PICKER_HEIGHT } : undefined}
             >
-              {renderEmojiPickerContent('grid max-h-64 grid-cols-8 gap-0.5 overflow-y-auto overscroll-contain px-0.5 py-0.5')}
+              {renderEmojiPickerContent('grid min-h-0 flex-1 grid-cols-8 gap-0.5 overflow-y-auto overscroll-contain px-0.5 py-0.5')}
             </div>
           )}
           <Tooltip content="表情贴纸">
@@ -851,7 +856,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
             </button>
           </Tooltip>
           {chatUploadEnabled && (
-            <Tooltip content="发送图片（支持粘贴截图）">
+            <Tooltip content="发送图片">
               <button
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
@@ -1045,7 +1050,9 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
             {sending || uploadingImage ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              <Send className="h-4 w-4" />
+              <span key={sendSwooshSeq} className={sendSwooshSeq > 0 ? 'om-send-swoosh' : 'inline-flex items-center justify-center'}>
+                <Send className="h-4 w-4" />
+              </span>
             )}
           </button>
         </div>

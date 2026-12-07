@@ -43,10 +43,10 @@ export default function RoomShareModal({ open, shareUrl, shareText, onClose, onC
   return createPortal(
     <div className="fixed inset-0 z-[90] flex items-center justify-center px-4 py-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
       <button type="button" className="absolute inset-0 room-feature-scrim" onClick={onClose} aria-label="关闭分享弹窗" />
-      <section className="room-feature-dialog relative flex max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-white/10 p-4 shadow-2xl sm:p-5" role="dialog" aria-modal="true" aria-label="分享房间">
+      <section className="room-feature-dialog relative flex max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] w-full max-w-sm animate-fade-in flex-col overflow-hidden rounded-2xl border border-white/10 p-4 shadow-2xl sm:p-5" role="dialog" aria-modal="true" aria-label="分享房间">
         <div className="mb-3 flex flex-shrink-0 items-center justify-between sm:mb-4">
           <div><h2 className="text-base font-semibold text-white">分享房间</h2><p className="mt-1 text-xs text-netease-muted">扫码或复制邀请文案，邀请好友一起听</p></div>
-          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-white/50 hover:bg-white/10 hover:text-white" aria-label="关闭"><X className="h-5 w-5" /></button>
+          <button type="button" onClick={onClose} className="om-modal-close rounded-lg p-1.5 text-white/50 hover:bg-white/10 hover:text-white" aria-label="关闭"><X className="h-5 w-5" /></button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
           <div className="mx-auto flex h-44 w-44 items-center justify-center rounded-2xl bg-white p-2 sm:h-52 sm:w-52">
@@ -58,8 +58,8 @@ export default function RoomShareModal({ open, shareUrl, shareText, onClose, onC
             <pre className="max-h-28 overflow-y-auto whitespace-pre-wrap break-all text-xs leading-5 text-netease-muted">{shareText}</pre>
           </div>
         </div>
-        <button type="button" onClick={() => void handleCopy()} className="mt-4 flex w-full flex-shrink-0 items-center justify-center gap-2 rounded-xl bg-netease-red py-2.5 text-sm font-medium text-white hover:bg-netease-red/90">
-          {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}{copied ? '已复制邀请文案' : '一键复制邀请文案'}
+        <button type="button" onClick={() => void handleCopy()} className={`om-press mt-4 flex w-full flex-shrink-0 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium text-white transition-colors ${copied ? 'bg-emerald-500/85 hover:bg-emerald-500' : 'bg-netease-red hover:bg-netease-red/90'}`}>
+          {copied ? <span className="om-check-morph-in"><Check className="h-4 w-4" /></span> : <Copy className="h-4 w-4" />}{copied ? '已复制邀请文案' : '一键复制邀请文案'}
         </button>
       </section>
     </div>, document.body,

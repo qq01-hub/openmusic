@@ -91,6 +91,7 @@ export function buildPublicSiteSeo(config = {}) {
     heroSubline: pick('seoHeroSubline', 80),
     aboutTitle: pick('seoAboutTitle', 80),
     aboutText: pick('seoAboutText', 800),
+    homeSnowThemeEnabled: config.homeSnowThemeEnabled === true,
     featureList: FEATURE_LIST,
     faqs: SEO_FAQS,
   };

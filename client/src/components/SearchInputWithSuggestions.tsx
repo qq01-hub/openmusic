@@ -1,6 +1,7 @@
-import { memo, useState, useEffect, useRef, type KeyboardEvent } from 'react';
+import { memo, useState, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useMusicSuggestions } from '../hooks/useMusicSuggestions';
-import { History, Loader2, Search } from 'lucide-react';
+import { History, Loader2, Search, X } from 'lucide-react';
 import { getMusicSuggestionSourceLabel } from '../lib/suggestionLabels';
 import { buildSuggestionSearchText, preserveSearchFocusOnSuggestionPointerDown } from '../lib/suggestionInteraction';
 import { shouldRequestMusicSuggestions } from '../lib/suggestionFocus';
@@ -22,6 +23,7 @@ interface Props {
   searching?: boolean;
   suggestionsEnabled?: boolean;
   searchHistory?: string[];
+  clearable?: boolean;
   className?: string;
 }
 
@@ -43,6 +45,7 @@ function SearchInputWithSuggestions({
   searching = false,
   suggestionsEnabled = true,
   searchHistory = [],
+  clearable = false,
   className = '',
 }: Props) {
   const [inputFocused, setInputFocused] = useState(false);
@@ -54,7 +57,20 @@ function SearchInputWithSuggestions({
   const [showHistory, setShowHistory] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const linkPulseTimerRef = useRef<number | null>(null);
+  const linkPulseRafRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (linkPulseTimerRef.current !== null) window.clearTimeout(linkPulseTimerRef.current);
+    if (linkPulseRafRef.current !== null) window.cancelAnimationFrame(linkPulseRafRef.current);
+  }, []);
+  const [popoverRect, setPopoverRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
   const ownerIdRef = useRef<number | null>(null);
   if (ownerIdRef.current === null) ownerIdRef.current = nextOwnerId++;
   const ownerId = ownerIdRef.current;
@@ -69,10 +85,13 @@ function SearchInputWithSuggestions({
     };
   }, [ownerId]);
 
-  // 点击外部关闭建议框；点击当前输入框时抢占联想层所有权
+  // 点击外部关闭建议框；点击当前输入框或浮层内时抢占联想层所有权
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inWrapper = wrapperRef.current?.contains(target) ?? false;
+      const inPopover = popoverRef.current?.contains(target) ?? false;
+      if (!inWrapper && !inPopover) {
         setShowSuggestions(false);
         setShowHistory(false);
       } else {
@@ -82,6 +101,58 @@ function SearchInputWithSuggestions({
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [ownerId]);
+
+  const showHistoryDropdown = isActiveOwner && showHistory && !value.trim() && searchHistory.length > 0;
+  const showSuggestionsDropdown = isActiveOwner && showSuggestions && suggestions.length > 0;
+  const isDropdownOpen = showHistoryDropdown || showSuggestionsDropdown;
+
+  // 通过 Portal 渲染到 body，避开 .om-command-bar 的 isolation: isolate 层叠上下文与 Backdrop Root 裁切/模糊阻断
+  useLayoutEffect(() => {
+    if (!isDropdownOpen || typeof window === 'undefined') {
+      setPopoverRect(null);
+      return;
+    }
+
+    const syncRect = () => {
+      const wrapper = wrapperRef.current;
+      if (!wrapper) return;
+      const rect = wrapper.getBoundingClientRect();
+      const barRect = wrapper.closest<HTMLElement>('.om-command-bar, #search-box')?.getBoundingClientRect() ?? null;
+      const anchorBottom = barRect ? barRect.bottom : rect.bottom;
+      const anchorTop = barRect ? barRect.top : rect.top;
+      if (rect.width < 1 || anchorBottom < 0 || anchorTop > window.innerHeight) {
+        setPopoverRect(null);
+        return;
+      }
+      const useFullBar = Boolean(barRect && rect.width < 220);
+      const rawLeft = useFullBar && barRect ? barRect.left : rect.left;
+      const rawWidth = useFullBar && barRect ? barRect.width : rect.width;
+      const width = Math.max(180, Math.min(rawWidth, window.innerWidth - 16));
+      const left = Math.max(8, Math.min(rawLeft, window.innerWidth - width - 8));
+      const top = Math.round(anchorBottom + 8);
+      const maxHeight = Math.max(140, Math.min(320, Math.floor(window.innerHeight - top - 16)));
+      setPopoverRect((prev) => {
+        if (
+          prev &&
+          Math.abs(prev.top - top) < 0.5 &&
+          Math.abs(prev.left - left) < 0.5 &&
+          Math.abs(prev.width - width) < 0.5 &&
+          Math.abs(prev.maxHeight - maxHeight) < 1
+        ) {
+          return prev;
+        }
+        return { top, left, width, maxHeight };
+      });
+    };
+
+    syncRect();
+    window.addEventListener('resize', syncRect, { passive: true });
+    window.addEventListener('scroll', syncRect, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('resize', syncRect);
+      window.removeEventListener('scroll', syncRect, true);
+    };
+  }, [isDropdownOpen]);
 
   // 输入时显示建议
   useEffect(() => {
@@ -190,6 +261,20 @@ function SearchInputWithSuggestions({
           setShowSuggestions(false);
           setShowHistory(false);
           setSelectedIndex(-1);
+          const bar = wrapperRef.current?.closest<HTMLElement>('.om-command-bar');
+          if (bar) {
+            bar.classList.remove('om-command-bar--link-pulse');
+            if (linkPulseRafRef.current !== null) window.cancelAnimationFrame(linkPulseRafRef.current);
+            if (linkPulseTimerRef.current !== null) window.clearTimeout(linkPulseTimerRef.current);
+            linkPulseRafRef.current = window.requestAnimationFrame(() => {
+              linkPulseRafRef.current = null;
+              bar.classList.add('om-command-bar--link-pulse');
+              linkPulseTimerRef.current = window.setTimeout(() => {
+                linkPulseTimerRef.current = null;
+                bar.classList.remove('om-command-bar--link-pulse');
+              }, 640);
+            });
+          }
           onChange(link);
           onSearch(link);
         }}
@@ -210,13 +295,42 @@ function SearchInputWithSuggestions({
           setShowHistory(false);
         }}
         placeholder={placeholder}
-        className={className}
+        className={`${className}${clearable && value ? ' pr-7' : ''}`}
       />
+      {clearable && value && (
+        <button
+          type="button"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            onChange('');
+            setSelectedIndex(-1);
+            setShowSuggestions(false);
+            if (searchHistory.length > 0) setShowHistory(true);
+            inputRef.current?.focus();
+          }}
+          aria-label="清空搜索内容"
+          className="om-press om-check-morph-in absolute right-1 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white/60 transition-colors hover:bg-white/20 hover:text-white"
+        >
+          <X className="h-3 w-3" />
+        </button>
+      )}
 
-      {/* 搜索建议下拉框 */}
-      {isActiveOwner && showHistory && !value.trim() && searchHistory.length > 0 && (
-        <div className="om-glass-popover absolute left-0 right-0 top-full z-50 mt-2.5 overflow-hidden rounded-2xl border p-1.5 shadow-2xl">
-          <div className="flex items-center justify-between px-3 py-1.5 text-[11px] text-white/45">
+      {/* 搜索历史与搜索建议浮层（Portal 到 body，确保层级高于快捷胶囊/队列卡片并保留真实液态玻璃模糊） */}
+      {showHistoryDropdown && popoverRect && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={popoverRef}
+          style={{
+            top: popoverRect.top,
+            left: popoverRect.left,
+            width: popoverRect.width,
+            maxHeight: popoverRect.maxHeight,
+          }}
+          className="om-glass-popover fixed z-[74] overflow-y-auto rounded-2xl border p-1.5 shadow-2xl"
+        >
+          <div
+            onMouseDown={(event) => event.preventDefault()}
+            className="flex items-center justify-between px-3 py-1.5 text-[11px] text-white/45"
+          >
             <span>搜索历史</span>
             <span className="tabular-nums">最近 {searchHistory.length} 条</span>
           </div>
@@ -226,18 +340,28 @@ function SearchInputWithSuggestions({
               type="button"
               onPointerDown={preserveSearchFocusOnSuggestionPointerDown}
               onClick={() => handleHistoryClick(keyword)}
-              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors ${
+              className={`group/sug flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-[background-color,color] ${
                 index === selectedIndex ? 'bg-netease-red/16 text-white' : 'text-white/88 hover:bg-white/[0.07]'
               }`}
             >
-              <History className="h-3.5 w-3.5 flex-shrink-0 text-white/45" />
-              <span className="min-w-0 flex-1 truncate">{keyword}</span>
+              <History className={`h-3.5 w-3.5 flex-shrink-0 transition-colors ${index === selectedIndex ? 'text-netease-red' : 'text-white/45 group-hover/sug:text-white/80'}`} />
+              <span className={`min-w-0 flex-1 truncate transition-transform duration-150 ${index === selectedIndex ? 'translate-x-0.5' : 'group-hover/sug:translate-x-0.5'}`}>{keyword}</span>
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
-      {isActiveOwner && showSuggestions && suggestions.length > 0 && (
-        <div className="om-glass-popover absolute left-0 right-0 top-full z-50 mt-2.5 max-h-80 overflow-y-auto rounded-2xl border p-1.5 shadow-2xl">
+      {showSuggestionsDropdown && popoverRect && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={popoverRef}
+          style={{
+            top: popoverRect.top,
+            left: popoverRect.left,
+            width: popoverRect.width,
+            maxHeight: popoverRect.maxHeight,
+          }}
+          className="om-glass-popover fixed z-[74] overflow-y-auto rounded-2xl border p-1.5 shadow-2xl"
+        >
           {loading && (
             <div className="flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-white/50">
               <Loader2 className="h-3 w-3 animate-spin" />
@@ -250,14 +374,14 @@ function SearchInputWithSuggestions({
               type="button"
               onPointerDown={preserveSearchFocusOnSuggestionPointerDown}
               onClick={() => handleSuggestionClick(suggestion)}
-              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-colors ${
+              className={`group/sug flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-[background-color,color] ${
                 index === selectedIndex
                   ? 'bg-netease-red/16 text-white'
                   : 'text-white/90 hover:bg-white/[0.07]'
               }`}
             >
-              <Search className="h-3.5 w-3.5 flex-shrink-0 text-white/45" />
-              <div className="min-w-0 flex-1">
+              <Search className={`h-3.5 w-3.5 flex-shrink-0 transition-colors ${index === selectedIndex ? 'text-netease-red' : 'text-white/45 group-hover/sug:text-white/80'}`} />
+              <div className={`min-w-0 flex-1 transition-transform duration-150 ${index === selectedIndex ? 'translate-x-0.5' : 'group-hover/sug:translate-x-0.5'}`}>
                 <p className="truncate text-sm font-medium">{suggestion.name}</p>
                 <p className="truncate text-xs text-netease-muted">{suggestion.artist}</p>
               </div>
@@ -268,7 +392,8 @@ function SearchInputWithSuggestions({
               )}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

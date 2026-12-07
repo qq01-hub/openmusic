@@ -452,6 +452,8 @@ export default memo(function QueuePanel({
       if (prevIdx !== undefined && prevIdx !== nextIdx) {
         const clampedDelta = Math.max(-4, Math.min(4, nextIdx - prevIdx));
         const fromY = -clampedDelta * QUEUE_ITEM_SIZE;
+        const promotedToTop = prevCurrentId === nextCurrentId && nextIdx === 0 && prevIdx > 0;
+        const animDelay = Math.min(nextIdx, 5) * 20;
         cancelElementAnimById(slot, QUEUE_FLOW_ANIM_ID);
         slot.animate(
           [
@@ -461,11 +463,23 @@ export default memo(function QueuePanel({
           {
             id: QUEUE_FLOW_ANIM_ID,
             duration: 380,
-            delay: Math.min(nextIdx, 5) * 20,
+            delay: animDelay,
             easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
             fill: 'backwards',
           },
         );
+        if (promotedToTop) {
+          const prevTimer = flashTimersRef.current.get(slot);
+          if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+          slot.classList.remove('om-queue-row-slot--jumped');
+          void slot.offsetWidth;
+          slot.classList.add('om-queue-row-slot--jumped');
+          const clearTimer = window.setTimeout(() => {
+            slot.classList.remove('om-queue-row-slot--jumped');
+            flashTimersRef.current.delete(slot);
+          }, 760 + animDelay);
+          flashTimersRef.current.set(slot, clearTimer);
+        }
       }
     }
   }, [hasRoom, roomId, trimmedKeyword, isFiltering, pureMode, currentMatch, waitingMatches]);
@@ -586,7 +600,7 @@ export default memo(function QueuePanel({
   if (!hasRoom) return null;
 
   const searchBarNode = searchOpen ? (
-    <div className="mb-2 flex shrink-0 items-center gap-1.5" data-queue-inline-search>
+    <div className="om-queue-search-in mb-2 flex shrink-0 items-center gap-1.5" data-queue-inline-search>
       <div className="relative flex min-w-0 flex-1 items-center rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 transition-colors focus-within:border-netease-red/55">
         <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-netease-muted" />
         <input
@@ -609,7 +623,7 @@ export default memo(function QueuePanel({
             <button
               type="button"
               onClick={handleClearSearch}
-              className="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
+              className="om-press ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
               aria-label="清空搜索词"
             >
               <X className="h-3.5 w-3.5" />
@@ -621,7 +635,7 @@ export default memo(function QueuePanel({
         <button
           type="button"
           onClick={handleCloseSearch}
-          className="shrink-0 rounded-lg px-2 py-1.5 text-xs text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
+          className="om-press-sm shrink-0 rounded-lg px-2 py-1.5 text-xs text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
         >
           收起
         </button>

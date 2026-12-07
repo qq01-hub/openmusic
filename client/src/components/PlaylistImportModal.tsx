@@ -79,8 +79,8 @@ export default function PlaylistImportModal({
     ? `${immersiveGlassModal} w-full max-w-md rounded-[22px] p-5 sm:p-6`
     : 'w-full max-w-md rounded-2xl border border-white/10 shadow-2xl p-5 sm:p-6';
   const platformBtnClass = immersive
-    ? `w-full rounded-xl px-4 py-3 text-sm text-white text-left transition-colors ${immersiveGlassInset}`
-    : 'w-full rounded-xl border border-white/10 bg-netease-card/80 px-4 py-3 text-sm text-white text-left hover:border-netease-red/40 hover:bg-white/5 transition-colors';
+    ? `om-press-sm w-full rounded-xl px-4 py-3 text-sm text-white text-left transition-colors ${immersiveGlassInset}`
+    : 'om-press-sm w-full rounded-xl border border-white/10 bg-netease-card/80 px-4 py-3 text-sm text-white text-left hover:border-netease-red/40 hover:bg-white/5 transition-colors';
   const historyRowClass = immersive
     ? `group flex items-center gap-2 rounded-xl px-2.5 py-2 transition-colors ${immersiveGlassInset}`
     : 'group flex items-center gap-2 rounded-xl bg-white/[0.03] px-2.5 py-2 hover:bg-white/[0.06]';
@@ -119,7 +119,7 @@ export default function PlaylistImportModal({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors"
+              className="om-modal-close p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/10"
               aria-label="关闭"
             >
               <X className="w-5 h-5" />
@@ -213,7 +213,7 @@ export default function PlaylistImportModal({
             type="button"
             onClick={onClose}
             disabled={loading}
-            className="p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors disabled:opacity-40"
+            className="om-modal-close p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/10 disabled:opacity-40"
             aria-label="关闭"
           >
             <X className="w-5 h-5" />

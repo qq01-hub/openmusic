@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useLayoutEffect, useRef, useState } from 'react';
 import { getCoverUrl } from '../api/music';
 import { getCoverPixelSize, getFallbackCoverUrl, type CoverSize } from '../lib/coverUrl';
 import { useSignedApiUrl } from '../lib/signedApiUrl';
@@ -43,9 +43,23 @@ export default memo(function SongCover({
   const resolvedSrc = signed || (target && !target.startsWith('/api/media-proxy') ? target : null);
   const fallbackSeed = `${song.name || ''}:${song.source || 'netease'}:${song.id}`;
   const src = stage === 'failed' || !resolvedSrc ? getFallbackCoverUrl(fallbackSeed) : resolvedSrc;
+  const imgRef = useRef<HTMLImageElement>(null);
+
+  // 未命中浏览器缓存的外链图首次加载通过独立关键帧柔滑淡入（不覆写父级 transition-transform）；已缓存图零延迟直出
+  useLayoutEffect(() => {
+    const img = imgRef.current;
+    if (!img || src.startsWith('data:')) return;
+    img.classList.remove('om-cover-fade-in');
+    if (img.complete && img.naturalWidth > 0) {
+      img.style.opacity = '';
+      return;
+    }
+    img.style.opacity = '0';
+  }, [src]);
 
   return (
     <img
+      ref={imgRef}
       key={identity}
       src={src}
       alt=""
@@ -56,7 +70,22 @@ export default memo(function SongCover({
       decoding="async"
       referrerPolicy="no-referrer"
       {...(eager ? { fetchpriority: 'high' } : {})}
-      onError={() => {
+      onLoad={(event) => {
+        const img = event.currentTarget;
+        if (img.style.opacity === '0') {
+          img.style.opacity = '';
+          img.classList.add('om-cover-fade-in');
+        }
+      }}
+      onAnimationEnd={(event) => {
+        if (event.animationName === 'om-cover-fade-in') {
+          event.currentTarget.classList.remove('om-cover-fade-in');
+        }
+      }}
+      onError={(event) => {
+        const img = event.currentTarget;
+        img.style.opacity = '';
+        img.classList.remove('om-cover-fade-in');
         setStageFor({
           id: identity,
           stage: stage === 'primary' && proxyUrl ? 'proxy' : 'failed',

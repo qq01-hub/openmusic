@@ -411,6 +411,8 @@ export interface ChatMessageRowProps {
   onPreviewImage: (url: string) => void;
   /** 卡片收藏 / 点歌 / 再分享 */
   cardActions?: ChatCardActions;
+  /** 仅刚刚到达的新消息轻柔入场，翻历史绝不重播 */
+  animateIn?: boolean;
   onContentResize?: () => void;
 }
 
@@ -434,6 +436,7 @@ function ChatMessageRow({
   onRevealPureImage,
   onPreviewImage,
   cardActions,
+  animateIn = false,
   onContentResize,
 }: ChatMessageRowProps) {
   const [menuPos, setMenuPos] = useState<ChatMessageMenuPos | null>(null);
@@ -587,7 +590,7 @@ function ChatMessageRow({
       );
     }
     return (
-      <Tooltip content="点击查看大图">
+      <Tooltip content="查看大图">
         <button
           type="button"
           onClick={() => onPreviewImage(msg.imageUrl!)}
@@ -632,7 +635,7 @@ function ChatMessageRow({
   ) : null;
 
   return (
-    <div className={`group flex w-full min-w-0 max-w-full items-start gap-2 ${isMe ? 'flex-row-reverse' : ''}`}>
+    <div className={`group flex w-full min-w-0 max-w-full items-start gap-2 ${isMe ? 'flex-row-reverse' : ''} ${animateIn ? (isMe ? 'om-chat-msg-in--me' : 'om-chat-msg-in--other') : ''}`}>
       {avatarNode}
       <div className={`flex min-w-0 flex-1 flex-col ${showAvatars ? 'max-w-[calc(100%-2.5rem)]' : 'max-w-full'} ${isMe ? 'items-end' : 'items-start'}`}>
         <div className={`mb-1 flex max-w-full min-w-0 items-center gap-1.5 ${isMe ? 'flex-row-reverse' : ''}`}>
@@ -781,7 +784,7 @@ function ChatMessageRow({
               <button
                 type="button"
                 onClick={() => onReply(msg)}
-                className="rounded p-0.5 text-netease-muted hover:bg-white/10 hover:text-white"
+                className="om-press rounded p-0.5 text-netease-muted hover:bg-white/10 hover:text-white"
                 aria-label="回复"
               >
                 <Reply className="h-3 w-3" />
@@ -793,7 +796,7 @@ function ChatMessageRow({
                 disabled={chatMuted}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => onOpenReactionPicker(reactionPickerOpen ? null : msg.id)}
-                className="rounded p-0.5 text-netease-muted hover:bg-white/10 hover:text-white disabled:opacity-40"
+                className="om-press rounded p-0.5 text-netease-muted hover:bg-white/10 hover:text-white disabled:opacity-40"
                 aria-label="点评表情"
               >
                 <Smile className="h-3 w-3" />

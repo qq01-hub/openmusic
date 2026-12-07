@@ -168,6 +168,8 @@ function envDefaults() {
     svipQualityEnabled: (() => { const enabled = envText('SVIP_QUALITY_ENABLED') === '1' || envText('SVIP_QUALITY_ENABLED').toLowerCase() === 'true'; return { netease: enabled, tencent: enabled, kugou: enabled, qishui: enabled }; })(),
     /** 是否开放全站共享会员入口 */
     sharedMembershipEnabled: true,
+    /** 是否启用首页冬日霜雪主题与下雪特效（仅首页生效） */
+    homeSnowThemeEnabled: false,
     /** 是否允许未登录用户以匿名身份使用房间与播放功能 */
     anonymousLoginEnabled: false,
     qqGroupUrl: '',
@@ -486,6 +488,10 @@ function normalize(config) {
       && config.sharedMembershipEnabled !== 0
       && String(config.sharedMembershipEnabled || '').trim().toLowerCase() !== 'false'
       && String(config.sharedMembershipEnabled || '').trim() !== '0',
+    homeSnowThemeEnabled: config.homeSnowThemeEnabled === true
+      || config.homeSnowThemeEnabled === 1
+      || String(config.homeSnowThemeEnabled || '').trim().toLowerCase() === 'true'
+      || String(config.homeSnowThemeEnabled || '').trim() === '1',
     anonymousLoginEnabled: config.anonymousLoginEnabled === true
       || config.anonymousLoginEnabled === 1
       || String(config.anonymousLoginEnabled || '').trim().toLowerCase() === 'true'

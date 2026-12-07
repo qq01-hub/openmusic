@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, Radio, Search } from 'lucide-react';
+import { Loader2, Play, Radio, Search, X } from 'lucide-react';
 import type { DjRadioItem } from '../api/music/djRadio';
 import { useVirtualListWindow } from '../hooks/useVirtualListWindow';
 import {
@@ -35,7 +35,7 @@ const RadioCover = memo(function RadioCover({
           loading="eager"
           decoding="async"
           referrerPolicy="no-referrer"
-          className="h-full w-full object-cover"
+          className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.06]"
           onError={(event) => {
             event.currentTarget.style.display = 'none';
             const fallback = event.currentTarget.nextElementSibling;
@@ -48,6 +48,14 @@ const RadioCover = memo(function RadioCover({
       >
         ♪
       </div>
+      {!isLoading && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-1.5 right-1.5 flex h-7 w-7 translate-y-1 items-center justify-center rounded-full bg-black/62 text-white opacity-0 shadow-md transition-[opacity,transform] duration-200 group-hover:translate-y-0 group-hover:opacity-100"
+        >
+          <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+        </span>
+      )}
       {isLoading && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/50">
           <Loader2 className="h-4 w-4 animate-spin text-white" />
@@ -75,7 +83,7 @@ const RadioCard = memo(function RadioCard({
       type="button"
       disabled={disabled}
       onClick={() => onSelect(radio)}
-      className={`modal-card-grid-item group flex h-full w-full flex-col items-center text-center transition-colors disabled:opacity-60 ${
+      className={`modal-card-grid-item om-press-sm group flex h-full w-full flex-col items-center text-center transition-colors disabled:opacity-60 ${
         immersive
           ? 'mineradio-glass-card rounded-2xl p-1.5'
           : 'rounded-2xl p-1 hover:bg-netease-card/60'
@@ -224,20 +232,36 @@ export default memo(function DjRadioPanel({
 
       <div className="flex-shrink-0 space-y-2 px-3 pb-2 pt-1">
         <div className="flex gap-1.5">
-          <input
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void handleSearch();
-            }}
-            placeholder="搜索电台…"
-            className="min-w-0 flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-white outline-none placeholder:text-white/35 focus:border-white/25"
-          />
+          <div className="relative min-w-0 flex-1">
+            <input
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleSearch();
+              }}
+              placeholder="搜索电台…"
+              className={`w-full rounded-xl border border-white/10 bg-white/5 py-2 pl-3 text-xs text-white outline-none placeholder:text-white/35 focus:border-white/25 ${searchInput ? 'pr-7' : 'pr-3'}`}
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchInput('');
+                  setSearchResults(null);
+                  setError('');
+                }}
+                aria-label="清空电台搜索"
+                className="om-press om-check-morph-in absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white/60 hover:bg-white/20 hover:text-white"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => void handleSearch()}
             disabled={searching}
-            className="inline-flex items-center gap-1 rounded-xl bg-white/10 px-3 py-2 text-xs text-white/85 transition-colors hover:bg-white/15 disabled:opacity-50"
+            className="om-press-sm inline-flex items-center gap-1 rounded-xl bg-white/10 px-3 py-2 text-xs text-white/85 transition-colors hover:bg-white/15 disabled:opacity-50"
           >
             {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
             搜索
@@ -245,7 +269,11 @@ export default memo(function DjRadioPanel({
         </div>
 
         {searchResults === null && (
-          <div className="flex gap-1">
+          <div
+            className="om-segmented inline-grid w-32"
+            style={{ ['--seg-index' as string]: tab === 'recommend' ? 1 : 0 }}
+          >
+            <span aria-hidden="true" className="om-segmented-lens" />
             {([
               ['hot', '热门'],
               ['recommend', '推荐'],
@@ -254,10 +282,10 @@ export default memo(function DjRadioPanel({
                 key={key}
                 type="button"
                 onClick={() => setTab(key)}
-                className={`rounded-lg px-2.5 py-1 text-[11px] transition-colors ${
+                className={`om-segmented-btn rounded-[10px] px-2.5 py-1 text-[11px] font-medium ${
                   tab === key
-                    ? 'bg-white/15 text-white'
-                    : 'text-white/50 hover:bg-white/8 hover:text-white/80'
+                    ? 'text-white'
+                    : 'text-white/55 hover:text-white/90'
                 }`}
               >
                 {label}

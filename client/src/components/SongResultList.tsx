@@ -15,7 +15,7 @@ import SongResultRow from './SongResultRow';
 import { immersiveGlassListFooter } from '../lib/immersiveGlass';
 import { useRoomSongKeySets } from '../hooks/useRoomSongKeySets';
 import { useFavorites } from '../hooks/useFavorites';
-import { useVirtualListWindow } from '../hooks/useVirtualListWindow';
+import { useProgressiveRenderCount, useVirtualListWindow } from '../hooks/useVirtualListWindow';
 import { stopSongPreview } from '../lib/songPreviewPlayer';
 import { useRoomStore } from '../stores/roomStore';
 
@@ -96,10 +96,12 @@ function SongResultList({
     ? sortedResults
     : sortedResults.slice((page - 1) * pageSize, page * pageSize),
   [page, pageSize, remotePagination, sortedResults]);
+  const resetKey = `${keyword || ''}:${currentPage}:${effectivePageSize}`;
+  const progressiveCount = useProgressiveRenderCount(pageResults.length, resetKey, 20, 24);
   const { startIndex, endIndex, topSpacerPx, bottomSpacerPx } = useVirtualListWindow(scrollBodyRef, {
-    count: pageResults.length,
+    count: progressiveCount,
     itemSize: 80,
-    resetKey: `${keyword || ''}:${currentPage}:${effectivePageSize}`,
+    resetKey,
   });
   const visiblePageResults = useMemo(
     () => (startIndex === 0 && endIndex === pageResults.length

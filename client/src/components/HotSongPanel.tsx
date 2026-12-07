@@ -1,10 +1,12 @@
-import { memo, useState, useEffect, useCallback, useRef } from 'react';
-import { Flame, Heart, Plus, Loader2, Sparkles, ThumbsUp } from 'lucide-react';
+import { memo, useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
+import { Check, Flame, Heart, Plus, Loader2, Sparkles, ThumbsUp } from 'lucide-react';
 import type { RoomHighlightItem, SearchResult } from '../types';
 import { songKey } from '../api/music';
 import { useVirtualListWindow } from '../hooks/useVirtualListWindow';
+import { useRoomQueueKeys } from '../hooks/useRoomSongKeySets';
 import { isHostPageHidden } from '../hooks/useVisualRenderPolicy';
 import { useRoomStore } from '../stores/roomStore';
+import { usePureModeStore } from '../stores/pureModeStore';
 import {
   type HotRankSource,
   getNeteaseHotToplist,
@@ -60,23 +62,41 @@ const ToplistRow = memo(function ToplistRow({
   song,
   rank,
   isAdding,
+  inQueue,
   onAdd,
   showSignals = false,
 }: {
   song: HotRankSong;
   rank: number;
   isAdding: boolean;
+  inQueue: boolean;
   onAdd: (song: SearchResult) => void;
   showSignals?: boolean;
 }) {
   const favCount = Number(song.favoriteCount) || 0;
   const likeCount = Number(song.likeCount) || 0;
+  const prevInQueueRef = useRef(inQueue);
+  const [addedSeq, setAddedSeq] = useState(0);
+  const [rowFlashing, setRowFlashing] = useState(false);
+
+  useEffect(() => {
+    const wasInQueue = prevInQueueRef.current;
+    prevInQueueRef.current = inQueue;
+    if (!wasInQueue && inQueue && !usePureModeStore.getState().enabled) {
+      setAddedSeq((s) => s + 1);
+      setRowFlashing(true);
+      const timer = window.setTimeout(() => setRowFlashing(false), 580);
+      return () => window.clearTimeout(timer);
+    }
+  }, [inQueue]);
+
   return (
-    <Tooltip content="双击点歌">
-      <div
-        className="group flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition-[background-color] duration-150 hover:bg-white/[0.06]"
-        onDoubleClick={() => onAdd(song)}
-      >
+    <div
+      className={`group flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition-[background-color] duration-150 hover:bg-white/[0.06] ${
+        rowFlashing ? 'om-row-added-flash' : ''
+      }`}
+      onDoubleClick={() => onAdd(song)}
+    >
       <span className={`w-5 flex-shrink-0 text-center text-[11px] leading-none ${rankClass(rank)}`}>
         {rank}
       </span>
@@ -116,25 +136,32 @@ const ToplistRow = memo(function ToplistRow({
           )}
         </div>
       </div>
-      <button
-        type="button"
-        onClick={() => onAdd(song)}
-        disabled={isAdding}
-        className={`om-press flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full disabled:opacity-50 ${
-          isAdding
-            ? 'bg-netease-red/20 text-netease-red opacity-100'
-            : 'bg-white/[0.07] text-white/70 opacity-100 hover:bg-netease-red hover:text-white sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
-        }`}
-        aria-label="点歌"
-      >
-        {isAdding ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : (
-          <Plus className="h-3.5 w-3.5" />
-        )}
-      </button>
-      </div>
-    </Tooltip>
+      <Tooltip content={inQueue ? '已在队列' : '点歌'}>
+        <button
+          type="button"
+          onClick={() => onAdd(song)}
+          disabled={isAdding}
+          className={`om-press flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full disabled:opacity-50 ${
+            isAdding
+              ? 'bg-netease-red/20 text-netease-red opacity-100'
+              : inQueue
+                ? 'bg-emerald-400/14 text-emerald-300 opacity-100'
+                : 'bg-white/[0.07] text-white/70 opacity-100 hover:bg-netease-red hover:text-white sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
+          } ${rowFlashing && inQueue ? 'om-add-btn-glow' : ''}`}
+          aria-label={inQueue ? '已在队列' : '点歌'}
+        >
+          {isAdding ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : inQueue ? (
+            <span key={addedSeq} className={addedSeq > 0 ? 'om-check-morph-in' : undefined}>
+              <Check className="h-3.5 w-3.5" />
+            </span>
+          ) : (
+            <Plus className="h-3.5 w-3.5" />
+          )}
+        </button>
+      </Tooltip>
+    </div>
   );
 });
 
@@ -142,13 +169,26 @@ const CompactToplistCard = memo(function CompactToplistCard({
   song,
   rank,
   isAdding,
+  inQueue,
   onAdd,
 }: {
   song: SearchResult;
   rank: number;
   isAdding: boolean;
+  inQueue: boolean;
   onAdd: (song: SearchResult) => void;
 }) {
+  const prevInQueueRef = useRef(inQueue);
+  const [addedSeq, setAddedSeq] = useState(0);
+
+  useEffect(() => {
+    const wasInQueue = prevInQueueRef.current;
+    prevInQueueRef.current = inQueue;
+    if (!wasInQueue && inQueue && !usePureModeStore.getState().enabled) {
+      setAddedSeq((s) => s + 1);
+    }
+  }, [inQueue]);
+
   return (
     <button
       type="button"
@@ -156,11 +196,19 @@ const CompactToplistCard = memo(function CompactToplistCard({
       disabled={isAdding}
       className="om-press-sm group flex w-[4.25rem] flex-shrink-0 flex-col text-left disabled:opacity-50"
     >
-      <div className="relative aspect-square overflow-hidden rounded-lg bg-netease-card ring-1 ring-white/[0.08]">
+      <div className={`relative aspect-square overflow-hidden rounded-lg bg-netease-card ring-1 ${inQueue ? 'ring-emerald-400/45' : 'ring-white/[0.08]'}`}>
         <SongCover song={song} size="thumb" className="h-full w-full object-cover" />
         <span className={`absolute left-0.5 top-0.5 rounded px-1 text-[9px] font-bold leading-4 ${rankClass(rank)} bg-black/50`}>
           {rank}
         </span>
+        {inQueue && !isAdding && (
+          <span
+            key={addedSeq}
+            className={`${addedSeq > 0 ? 'om-check-morph-in ' : ''}absolute bottom-0.5 right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500/90 text-white shadow`}
+          >
+            <Check className="h-2.5 w-2.5" strokeWidth={3} />
+          </span>
+        )}
         {isAdding && (
           <span className="absolute inset-0 flex items-center justify-center bg-black/45">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
@@ -184,30 +232,67 @@ function SourceSwitch({
   neteaseEnabled: boolean;
   hasRoom: boolean;
 }) {
-  const btn = (id: HotRankSource, label: string) => (
-    <button
-      type="button"
-      onClick={() => onChange(id)}
-      className={`om-press-sm rounded-full px-2 py-0.5 text-[11px] font-medium leading-4 ${
-        source === id
-          ? 'bg-white/[0.15] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_2px_6px_rgba(0,0,0,0.22)]'
-          : 'text-white/55 hover:text-white/90'
-      }`}
-      aria-pressed={source === id}
-    >
-      {label}
-    </button>
-  );
+  const items: Array<{ id: HotRankSource; label: string }> = [];
+  if (neteaseEnabled) items.push({ id: 'netease', label: '网易' });
+  items.push({ id: 'platform', label: '平台' });
+  if (hasRoom) items.push({ id: 'highlights', label: '本房精选' });
+
+  const groupRef = useRef<HTMLDivElement>(null);
+  const btnRefs = useRef<Partial<Record<HotRankSource, HTMLButtonElement | null>>>({});
+  const [lens, setLens] = useState<{ left: number; width: number } | null>(null);
+  const [ready, setReady] = useState(false);
+
+  useLayoutEffect(() => {
+    const measure = () => {
+      const activeBtn = btnRefs.current[source];
+      if (!activeBtn) return;
+      const left = activeBtn.offsetLeft;
+      const width = activeBtn.offsetWidth;
+      setLens((prev) => (prev && prev.left === left && prev.width === width ? prev : { left, width }));
+    };
+    measure();
+    const group = groupRef.current;
+    if (!group || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(group);
+    return () => ro.disconnect();
+  }, [source, neteaseEnabled, hasRoom]);
+
+  useEffect(() => {
+    if (!lens || ready) return;
+    const rafId = window.requestAnimationFrame(() => setReady(true));
+    return () => window.cancelAnimationFrame(rafId);
+  }, [lens, ready]);
 
   return (
     <div
-      className="flex flex-shrink-0 items-center gap-0.5 rounded-full bg-white/[0.055] p-0.5"
+      ref={groupRef}
+      className="om-segmented om-segmented--auto flex-shrink-0"
+      data-seg-ready={ready ? '1' : undefined}
+      style={lens ? {
+        ['--seg-x' as string]: `${lens.left}px`,
+        ['--seg-w' as string]: `${lens.width}px`,
+      } : undefined}
       role="group"
       aria-label="热榜数据源"
     >
-      {neteaseEnabled && btn('netease', '网易')}
-      {btn('platform', '平台')}
-      {hasRoom && btn('highlights', '本房精选')}
+      {lens && <span aria-hidden="true" className="om-segmented-lens" />}
+      {items.map(({ id, label }) => (
+        <button
+          key={id}
+          ref={(el) => { btnRefs.current[id] = el; }}
+          type="button"
+          onClick={() => onChange(id)}
+          className={`om-segmented-btn whitespace-nowrap rounded-[10px] px-2 py-0.5 text-[11px] font-medium leading-4 ${
+            source === id
+              ? 'text-white'
+              : 'text-white/55 hover:text-white/90'
+          }`}
+          aria-pressed={source === id}
+        >
+          {label}
+        </button>
+      ))}
     </div>
   );
 }
@@ -221,6 +306,7 @@ export default memo(function HotSongPanel({
   neteaseEnabled = true,
 }: Props) {
   const roomId = useRoomStore((s) => s.room?.id || '');
+  const queueKeys = useRoomQueueKeys();
   const [source, setSource] = useState<HotRankSource>(() => {
     const stored = readStoredSource();
     if (!neteaseEnabled && stored === 'netease') return 'platform';
@@ -437,7 +523,7 @@ export default memo(function HotSongPanel({
           <div className="flex w-max gap-2.5">
             {displaySongs.map((song, i) => {
               const key = songKey(song);
-              return <CompactToplistCard key={key} song={song} rank={i + 1} isAdding={addingId === key} onAdd={handleRowAdd} />;
+              return <CompactToplistCard key={key} song={song} rank={i + 1} isAdding={addingId === key} inQueue={queueKeys.has(key)} onAdd={handleRowAdd} />;
             })}
           </div>
         </div>
@@ -456,7 +542,7 @@ export default memo(function HotSongPanel({
         {visibleSongs.map((song, idx) => {
           const rank = startIndex + idx + 1;
           const key = songKey(song);
-          return <ToplistRow key={key} song={song} rank={rank} isAdding={addingId === key} onAdd={handleRowAdd} showSignals={viewSource === 'highlights'} />;
+          return <ToplistRow key={key} song={song} rank={rank} isAdding={addingId === key} inQueue={queueKeys.has(key)} onAdd={handleRowAdd} showSignals={viewSource === 'highlights'} />;
         })}
       </div>
     );

@@ -1,4 +1,19 @@
-import { getAvailableSources, getSongUrlInfo, getTrackKey, searchSongs, unwrapQishuiAudioUrl } from '../api/music';
+import { getAvailableSources, getLyrics, getSongUrlInfo, getTrackKey, searchSongs, unwrapQishuiAudioUrl } from '../api/music';
+import {
+  buildCrossSourceCacheKey,
+  buildCrossSourceQueries,
+  canAcceptVerifiedCandidate,
+  compareLyricsFingerprint,
+  durationToSeconds,
+  evaluateCrossSourceCandidate,
+  evaluateDurationMatch,
+  extractLyricReference,
+  parseTrackTitle,
+  type CandidateEvaluation,
+  type LyricCompareResult,
+  type LyricReference,
+  type ReferenceDurationInfo,
+} from './crossSourceMatch';
 import { prefetchQishuiLocalPlayback } from './qishuiLocalPlayback';
 import { shouldPrefetchCurrentSong } from './playbackPrefetchPolicy';
 import { isHttpsPageContext, isProxiedMediaUrl, shouldProxyPlaybackUrl, toProxiedMediaUrl } from './mediaProxyUrl';
@@ -33,8 +48,8 @@ import { isSessionBootstrapLoginRequired } from './sessionBootstrap';
 
 const MAX_URL_CACHE = 24;
 const DEFAULT_PREFETCH_COUNT = 2;
-// v4: 汽水带 auth 的 audio_mp4 必须保留解密包装地址，淘汰旧版直链缓存。
-const URL_CACHE_STORAGE_KEY = 'openmusic:song-url-cache:v4';
+// v5: 升级跨源多维验证与时长拦截后，淘汰旧版可能错配的短期播放链缓存。
+const URL_CACHE_STORAGE_KEY = 'openmusic:song-url-cache:v5';
 
 export type TrackLoudness = { gain?: number; peak?: number; lra?: number };
 
@@ -70,10 +85,21 @@ const sourceErrorKeys = new Set<string>();
 const crossSourceKeys = new Set<string>();
 /** 实际取到音源的平台（网易/QQ/酷狗） */
 const crossSourceFromByKey = new Map<string, MusicSource>();
+type ScoredCrossSourceCandidate = {
+  candidate: SearchResult;
+  evaluation: CandidateEvaluation;
+};
+
 const sourceErrorListeners = new Set<() => void>();
 const pendingCrossSourceFallbacks = new Map<string, Promise<CachedUrlEntry | null>>();
-const crossSourceCandidateCache = new Map<string, { expiresAt: number; candidates: SearchResult[] }>();
+const crossSourceCandidateCache = new Map<string, { expiresAt: number; candidates: ScoredCrossSourceCandidate[] }>();
 const CROSS_SOURCE_CACHE_TTL_MS = 10 * 60_000;
+const CROSS_SOURCE_EMPTY_CACHE_TTL_MS = 60_000;
+const MAX_CROSS_SOURCE_CACHE_ENTRIES = 128;
+const CROSS_SOURCE_LYRIC_TIMEOUT_MS = 2200;
+const CROSS_SOURCE_AUDIO_PROBE_TIMEOUT_MS = 2200;
+const CROSS_SOURCE_TOTAL_BUDGET_MS = 10_500;
+const MAX_CROSS_SOURCE_CANDIDATES = 5;
 // 跨源只在可用于兜底的其它平台中搜索，不把汽水再次作为候选源。
 const ALL_MUSIC_SOURCES: MusicSource[] = ['netease', 'tencent', 'kugou'];
 
@@ -244,72 +270,176 @@ function songSourceOf(song: Pick<QueueItem, 'source'>): MusicSource {
   return song.source || 'netease';
 }
 
-function normalizeMatchText(value: string | undefined): string {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/[（(【\[].*?(?:feat\.?|ft\.?|live|伴奏|翻唱|remix).*?[）)】\]]/gi, '')
-    .replace(/\b(?:feat\.?|ft\.?)\b.*$/gi, '')
-    .replace(/[^\p{L}\p{N}]+/gu, '');
+function withSoftTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return new Promise<T>((resolve) => {
+    timer = setTimeout(() => {
+      timer = null;
+      resolve(fallback);
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        if (timer !== null) clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        if (timer !== null) clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
 }
 
-function durationSeconds(value: number | undefined): number | null {
-  const duration = Number(value);
-  if (!Number.isFinite(duration) || duration <= 0) return null;
-  return duration > 10_000 ? duration / 1000 : duration;
+async function fetchLyricReferenceWithTimeout(
+  song: Pick<QueueItem, 'id' | 'source' | 'name'> & Partial<Pick<QueueItem, 'artist' | 'album' | 'lrc'>>,
+  timeoutMs = CROSS_SOURCE_LYRIC_TIMEOUT_MS,
+): Promise<LyricReference | null> {
+  const lrc = await withSoftTimeout(
+    getLyrics({
+      id: song.id,
+      source: song.source || 'netease',
+      name: song.name,
+      artist: song.artist,
+      album: song.album,
+      lrc: song.lrc,
+    }),
+    timeoutMs,
+    '',
+  );
+  return extractLyricReference(lrc);
 }
 
-function scoreFallbackCandidate(song: QueueItem, candidate: SearchResult): number {
-  if (!candidate.id || candidate.source === songSourceOf(song)) return -1;
-  const wantedTitle = normalizeMatchText(song.name);
-  const candidateTitle = normalizeMatchText(candidate.name);
-  if (!wantedTitle || !candidateTitle) return -1;
-
-  let score = 0;
-  if (wantedTitle === candidateTitle) score += 70;
-  else if (
-    Math.min(wantedTitle.length, candidateTitle.length) >= 5
-    && (wantedTitle.includes(candidateTitle) || candidateTitle.includes(wantedTitle))
-  ) score += 42;
-  else return -1;
-
-  const wantedArtist = normalizeMatchText(song.artist);
-  const candidateArtist = normalizeMatchText(candidate.artist);
-  if (wantedArtist && candidateArtist) {
-    if (wantedArtist === candidateArtist) score += 30;
-    else if (wantedArtist.includes(candidateArtist) || candidateArtist.includes(wantedArtist)) score += 20;
-    else return -1;
+/**
+ * 仅拉取音频文件头元数据以确认真实时长（拦截接口未返回时长或返回 30s/60s 试听的误匹配）。
+ * 探测超时或网络异常返回 null，不因慢网误杀合法候选；探测结束后立即释放媒体句柄。
+ */
+function probeAudioDurationSec(url: string, timeoutMs = CROSS_SOURCE_AUDIO_PROBE_TIMEOUT_MS): Promise<number | null> {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined' || !url) {
+    return Promise.resolve(null);
   }
+  return new Promise<number | null>((resolve) => {
+    const audio = new Audio();
+    audio.preload = 'metadata';
+    audio.muted = true;
+    let settled = false;
 
-  const wantedDuration = durationSeconds(song.duration);
-  const candidateDuration = durationSeconds(candidate.duration);
-  if (wantedDuration && candidateDuration) {
-    const difference = Math.abs(wantedDuration - candidateDuration);
-    if (difference > 30) return -1;
-    if (difference <= 5) score += 20;
-    else if (difference <= 12) score += 12;
-  }
-  return score;
+    const cleanup = (result: number | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      audio.removeEventListener('loadedmetadata', onMetadata);
+      audio.removeEventListener('durationchange', onMetadata);
+      audio.removeEventListener('error', onError);
+      try {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      } catch {
+        // ignore cleanup error
+      }
+      resolve(result);
+    };
+
+    const onMetadata = () => {
+      const duration = Number(audio.duration);
+      if (Number.isFinite(duration) && duration > 0) {
+        cleanup(duration);
+      }
+    };
+
+    const onError = () => cleanup(null);
+
+    const timer = window.setTimeout(() => cleanup(null), timeoutMs);
+    audio.addEventListener('loadedmetadata', onMetadata);
+    audio.addEventListener('durationchange', onMetadata);
+    audio.addEventListener('error', onError);
+    try {
+      audio.src = url;
+      audio.load();
+    } catch {
+      cleanup(null);
+    }
+  });
 }
 
-async function findCrossSourceCandidates(song: QueueItem): Promise<SearchResult[]> {
+function rankCrossSourceCandidates(
+  song: QueueItem,
+  rawCandidates: SearchResult[],
+  referenceOverride?: Partial<ReferenceDurationInfo>,
+): ScoredCrossSourceCandidate[] {
+  const bestByKey = new Map<string, ScoredCrossSourceCandidate>();
+  for (const candidate of rawCandidates) {
+    const evaluation = evaluateCrossSourceCandidate(song, candidate, referenceOverride);
+    if (!evaluation.accepted) continue;
+    const candidateKey = `${candidate.source}:${candidate.id}`;
+    const prev = bestByKey.get(candidateKey);
+    if (!prev || evaluation.score > prev.evaluation.score) {
+      bestByKey.set(candidateKey, { candidate, evaluation });
+    }
+  }
+  return [...bestByKey.values()]
+    .sort((a, b) => (
+      Number(a.evaluation.requiresStrictVerify) - Number(b.evaluation.requiresStrictVerify)
+      || b.evaluation.score - a.evaluation.score
+    ))
+    .slice(0, MAX_CROSS_SOURCE_CANDIDATES);
+}
+
+async function findCrossSourceCandidates(song: QueueItem): Promise<ScoredCrossSourceCandidate[]> {
   const enabledSources = await getEnabledCrossSourceIds();
-  const cacheKey = `${songSourceOf(song)}:${[...enabledSources].sort().join(',')}:${normalizeMatchText(song.name)}:${normalizeMatchText(song.artist)}`;
+  const sources = ALL_MUSIC_SOURCES.filter((source) => source !== songSourceOf(song) && enabledSources.has(source));
+  if (sources.length === 0) return [];
+
+  const cacheKey = buildCrossSourceCacheKey(song, enabledSources);
   const cached = crossSourceCandidateCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.candidates;
+  if (cached) crossSourceCandidateCache.delete(cacheKey);
 
-  const sources = ALL_MUSIC_SOURCES.filter((source) => source !== songSourceOf(song) && enabledSources.has(source));
-  const batches = await Promise.allSettled(sources.map((source) => searchSongs(source, song.name)));
-  const candidates = batches.flatMap((batch) => batch.status === 'fulfilled' ? batch.value : [])
-    .map((candidate) => ({ candidate, score: scoreFallbackCandidate(song, candidate) }))
-    .filter((item) => item.score >= 70)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 6)
-    .map((item) => item.candidate);
+  const queries = buildCrossSourceQueries(song);
+  // 第一轮：用「干净歌名 + 主歌手」精准召回，防止热门同名翻唱/伴奏淹没原唱
+  const firstBatches = await Promise.allSettled(
+    sources.map((source) => searchSongs(source, queries.primaryQuery)),
+  );
+  const collected: SearchResult[] = [];
+  const sourcesNeedingFallback: MusicSource[] = [];
 
+  for (let i = 0; i < sources.length; i += 1) {
+    const source = sources[i];
+    const batch = firstBatches[i];
+    const list = batch.status === 'fulfilled' ? batch.value : [];
+    collected.push(...list);
+    const hasReliableHit = list.some((candidate) => {
+      const ev = evaluateCrossSourceCandidate(song, candidate);
+      return ev.accepted && !ev.requiresStrictVerify;
+    });
+    if (!hasReliableHit && queries.fallbackQuery) {
+      sourcesNeedingFallback.push(source);
+    }
+  }
+
+  // 第二轮：仅对第一轮未命中可靠候选的平台补搜干净歌名（兼容中英文歌手译名差异）
+  if (sourcesNeedingFallback.length > 0 && queries.fallbackQuery) {
+    const secondBatches = await Promise.allSettled(
+      sourcesNeedingFallback.map((source) => searchSongs(source, queries.fallbackQuery!)),
+    );
+    for (const batch of secondBatches) {
+      if (batch.status === 'fulfilled') {
+        collected.push(...batch.value);
+      }
+    }
+  }
+
+  const candidates = rankCrossSourceCandidates(song, collected);
+  const ttlMs = candidates.length > 0 ? CROSS_SOURCE_CACHE_TTL_MS : CROSS_SOURCE_EMPTY_CACHE_TTL_MS;
   crossSourceCandidateCache.set(cacheKey, {
-    expiresAt: Date.now() + CROSS_SOURCE_CACHE_TTL_MS,
+    expiresAt: Date.now() + ttlMs,
     candidates,
   });
+  while (crossSourceCandidateCache.size > MAX_CROSS_SOURCE_CACHE_ENTRIES) {
+    const oldest = crossSourceCandidateCache.keys().next().value;
+    if (!oldest) break;
+    crossSourceCandidateCache.delete(oldest);
+  }
   return candidates;
 }
 
@@ -338,17 +468,112 @@ async function fetchCrossSourceFallback(song: QueueItem): Promise<CachedUrlEntry
   if (pending) return pending;
 
   const promise = (async () => {
-    const candidates = await findCrossSourceCandidates(song);
+    const deadlineAt = Date.now() + CROSS_SOURCE_TOTAL_BUDGET_MS;
+    const exactWantedDurationSec = durationToSeconds(song.duration);
+    const isWantedLive = parseTrackTitle(song.name, song.album).variantFlags.has('live');
+
+    // 原曲缺少时长时提前与搜索并发拉取原曲歌词，以歌词末行时间作为音频时长下界；
+    // 原曲有时长时按需懒加载，避免五维全中的快速通道多发一次歌词请求。
+    let origLyricPromise: Promise<LyricReference | null> | null = exactWantedDurationSec
+      ? null
+      : fetchLyricReferenceWithTimeout(song);
+    const getOrigLyricRef = (): Promise<LyricReference | null> => {
+      if (!origLyricPromise) {
+        origLyricPromise = fetchLyricReferenceWithTimeout(song);
+      }
+      return origLyricPromise;
+    };
+
+    const scoredCandidates = await findCrossSourceCandidates(song);
+    if (scoredCandidates.length === 0) return null;
+
+    let cachedOrigLyricRef: LyricReference | null | undefined;
+    if (!exactWantedDurationSec) {
+      cachedOrigLyricRef = await getOrigLyricRef();
+    }
+
+    const buildRefDuration = (lyricRef: LyricReference | null | undefined): ReferenceDurationInfo => ({
+      exactSec: exactWantedDurationSec,
+      lyricMinSec: lyricRef?.lastLineTimeSec ?? null,
+      lyricEstimatedSec: lyricRef?.estimatedDurationSec ?? null,
+    });
+
     const seen = new Set<string>();
-    for (const candidate of candidates) {
+    for (const { candidate, evaluation } of scoredCandidates) {
       if (isHumanCheckPending() || isSessionBootstrapLoginRequired()) return null;
+      if (Date.now() >= deadlineAt) break;
+
       const candidateKey = `${candidate.source}:${candidate.id}`;
       if (seen.has(candidateKey)) continue;
       seen.add(candidateKey);
+
       try {
+        let refDuration = buildRefDuration(cachedOrigLyricRef);
+        const searchDurationSec = durationToSeconds(candidate.duration);
+
+        // 若原曲元数据无时长但原曲歌词提供了末行下界，先用下界二次过滤搜索时长
+        if (!exactWantedDurationSec && refDuration.lyricMinSec && searchDurationSec) {
+          const preCheck = evaluateDurationMatch(refDuration, searchDurationSec, { isLive: isWantedLive });
+          if (!preCheck.compatible) continue;
+        }
+
+        // Step A：非快速通道候选在取链前做歌词指纹交叉核验，直接拦截同名不同歌 / 异语种 / 隐藏伴奏
+        let lyricCompare: LyricCompareResult = { status: 'inconclusive', overlap: 0, dice: 0 };
+        if (evaluation.needsLyricVerify || evaluation.requiresStrictVerify) {
+          const remainingMs = Math.max(800, Math.min(CROSS_SOURCE_LYRIC_TIMEOUT_MS, deadlineAt - Date.now()));
+          const [origRef, candRef] = await Promise.all([
+            cachedOrigLyricRef !== undefined ? Promise.resolve(cachedOrigLyricRef) : getOrigLyricRef(),
+            fetchLyricReferenceWithTimeout(candidate, remainingMs),
+          ]);
+          cachedOrigLyricRef = origRef;
+          refDuration = buildRefDuration(origRef);
+          lyricCompare = compareLyricsFingerprint(origRef, candRef);
+          if (lyricCompare.status === 'mismatch' || lyricCompare.status === 'instrumental_mismatch') {
+            continue;
+          }
+          if (evaluation.requiresStrictVerify && lyricCompare.status !== 'match' && evaluation.albumMatch !== 'exact') {
+            continue;
+          }
+          // 拿到原曲歌词后，若原曲原本无时长且候选有搜索时长，补做一次时长下界核验
+          if (!exactWantedDurationSec && refDuration.lyricMinSec && searchDurationSec) {
+            const lyricDurationCheck = evaluateDurationMatch(refDuration, searchDurationSec, { isLive: isWantedLive });
+            if (!lyricDurationCheck.compatible) continue;
+          }
+        }
+
+        // Step B：取播放链（不传 candidate.duration，避免纯文本/302 响应把搜索时长伪装成实测音频时长）
         const quality = getLowestQuality(candidate.source) ?? getUserPlaybackQuality(candidate.source);
-        const info = await getSongUrlInfo(candidate, quality);
+        const info = await getSongUrlInfo({
+          id: candidate.id,
+          source: candidate.source,
+          url: candidate.url,
+        }, quality);
         if (!info.url || isBlockedPlaybackUrl(info.url)) continue;
+
+        // Step C：取链后二次时长与试听截断硬核验；若取链接口未返回时长且原曲有参考时长，探测音频文件头真实时长
+        const urlDurationSec = durationToSeconds(info.duration);
+        let probedDurationSec: number | null = null;
+        let finalDurationSec = urlDurationSec;
+
+        if (!finalDurationSec && (refDuration.exactSec || (refDuration.lyricMinSec && refDuration.lyricMinSec >= 25))) {
+          const probeBudget = Math.min(CROSS_SOURCE_AUDIO_PROBE_TIMEOUT_MS, deadlineAt - Date.now());
+          if (probeBudget >= 600) {
+            probedDurationSec = await probeAudioDurationSec(info.url, probeBudget);
+            if (probedDurationSec) finalDurationSec = probedDurationSec;
+          }
+        }
+
+        const effectiveDurationSec = finalDurationSec ?? searchDurationSec;
+        const finalDurationCheck = evaluateDurationMatch(refDuration, effectiveDurationSec, {
+          isLive: isWantedLive,
+        });
+        const decision = canAcceptVerifiedCandidate(evaluation, lyricCompare, finalDurationCheck);
+        if (!decision.accepted) continue;
+
+        const resolvedDurationMs = normalizeDuration(info.duration)
+          ?? (probedDurationSec ? Math.round(probedDurationSec * 1000) : undefined)
+          ?? normalizeDuration(candidate.duration);
+
         const from = normalizeMusicSource(candidate.source);
         const entry: CachedUrlEntry = {
           url: info.url,
@@ -357,7 +582,7 @@ async function fetchCrossSourceFallback(song: QueueItem): Promise<CachedUrlEntry
           crossSource: true,
           crossSourceFrom: from,
           loudness: info.loudness,
-          duration: info.duration,
+          duration: resolvedDurationMs,
         };
         urlCache.set(urlCacheKey(song, getEffectivePlaybackQuality(song)), entry);
         urlCache.set(trackKeyOf(song), entry);

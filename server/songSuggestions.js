@@ -27,6 +27,10 @@ export function normalizeSuggestionSong(raw, source) {
   const name = String(raw.name ?? raw.title ?? raw.songname ?? '').trim();
   const artist = rawArtist(raw) || '未知歌手';
   if (!id || !name) return null;
+  const rawDuration = Number(raw.duration ?? raw.dt ?? raw.interval ?? raw.time);
+  const duration = Number.isFinite(rawDuration) && rawDuration > 0
+    ? Math.round(rawDuration < 10_000 ? rawDuration * 1000 : rawDuration)
+    : undefined;
   return {
     id,
     source,
@@ -34,6 +38,7 @@ export function normalizeSuggestionSong(raw, source) {
     artist,
     album: String(raw.album ?? raw.album_name ?? raw.albumname ?? '').trim(),
     pic: String(raw.pic ?? raw.picture ?? raw.cover ?? raw.album_pic ?? '').trim(),
+    ...(duration ? { duration } : {}),
   };
 }
 

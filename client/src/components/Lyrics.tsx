@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { filterDisplayLyrics, LYRIC_SYNC_LEAD_SEC } from '../api/music';
+import { filterDisplayLyrics, formatDuration, LYRIC_SYNC_LEAD_SEC } from '../api/music';
 import { findActiveLyricIndex } from '../lib/lyricActiveIndex';
 import { roomVisualFxLive, subscribeRoomVisualFx } from '../lib/roomVisualFxLive';
 import type { LyricLine } from '../types';
@@ -205,24 +205,37 @@ function LyricsContent({
               key={`${line.time}-${realIndex}`}
               ref={isActive ? activeRef : undefined}
               onClick={onSeek ? () => onSeek(line.time) : undefined}
-              className={`${onSeek ? 'cursor-pointer' : ''} ${
-                isActive || isPast ? 'transition-none' : 'transition-colors duration-150'
+              className={`group/lyric relative rounded-xl transition-[color,opacity,background-color] duration-300 ease-out ${
+                onSeek ? 'cursor-pointer px-2 py-0.5 -mx-2 hover:bg-white/[0.04]' : ''
               } ${isSide ? (mobileCentered ? 'text-center lg:text-left' : 'text-left') : 'text-center'} ${
                 isActive
                   ? isSide
                     ? activeSideCls
                     : 'text-white text-xl font-bold scale-[1.02]'
                   : isPast
-                    ? isSide ? pastSideCls : 'text-white/25 text-base'
-                    : isSide ? futureSideCls : 'text-white/45 text-base hover:text-white/60'
+                    ? isSide ? `${pastSideCls} hover:text-white/55` : 'text-white/25 text-base hover:text-white/55'
+                    : isSide ? `${futureSideCls} hover:text-white/75` : 'text-white/45 text-base hover:text-white/75'
               }`}
             >
-              <p>{line.text}</p>
-              {showTranslation && line.translation && (
-                <p className={`mt-0.5 ${isLarge ? 'text-sm lg:text-base 2xl:text-xl 3xl:text-2xl' : 'text-xs 2xl:text-sm'} ${isActive ? 'text-white/60' : 'text-white/15'}`}>
-                  {line.translation}
-                </p>
-              )}
+              <div className={onSeek && isSide ? 'flex items-center gap-2' : undefined}>
+                <div className={onSeek && isSide ? 'min-w-0 flex-1' : undefined}>
+                  <p>{line.text}</p>
+                  {showTranslation && line.translation && (
+                    <p className={`mt-0.5 ${isLarge ? 'text-sm lg:text-base 2xl:text-xl 3xl:text-2xl' : 'text-xs 2xl:text-sm'} ${isActive ? 'text-white/60' : 'text-white/15'}`}>
+                      {line.translation}
+                    </p>
+                  )}
+                </div>
+                {onSeek && isSide && line.time >= 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none hidden flex-shrink-0 items-center gap-1 rounded-full border border-white/15 bg-black/55 px-2 py-0.5 text-[10px] font-medium tabular-nums text-white/85 opacity-0 transition-opacity duration-150 group-hover/lyric:opacity-100 sm:inline-flex"
+                  >
+                    <span>{formatDuration(line.time)}</span>
+                    <span className="text-[8px] text-netease-red">▶</span>
+                  </span>
+                )}
+              </div>
             </div>
           );
         })}

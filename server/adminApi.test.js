@@ -161,3 +161,28 @@ test('错误口令与未知用户返回统一 403，不泄露后台启用态', a
     assert.deepEqual(await res.json(), { error: '账号或密码错误' });
   });
 });
+
+test('运行配置中的首页霜雪主题开关需管理员认证且公开站点配置安全映射布尔值', async () => {
+  const { buildPublicSiteSeo } = await import('./seoFiles.js');
+  assert.equal(buildPublicSiteSeo({}).homeSnowThemeEnabled, false);
+  assert.equal(buildPublicSiteSeo({ homeSnowThemeEnabled: true }).homeSnowThemeEnabled, true);
+  assert.equal(buildPublicSiteSeo({ homeSnowThemeEnabled: 'true' }).homeSnowThemeEnabled, false);
+
+  await withAdminServer(async (base) => {
+    const unauthGet = await request(base, '/api/admin/runtime-config', { ip: '10.6.0.1' });
+    assert.equal(unauthGet.status, 401);
+
+    const unauthPut = await request(base, '/api/admin/runtime-config', {
+      method: 'PUT',
+      ip: '10.6.0.1',
+      body: { homeSnowThemeEnabled: true },
+    });
+    assert.equal(unauthPut.status, 401);
+
+    const cookie = await login(base, '10.6.0.2');
+    const cfgRes = await request(base, '/api/admin/runtime-config', { ip: '10.6.0.2', cookie });
+    assert.equal(cfgRes.status, 200);
+    const { config } = await cfgRes.json();
+    assert.equal(typeof config.homeSnowThemeEnabled, 'boolean');
+  });
+});

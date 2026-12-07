@@ -190,7 +190,7 @@ export default function DesktopLyricsPiP({ song }: Props) {
   const isOpen = electron ? opened : Boolean(pipWindow);
   return <>
     <Tooltip content={isOpen ? '关闭桌面歌词' : '桌面歌词'}>
-      <button type="button" data-guide="room-desktop-lyrics" onClick={() => void open()} className={`om-press inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full hover:bg-white/[0.09] ${isOpen ? 'bg-white/[0.1] text-white' : 'text-white/60 hover:text-white'}`} aria-label={isOpen ? '关闭桌面歌词' : '打开桌面歌词'} aria-pressed={isOpen}><Captions className="h-4 w-4" aria-hidden /></button>
+      <button type="button" data-guide="room-desktop-lyrics" onClick={() => void open()} className={`om-press relative inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full hover:bg-white/[0.09] ${isOpen ? 'bg-white/[0.1] text-white' : 'text-white/60 hover:text-white'}`} aria-label={isOpen ? '关闭桌面歌词' : '打开桌面歌词'} aria-pressed={isOpen}><Captions className="h-4 w-4" aria-hidden />{isOpen && <span className="om-pip-dot-breathe pointer-events-none absolute inset-x-0 bottom-0.5 mx-auto h-1 w-1 rounded-full bg-netease-red" aria-hidden="true" />}</button>
     </Tooltip>
     {electron && isOpen && <ElectronLyrics song={song} onClose={close} />}
     {!electron && pipWindow && <>{createPortal(<DesktopLyricsContent song={song} />, pipWindow.document.body)}</>}

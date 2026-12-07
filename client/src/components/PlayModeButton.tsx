@@ -82,13 +82,22 @@ export default function PlayModeButton({
   const [includeCollaborations, setIncludeCollaborations] = useState(false);
   const [includeAccompaniment, setIncludeAccompaniment] = useState(false);
   const [artistError, setArtistError] = useState('');
+  const [artistErrorSeq, setArtistErrorSeq] = useState(0);
+  const [modeAnimSeq, setModeAnimSeq] = useState(0);
+  const prevPlayModeRef = useRef(playMode);
   const buttonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (prevPlayModeRef.current !== playMode) {
+      prevPlayModeRef.current = playMode;
+      setModeAnimSeq((s) => s + 1);
+    }
+  }, [playMode]);
   const menuRef = useRef<HTMLDivElement>(null);
   const pendingClickRef = useRef<number | null>(null);
   const isMobile = isMobileDevice();
   const meta = PLAY_MODE_META[playMode];
   const nextMode = nextPlayMode(playMode);
-  const nextMeta = PLAY_MODE_META[nextMode];
   const Icon = meta.Icon;
 
   const clearPendingClick = useCallback(() => {
@@ -153,6 +162,7 @@ export default function PlayModeButton({
     if (!canControl || busy) return;
     if (!artist.trim()) {
       setArtistError('请填写歌手名称');
+      setArtistErrorSeq((s) => s + 1);
       return;
     }
     setArtistError('');
@@ -161,12 +171,14 @@ export default function PlayModeButton({
       const res = await setRoomPlayMode('artist-shuffle', { artist: artist.trim(), source: artistSource, includeCollaborations, includeAccompaniment });
       if (!res.success) {
         setArtistError(res.error || '歌手无效，未找到可播放歌曲');
+        setArtistErrorSeq((s) => s + 1);
         return;
       }
       closeMenu();
       showPlayModeToast(`歌手随机：${artist.trim()}`, 'success');
     } catch {
       setArtistError('查找歌手歌曲失败，请稍后重试');
+      setArtistErrorSeq((s) => s + 1);
     } finally {
       setBusy(false);
     }
@@ -234,9 +246,10 @@ export default function PlayModeButton({
     };
   }, [closeMenu, menuOpen]);
 
+  const artistSuffix = playMode === 'artist-shuffle' && artistShuffle ? `（${artistShuffle.artist}）` : '';
   const tip = canControl
-    ? `当前：${meta.label}${playMode === 'artist-shuffle' && artistShuffle ? `（${artistShuffle.artist}）` : ''}，点击切换为${nextMeta.label}；${isMobile ? '双击展开选项' : '右键展开选项'}`
-    : `当前：${meta.label}（仅房主或管理员可切换）`;
+    ? `${meta.label}${artistSuffix} · ${isMobile ? '双击选模式' : '右键选模式'}`
+    : `${meta.label}${artistSuffix}`;
 
   return (
     <>
@@ -262,7 +275,9 @@ export default function PlayModeButton({
           aria-expanded={menuOpen}
           data-play-mode={playMode}
         >
-          <Icon className={iconClassName} />
+          <span key={modeAnimSeq} className={modeAnimSeq > 0 ? 'om-mode-switch-pop' : 'inline-flex items-center justify-center'}>
+            <Icon className={iconClassName} />
+          </span>
         </button>
       </Tooltip>
 
@@ -305,7 +320,7 @@ export default function PlayModeButton({
                 包含伴奏
               </label>
               <p className="text-xs leading-relaxed text-white/65">默认只选该歌手独唱并过滤伴奏，禁播歌曲自动排除，已播放歌曲降低权重，全部播过后重置</p>
-              {artistError && <p id="artist-shuffle-error" role="alert" className="text-xs leading-relaxed text-red-300">{artistError}</p>}
+              {artistError && <p key={artistErrorSeq} id="artist-shuffle-error" role="alert" className="om-micro-shake text-xs leading-relaxed text-red-300">{artistError}</p>}
               <button type="submit" disabled={!canControl || busy || !artist.trim() || !enabledSources[artistSource]} aria-busy={busy} className="min-h-10 w-full rounded-lg bg-netease-red px-3 text-sm font-medium text-white hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-not-allowed disabled:opacity-50">{busy ? '正在查找歌曲…' : '开启歌手随机'}</button>
             </form>
           ) : <>

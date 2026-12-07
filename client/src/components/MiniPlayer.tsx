@@ -67,8 +67,18 @@ export default memo(function MiniPlayer({
   const [skipError, setSkipError] = useState('');
   const [skipMsg, setSkipMsg] = useState('');
   const [reportOpen, setReportOpen] = useState(false);
+  const [playIconSeq, setPlayIconSeq] = useState(0);
+  const [skipNudgeSeq, setSkipNudgeSeq] = useState(0);
+  const prevPlayingRef = useRef(isPlaying);
   const skipPendingRef = useRef(false);
   const skipMsgTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (prevPlayingRef.current !== isPlaying) {
+      prevPlayingRef.current = isPlaying;
+      setPlayIconSeq((s) => s + 1);
+    }
+  }, [isPlaying]);
   const mySocketId = useRoomStore((s) => s.mySocketId);
   const hasPendingSkip = skipRequests?.some((r) => r.requestedBy === mySocketId) ?? false;
   const isMobile = isMobileDevice();
@@ -96,6 +106,7 @@ export default memo(function MiniPlayer({
 
   const handleSkip = async () => {
     if (skipPendingRef.current) return;
+    setSkipNudgeSeq((s) => s + 1);
     skipPendingRef.current = true;
     setSkipError('');
     setSkipMsg('');
@@ -113,6 +124,7 @@ export default memo(function MiniPlayer({
 
   const handleRequestSkip = async () => {
     if (skipPendingRef.current) return;
+    setSkipNudgeSeq((s) => s + 1);
     skipPendingRef.current = true;
     setSkipError('');
     setSkipMsg('');
@@ -281,7 +293,7 @@ export default memo(function MiniPlayer({
               iconClassName="h-4 w-4"
             />
             {showDesktopLyrics && <DesktopLyricsPiP song={current} />}
-            <Tooltip content="上报错误/提交意见">
+            <Tooltip content="问题反馈">
               <button
                 type="button"
                 onClick={() => setReportOpen(true)}
@@ -308,15 +320,15 @@ export default memo(function MiniPlayer({
   if (fmLoading || fmError) {
     return (
       <div className={playerBarClass} data-guide="room-player">
-        <div className="py-1 -my-1">
+        <div className="om-player-progress-wrap py-1 -my-1">
           <ProgressBar
             progress={0}
             duration={0}
             onSeek={() => {}}
             disabled
             className="h-[3px]"
-            trackClassName="bg-netease-border"
-            fillClassName="bg-netease-red"
+            trackClassName="rounded-full bg-netease-border"
+            fillClassName="rounded-full bg-netease-red"
           />
         </div>
 
@@ -366,14 +378,14 @@ export default memo(function MiniPlayer({
 
       )}
 
-      <div className="group py-2.5 -my-2.5">
+      <div className="om-player-progress-wrap group py-2.5 -my-2.5">
         <PlaybackProgressBar
           song={current}
           onSeek={handleSeek}
           disabled={!canSeek}
           className="h-[2px] transition-[height] duration-150 group-hover:h-1"
-          trackClassName="bg-white/[0.08]"
-          fillClassName="bg-netease-red shadow-[0_0_12px_rgb(var(--om-accent-rgb)/0.55)]"
+          trackClassName="rounded-full bg-white/[0.08]"
+          fillClassName="rounded-full bg-netease-red shadow-[0_0_12px_rgb(var(--om-accent-rgb)/0.55)]"
           showThumb
           thumbClassName="h-2.5 w-2.5 bg-white shadow-[0_0_10px_rgb(var(--om-accent-rgb)/0.85)] opacity-0 transition-opacity duration-150 group-hover:opacity-100"
         />
@@ -435,19 +447,23 @@ export default memo(function MiniPlayer({
           <button
             onClick={canPause ? handlePlayPause : undefined}
             disabled={trackLoading || !canPause}
-            className={`flex h-9 w-9 items-center justify-center rounded-full transition-[transform,opacity,background-color,box-shadow] duration-150 disabled:opacity-70 ${
+            className={`om-liquid-play-btn flex h-9 w-9 items-center justify-center rounded-full disabled:opacity-70 ${
               canPause
-                ? 'bg-white text-black shadow-[0_4px_16px_rgba(255,255,255,0.2)] hover:scale-[1.06] active:scale-[0.93]'
+                ? 'bg-white text-black shadow-[0_4px_16px_rgba(255,255,255,0.22)]'
                 : 'cursor-not-allowed bg-white/10 text-white/70'
             }`}
             aria-label="播放控制"
           >
             {trackLoading ? (
               <Loader2 className="w-4 h-4 animate-spin" />
-            ) : isPlaying ? (
-              <Pause className="h-4 w-4 fill-current stroke-none" />
             ) : (
-              <Play className="ml-0.5 h-4 w-4 fill-current" strokeWidth={1.5} />
+              <span key={playIconSeq} className={playIconSeq > 0 ? 'om-play-icon-pop' : 'inline-flex items-center justify-center'}>
+                {isPlaying ? (
+                  <Pause className="h-4 w-4 fill-current stroke-none" />
+                ) : (
+                  <Play className="ml-0.5 h-4 w-4 fill-current" strokeWidth={1.5} />
+                )}
+              </span>
             )}
           </button>
         </Tooltip>
@@ -463,7 +479,9 @@ export default memo(function MiniPlayer({
               {trackLoading ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <SkipForward className="w-4 h-4" />
+                <span key={skipNudgeSeq} className={skipNudgeSeq > 0 ? 'om-skip-nudge' : 'inline-flex items-center justify-center'}>
+                  <SkipForward className="w-4 h-4" />
+                </span>
               )}
             </button>
           </Tooltip>
@@ -475,7 +493,9 @@ export default memo(function MiniPlayer({
               className="om-press flex h-8 w-8 items-center justify-center rounded-full text-white/60 hover:bg-white/[0.09] hover:text-white disabled:opacity-40"
               aria-label="申请切歌"
             >
-              <SkipForward className="w-4 h-4" />
+              <span key={skipNudgeSeq} className={skipNudgeSeq > 0 ? 'om-skip-nudge' : 'inline-flex items-center justify-center'}>
+                <SkipForward className="w-4 h-4" />
+              </span>
             </button>
           </Tooltip>
         )}
@@ -485,7 +505,7 @@ export default memo(function MiniPlayer({
         <VolumeControl compact className="flex-shrink-0" />
         <FavoriteButton song={current} className="h-8 w-8 text-white/60 hover:bg-rose-400/12 hover:text-rose-300" />
         {showDesktopLyrics && <DesktopLyricsPiP song={current} />}
-        <Tooltip content="上报错误/提交意见">
+        <Tooltip content="问题反馈">
           <button
             type="button"
             data-guide="room-report"

@@ -472,7 +472,7 @@ export default function RoomImmersiveShell({
         onMouseEnter={holdChrome}
         onMouseLeave={releaseChrome}
       >
-        <Tooltip content={isNativeFullscreen ? '退出全屏 (Esc)' : '浏览器原生全屏'}>
+        <Tooltip content={isNativeFullscreen ? '退出全屏 (Esc)' : '全屏显示'}>
           <button
             type="button"
             onClick={() => {
@@ -514,7 +514,7 @@ export default function RoomImmersiveShell({
       >
         <SlidersHorizontal className="h-[21px] w-[21px]" />
       </button>
-      <Tooltip content={fxFabAutoHide ? '取消自动隐藏视觉控制台' : '自动隐藏视觉控制台'} side="left">
+      <Tooltip content={fxFabAutoHide ? '固定控制台' : '自动隐藏'} side="left">
         <button
           type="button"
           id="fx-fab-hide-btn"
@@ -582,7 +582,7 @@ export default function RoomImmersiveShell({
             <div className="mr-3 flex min-w-0 flex-1 items-center gap-2">
               <h2 className="shrink-0 text-sm font-medium text-white/90">播放队列</h2>
               {onToggleQueueSearch && (
-                <QueueTip content={queueSearchOpen ? '收起队列搜索' : '搜索播放队列'}>
+                <QueueTip content={queueSearchOpen ? '收起搜索' : '搜索队列'}>
                   <button
                     type="button"
                     onClick={onToggleQueueSearch}

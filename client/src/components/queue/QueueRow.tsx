@@ -12,6 +12,7 @@ import QueueTip from './QueueTip';
 import MemberQueueFrame from '../MemberQueueFrame';
 import MemberTierBadge from '../MemberTierBadge';
 import RoleBadge from '../RoleBadge';
+import RollingNumber from '../RollingNumber';
 
 export const QUEUE_ROW_HEIGHT = 64;
 export const QUEUE_ROW_GAP = 6;
@@ -329,6 +330,9 @@ function QueueRow({
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const categoryPickerRootRef = useRef<HTMLDivElement>(null);
   const [categorySaving, setCategorySaving] = useState(false);
+  const [dislikeNodSeq, setDislikeNodSeq] = useState(0);
+  const [zapSeq, setZapSeq] = useState(0);
+  const nearDislikeThreshold = !pureMode && dislikeSkipThreshold > 1 && dislikeCount > 0 && dislikeCount >= dislikeSkipThreshold - 1;
 
   useEffect(() => {
     if (!categoryPickerOpen) return;
@@ -430,7 +434,7 @@ function QueueRow({
             }`}
           />
           {hasSourceError && (
-            <QueueTip content="歌曲源异常，将跳过此歌">
+            <QueueTip content="音源异常，即将跳过">
               <span className="inline-flex flex-shrink-0 items-center gap-0.5 rounded-md border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 text-[9px] sm:text-[10px] font-medium leading-tight text-red-400 max-w-[9rem] sm:max-w-none">
                 <AlertTriangle className="h-3 w-3 flex-shrink-0" />
                 <span className="truncate sm:whitespace-nowrap">源异常</span>
@@ -488,7 +492,7 @@ function QueueRow({
             )}
           </div>
           {onShare && (
-            <QueueTip content="分享到聊天">
+            <QueueTip content="分享">
               <button
                 type="button"
                 onClick={() => onShare(song)}
@@ -500,7 +504,7 @@ function QueueRow({
             </QueueTip>
           )}
           {song.isCurrent && (
-            <QueueTip content={likedByMe ? '取消点赞（仅计数）' : '点赞（仅计数，不影响排序）'}>
+            <QueueTip content={likedByMe ? '取消点赞' : '点赞'}>
               <button
                 ref={setLikeAnchorRef}
                 type="button"
@@ -510,7 +514,7 @@ function QueueRow({
                 className={`om-press flex min-w-8 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${likedByMe ? 'bg-netease-red/18 text-netease-red' : 'text-white/60 hover:bg-white/[0.1] hover:text-white'}`}
               >
                 {likeIcon}
-                <span>{likeCount}</span>
+                <RollingNumber value={likeCount} />
               </button>
             </QueueTip>
           )}
@@ -520,16 +524,23 @@ function QueueRow({
               : `踩歌（${dislikeCount}/${dislikeSkipThreshold}）`}>
               <button
                 type="button"
-                onClick={onDislike}
+                onClick={() => {
+                  if (!pureMode && !dislikedByMe) setDislikeNodSeq((s) => s + 1);
+                  onDislike();
+                }}
                 className={`om-press flex min-w-7 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${
                   dislikedByMe
                     ? 'bg-netease-red/18 text-netease-red'
-                    : 'text-white/55 hover:bg-white/[0.1] hover:text-white sm:opacity-55 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
-                }`}
+                    : nearDislikeThreshold
+                      ? 'bg-amber-400/16 text-amber-300 opacity-100'
+                      : 'text-white/55 hover:bg-white/[0.1] hover:text-white sm:opacity-55 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
+                } ${nearDislikeThreshold ? 'om-dislike-warn' : ''}`}
                 aria-label="踩歌"
               >
-                <ThumbsDown className="h-3.5 w-3.5" />
-                {dislikeCount > 0 && <span>{dislikeCount}</span>}
+                <span key={dislikeNodSeq} className={dislikeNodSeq > 0 ? 'om-dislike-nod' : 'inline-flex items-center justify-center'}>
+                  <ThumbsDown className="h-3.5 w-3.5" />
+                </span>
+                {dislikeCount > 0 && <RollingNumber value={dislikeCount} />}
               </button>
             </QueueTip>
           )}
@@ -537,9 +548,7 @@ function QueueRow({
             <div className="flex flex-shrink-0 items-center gap-0.5">
               {canLike && (
                 <QueueTip content={likedByMe ? '取消点赞' : (
-                  likeOrderScope === 'requester' ? '点赞提高该用户轮次内的播放顺序'
-                    : likeOrderScope === 'queue' ? '点赞提高排序'
-                      : '点赞（仅计数，房间设置或手动排序优先）'
+                  likeOrderScope === 'requester' || likeOrderScope === 'queue' ? '点赞提序' : '点赞'
                 )}>
                   <button
                     ref={setLikeAnchorRef}
@@ -553,30 +562,35 @@ function QueueRow({
                     aria-label={likedByMe ? '取消点赞' : '点赞'}
                   >
                     {likeIcon}
-                    {likeCount > 0 && <span>{likeCount}</span>}
+                    {likeCount > 0 && <RollingNumber value={likeCount} />}
                   </button>
                 </QueueTip>
               )}
               {!canLike && likeCount > 0 && (
                 <span ref={setLikeAnchorRef} className="flex min-w-8 items-center justify-center gap-0.5 px-1.5 py-1 text-[11px] tabular-nums text-white/50">
                   {likeIcon}
-                  <span>{likeCount}</span>
+                  <RollingNumber value={likeCount} />
                 </span>
               )}
               {canJump && (
-                <QueueTip content={canControlPlayback ? '管理员插队' : '插队到下一首'}>
+                <QueueTip content={canControlPlayback ? '插队' : '插队到下一首'}>
                   <button
                     type="button"
-                    onClick={() => onJump(song.queueId)}
+                    onClick={() => {
+                      if (!pureMode) setZapSeq((s) => s + 1);
+                      onJump(song.queueId);
+                    }}
                     className="om-press rounded-full p-1.5 text-amber-400/80 hover:bg-amber-400/14 hover:text-amber-300 sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                     aria-label="插队"
                   >
-                    <Zap className="h-3.5 w-3.5" />
+                    <span key={zapSeq} className={zapSeq > 0 ? 'om-zap-jolt' : 'inline-flex items-center justify-center'}>
+                      <Zap className="h-3.5 w-3.5" />
+                    </span>
                   </button>
                 </QueueTip>
               )}
               {canRemove && (
-                <QueueTip content={canControlPlayback && !isMine ? '移除歌曲' : '删除我的点歌'}>
+                <QueueTip content={canControlPlayback && !isMine ? '移除' : '取消点歌'}>
                   <button
                     type="button"
                     onClick={() => onRemove(song.queueId)}
@@ -588,7 +602,7 @@ function QueueRow({
                 </QueueTip>
               )}
               {canControlPlayback && !song.isCurrent && (
-                <QueueTip content="禁播此歌">
+                <QueueTip content="禁播">
                   <button
                     type="button"
                     onClick={() => onBan(song)}
@@ -604,7 +618,7 @@ function QueueRow({
         </div>
         <div className="flex items-center gap-2 text-[11px] leading-4 text-netease-muted min-w-0">
           {onArtistClick ? (
-            <QueueTip content={`查看 ${song.artist} 的全部歌曲`}>
+            <QueueTip content={`搜 ${song.artist}`}>
               <button
                 type="button"
                 onClick={(event) => {
@@ -654,7 +668,14 @@ function QueueRow({
   const dragCursor = allowDrag ? 'cursor-grab active:cursor-grabbing' : '';
 
   const dropIndicator = isDragOver && (
-    <div className="absolute top-0 left-2 right-2 h-0.5 rounded-full bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.6)]" />
+    <div
+      aria-hidden="true"
+      className="om-drop-line pointer-events-none absolute -top-[3px] left-2 right-2 z-20 flex items-center"
+    >
+      <span className="h-1.5 w-1.5 rounded-full bg-netease-red shadow-[0_0_8px_rgb(var(--om-accent-rgb)/0.95)]" />
+      <span className="h-[2px] flex-1 bg-gradient-to-r from-netease-red via-amber-300 to-netease-red shadow-[0_0_8px_rgb(var(--om-accent-rgb)/0.85)]" />
+      <span className="h-1.5 w-1.5 rounded-full bg-netease-red shadow-[0_0_8px_rgb(var(--om-accent-rgb)/0.95)]" />
+    </div>
   );
 
   const rowJellyClass = pulseSeq !== undefined
@@ -708,7 +729,9 @@ function QueueRow({
       {pulseOverlay}
       <div
         ref={rowRef}
-        className={`group flex items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-[background-color,border-color] duration-150 ${dragCursor} ${
+        className={`group flex items-center gap-2.5 rounded-xl border px-2.5 py-2 transition-[background-color,border-color,transform] duration-150 ${dragCursor} ${
+          isDragOver ? 'translate-y-[2px]' : ''
+        } ${
           song.isCurrent
             ? 'om-queue-row-current'
             : isAdminPriority

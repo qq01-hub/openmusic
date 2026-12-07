@@ -52,7 +52,7 @@ export default function RecommendedPlaylistsDrawer({ open, immersive = false, on
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full p-1.5 text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
+            className="om-modal-close rounded-full p-1.5 text-netease-muted hover:bg-white/10 hover:text-white"
             aria-label="关闭"
           >
             <X className="h-5 w-5" />

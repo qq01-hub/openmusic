@@ -1,9 +1,10 @@
-import { useRef, useEffect, type MouseEventHandler, type ReactNode } from 'react';
+import { useCallback, useRef, useEffect, type MouseEventHandler, type MutableRefObject, type ReactNode } from 'react';
 
 export interface SpotlightCardProps {
   children: ReactNode;
   className?: string;
   spotlightColor?: string;
+  surfaceRef?: MutableRefObject<HTMLDivElement | null>;
 }
 
 /** React Bits SpotlightCard — RAF 平滑跟随的聚光卡片。 */
@@ -11,8 +12,13 @@ export default function SpotlightCard({
   children,
   className = '',
   spotlightColor = 'rgba(255, 77, 85, 0.18)',
+  surfaceRef,
 }: SpotlightCardProps) {
   const divRef = useRef<HTMLDivElement>(null);
+  const assignRef = useCallback((node: HTMLDivElement | null) => {
+    (divRef as MutableRefObject<HTMLDivElement | null>).current = node;
+    if (surfaceRef) surfaceRef.current = node;
+  }, [surfaceRef]);
   const spotRef = useRef<HTMLDivElement>(null);
   const borderRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number | null>(null);
@@ -46,7 +52,7 @@ export default function SpotlightCard({
 
   return (
     <div
-      ref={divRef}
+      ref={assignRef}
       onMouseMove={handleMouseMove}
       onMouseEnter={() => {
         posRef.current.opacity = 1;

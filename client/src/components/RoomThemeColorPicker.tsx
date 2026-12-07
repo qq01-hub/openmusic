@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -10,6 +11,8 @@ import {
 import { createPortal } from 'react-dom';
 import { Palette, RotateCcw, Sparkles, X } from 'lucide-react';
 import Tooltip from './Tooltip';
+import { useGlassSettingsStore } from '../stores/glassSettingsStore';
+import { usePureModeStore } from '../stores/pureModeStore';
 import {
   DEFAULT_THEME_COLOR,
   hexToThemeRgb,
@@ -111,7 +114,7 @@ function drawColorWheel(canvas: HTMLCanvasElement, value: number) {
   ctx.putImageData(image, 0, 0);
 }
 
-export default function RoomThemeColorPicker() {
+function RoomThemeColorPicker() {
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -236,15 +239,19 @@ export default function RoomThemeColorPicker() {
   const markerLeft = 50 + Math.cos(markerAngle) * hsv.s * 50;
   const markerTop = 50 + Math.sin(markerAngle) * hsv.s * 50;
   const brightHue = themeRgbToHex(hsvToRgb({ ...hsv, v: 1 }));
+  const reducedGlass = useGlassSettingsStore((s) => s.reducedGlass);
+  const systemReducedGlass = useGlassSettingsStore((s) => s.systemReducedGlass);
+  const setReducedGlass = useGlassSettingsStore((s) => s.setReducedGlass);
+  const pureMode = usePureModeStore((s) => s.enabled);
 
   return (
     <div ref={rootRef} className="relative shrink-0">
-      <Tooltip side="bottom" content={mode === 'cover' ? '主题色：正在跟随专辑封面' : '修改主题色'} disabled={open}>
+      <Tooltip side="bottom" content={mode === 'cover' ? '跟随封面取色' : '自定义主题色'} disabled={open}>
         <button
           type="button"
           onClick={() => setOpen((value) => !value)}
-          className={`om-press flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs hover:bg-white/[0.09] min-[1200px]:px-3 ${
-            open ? 'bg-white/[0.1] text-white' : 'text-white/65 hover:text-white'
+          className={`om-liquid-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs hover:bg-white/[0.1] min-[1200px]:px-3 ${
+            open ? 'bg-white/[0.14] text-white' : 'text-white/65 hover:text-white'
           }`}
           aria-label="修改主题色"
           aria-expanded={open}
@@ -264,15 +271,19 @@ export default function RoomThemeColorPicker() {
       {open && panelPos && createPortal(
         <div
           ref={panelRef}
-          className="om-glass-popover fixed z-[75] max-h-[calc(100dvh-16px)] w-[calc(220px+1.5rem)] overflow-y-auto rounded-2xl border py-3"
-          style={{ top: panelPos.top, left: panelPos.left }}
+          className="om-glass-popover fixed z-[75] w-[calc(220px+1.5rem)] overflow-y-auto rounded-2xl border py-3"
+          style={{
+            top: panelPos.top,
+            left: panelPos.left,
+            maxHeight: `calc(100dvh - ${Math.round(panelPos.top) + 12}px)`,
+          }}
         >
           <div className="mb-2.5 flex items-center justify-between px-3">
             <h2 className="text-sm font-medium text-white">房间主题色</h2>
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="rounded-lg p-1.5 text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
+              className="om-modal-close rounded-lg p-1.5 text-netease-muted hover:bg-white/10 hover:text-white"
               aria-label="关闭主题色设置"
             >
               <X className="h-4 w-4" />
@@ -280,13 +291,17 @@ export default function RoomThemeColorPicker() {
           </div>
 
           <div className="mb-3 px-3">
-            <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.05] p-1">
+            <div
+              className="om-segmented"
+              style={{ ['--seg-index' as string]: mode === 'custom' ? 1 : 0 }}
+            >
+              <span aria-hidden="true" className="om-segmented-lens" />
               <button
                 type="button"
                 onClick={handleEnableCoverSync}
-                className={`om-press-sm inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-medium ${
+                className={`om-segmented-btn inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-medium ${
                   mode === 'cover'
-                    ? 'bg-white/[0.14] text-white shadow-sm'
+                    ? 'text-white'
                     : 'text-white/55 hover:text-white'
                 }`}
               >
@@ -296,9 +311,9 @@ export default function RoomThemeColorPicker() {
               <button
                 type="button"
                 onClick={handleLockCurrent}
-                className={`om-press-sm inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-medium ${
+                className={`om-segmented-btn inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-xs font-medium ${
                   mode === 'custom'
-                    ? 'bg-white/[0.14] text-white shadow-sm'
+                    ? 'text-white'
                     : 'text-white/55 hover:text-white'
                 }`}
               >
@@ -374,6 +389,37 @@ export default function RoomThemeColorPicker() {
               <RotateCcw className="h-3.5 w-3.5" />
               {mode === 'custom' ? '恢复跟随专辑封面' : '锁定经典红'}
             </button>
+
+            <div className="mt-3 border-t border-white/10 pt-3">
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-white">减弱玻璃透明</p>
+                  <p className="mt-0.5 text-[10px] leading-snug text-netease-muted">
+                    {pureMode
+                      ? '纯净模式已自动联动生效'
+                      : systemReducedGlass
+                        ? '已随系统降低透明度生效'
+                        : '恢复经典磨砂样式，减轻透明感'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="减弱玻璃透明"
+                  aria-checked={reducedGlass}
+                  onClick={() => setReducedGlass(!reducedGlass)}
+                  className={`om-toggle-switch relative h-5 w-9 flex-shrink-0 rounded-full transition-colors ${
+                    reducedGlass ? 'bg-netease-red' : 'bg-white/20'
+                  }`}
+                >
+                  <span
+                    className={`om-liquid-switch-thumb absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow ${
+                      reducedGlass ? 'translate-x-4' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
           </div>
         </div>,
         document.body,
@@ -381,3 +427,5 @@ export default function RoomThemeColorPicker() {
     </div>
   );
 }
+
+export default memo(RoomThemeColorPicker);

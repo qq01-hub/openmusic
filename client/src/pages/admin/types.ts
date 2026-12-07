@@ -137,6 +137,8 @@ export interface RuntimeConfig {
   svipQualityEnabled: Record<MusicApiPlatform, boolean>;
   /** 是否开放全站共享会员入口 */
   sharedMembershipEnabled: boolean;
+  /** 是否启用首页冬日霜雪主题与下雪特效（仅首页生效） */
+  homeSnowThemeEnabled: boolean;
   qqGroupUrl: string;
   metingApiUrl: string;
   metingApiAuth: string;

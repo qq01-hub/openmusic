@@ -14,6 +14,7 @@ import FavoriteCategorySelect from '../FavoriteCategorySelect';
 import MemberQueueFrame from '../MemberQueueFrame';
 import MemberTierBadge from '../MemberTierBadge';
 import RoleBadge from '../RoleBadge';
+import RollingNumber from '../RollingNumber';
 import SongCover from '../SongCover';
 import QueueText from './QueueText';
 import QueueTip from './QueueTip';
@@ -88,7 +89,7 @@ function HeroPulseCenterIcon({ isLike }: { isLike: boolean }) {
   );
 }
 
-/** 底缘 1.5px 流光进度丝（仅更新单个节点的 GPU scaleX） */
+/** 底缘 2px 流光进度丝（贴齐卡片左右边缘，由外层圆角自然裁切；仅更新单个节点的 GPU scaleX） */
 const QueueHeroProgressThread = memo(function QueueHeroProgressThread({ song }: { song: QueueItem }) {
   const currentTime = useSmoothPlaybackTime();
   const duration = useTrackDuration(song);
@@ -96,9 +97,9 @@ const QueueHeroProgressThread = memo(function QueueHeroProgressThread({ song }: 
   const ratio = duration > 0 ? Math.min(1, Math.max(0, clamped / duration)) : 0;
 
   return (
-    <div className="pointer-events-none absolute inset-x-3 bottom-0 h-[1.5px] overflow-hidden rounded-full bg-white/[0.06]" aria-hidden="true">
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-white/[0.08]" aria-hidden="true">
       <div
-        className="h-full w-full origin-left rounded-full bg-netease-red shadow-[0_0_8px_rgb(var(--om-accent-rgb)/0.65)]"
+        className="h-full w-full origin-left bg-netease-red shadow-[0_0_8px_rgb(var(--om-accent-rgb)/0.65)]"
         style={{ transform: `scaleX(${ratio.toFixed(4)})` }}
       />
     </div>
@@ -184,6 +185,8 @@ function QueueCurrentHeroCard({
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const categoryPickerRootRef = useRef<HTMLDivElement>(null);
   const [categorySaving, setCategorySaving] = useState(false);
+  const [dislikeNodSeq, setDislikeNodSeq] = useState(0);
+  const nearDislikeThreshold = !pureMode && dislikeSkipThreshold > 1 && dislikeCount > 0 && dislikeCount >= dislikeSkipThreshold - 1;
 
   useEffect(() => {
     if (!categoryPickerOpen) return;
@@ -269,7 +272,7 @@ function QueueCurrentHeroCard({
           />
 
           {hasSourceError && (
-            <QueueTip content="歌曲源异常，将跳过此歌">
+            <QueueTip content="音源异常，即将跳过">
               <span className="inline-flex flex-shrink-0 items-center gap-0.5 rounded-md border border-red-500/40 bg-red-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-tight text-red-300 sm:text-[10px]">
                 <AlertTriangle className="h-3 w-3 flex-shrink-0" />
                 <span className="truncate sm:whitespace-nowrap">源异常</span>
@@ -329,7 +332,7 @@ function QueueCurrentHeroCard({
           </div>
 
           {onShare && (
-            <QueueTip content="分享到聊天">
+            <QueueTip content="分享">
               <button
                 type="button"
                 onClick={() => onShare(song)}
@@ -341,7 +344,7 @@ function QueueCurrentHeroCard({
             </QueueTip>
           )}
 
-          <QueueTip content={likedByMe ? '取消点赞（仅计数）' : '点赞（仅计数，不影响排序）'}>
+          <QueueTip content={likedByMe ? '取消点赞' : '点赞'}>
             <button
               ref={likeAnchorRef}
               type="button"
@@ -353,7 +356,7 @@ function QueueCurrentHeroCard({
               }`}
             >
               {likeIcon}
-              <span>{likeCount}</span>
+              <RollingNumber value={likeCount} />
             </button>
           </QueueTip>
 
@@ -364,16 +367,23 @@ function QueueCurrentHeroCard({
             >
               <button
                 type="button"
-                onClick={onDislike}
+                onClick={() => {
+                  if (!pureMode && !dislikedByMe) setDislikeNodSeq((s) => s + 1);
+                  onDislike();
+                }}
                 className={`om-press flex min-w-7 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${
                   dislikedByMe
                     ? 'bg-netease-red/20 text-netease-red'
-                    : 'text-white/60 hover:bg-white/[0.1] hover:text-white'
-                }`}
+                    : nearDislikeThreshold
+                      ? 'bg-amber-400/16 text-amber-300'
+                      : 'text-white/60 hover:bg-white/[0.1] hover:text-white'
+                } ${nearDislikeThreshold ? 'om-dislike-warn' : ''}`}
                 aria-label="踩歌"
               >
-                <ThumbsDown className="h-3.5 w-3.5" />
-                {dislikeCount > 0 && <span>{dislikeCount}</span>}
+                <span key={dislikeNodSeq} className={dislikeNodSeq > 0 ? 'om-dislike-nod' : 'inline-flex items-center justify-center'}>
+                  <ThumbsDown className="h-3.5 w-3.5" />
+                </span>
+                {dislikeCount > 0 && <RollingNumber value={dislikeCount} />}
               </button>
             </QueueTip>
           )}
@@ -381,7 +391,7 @@ function QueueCurrentHeroCard({
 
         <div className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-white/62">
           {onArtistClick ? (
-            <QueueTip content={`查看 ${song.artist} 的全部歌曲`}>
+            <QueueTip content={`搜 ${song.artist}`}>
               <button
                 type="button"
                 onClick={(event) => {

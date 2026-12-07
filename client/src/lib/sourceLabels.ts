@@ -35,5 +35,5 @@ export function formatCrossSourceTip(
 ): string {
   const original = getSourceShortLabel(originalSource);
   const from = fromSource ? getSourceShortLabel(fromSource) : '其他平台';
-  return `${original}无音源，已通过${from}获取到音源`;
+  return `${original}无音源，已切换${from}`;
 }

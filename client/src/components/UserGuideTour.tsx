@@ -36,8 +36,8 @@ interface Props {
 
 const PAD = 10;
 const VIEW_PAD = 12;
-const POPOVER_GAP = 16;
-const POPOVER_WIDTH = 360;
+const POPOVER_GAP = 14;
+const POPOVER_WIDTH = 344;
 
 function isDesktopWidth() {
   return typeof window !== 'undefined' && window.innerWidth >= 1024;
@@ -350,7 +350,7 @@ export default function UserGuideTour({ scope, paused = false, delayMs = 700 }: 
       <div
         ref={popoverRef}
         style={tipPlacement.style}
-        className="om-glass-popover pointer-events-auto z-[321] flex max-h-[calc(100dvh-24px)] max-w-[min(380px,calc(100vw-24px))] animate-fade-in flex-col overflow-hidden rounded-2xl border"
+        className="om-glass-popover pointer-events-auto z-[321] flex max-h-[calc(100dvh-24px)] max-w-[min(352px,calc(100vw-24px))] animate-fade-in flex-col overflow-hidden rounded-2xl border"
         onClick={stopBubble}
         onMouseDown={stopBubble}
       >
@@ -388,13 +388,13 @@ export default function UserGuideTour({ scope, paused = false, delayMs = 700 }: 
               跳过指引
             </button>
           </div>
-          <ul className="min-h-0 space-y-2.5 overflow-y-auto pr-1 text-base leading-6 sm:text-[15px]">
+          <ul className="min-h-0 space-y-2 overflow-y-auto pr-1 text-[13.5px] leading-5 sm:text-sm">
             {step.body.split('\n').filter(Boolean).map((line, lineIndex) => {
               const sep = line.indexOf('：');
               if (sep <= 0) {
                 return (
-                  <li key={line} className="flex gap-2.5 text-white/80">
-                    <span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-netease-red" />
+                  <li key={line} className="flex gap-2 text-white/80">
+                    <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-netease-red" />
                     <span>{line}</span>
                   </li>
                 );
@@ -402,8 +402,8 @@ export default function UserGuideTour({ scope, paused = false, delayMs = 700 }: 
               const name = line.slice(0, sep);
               const desc = line.slice(sep + 1);
               return (
-                <li key={lineIndex} className="flex gap-2.5 text-white/80">
-                  <span className="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-netease-red" />
+                <li key={lineIndex} className="flex gap-2 text-white/80">
+                  <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-netease-red" />
                   <span>
                     <span className="font-semibold text-white">{name}</span>
                     <span className="text-white/60">：</span>

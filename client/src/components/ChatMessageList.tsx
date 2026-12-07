@@ -13,6 +13,7 @@ import { useChatStore } from '../stores/chatStore';
 import type { ChatMessage, RoomUser } from '../types';
 import type { ChatCardActions } from './chatCardActions';
 import Tooltip from './Tooltip';
+import RollingNumber from './RollingNumber';
 import ChatMessageRow, { type ChatRoomMeta } from './ChatMessageRow';
 import { fireWelcomeConfetti } from '../lib/confettiBurst';
 import { useRoomStore } from '../stores/roomStore';
@@ -78,6 +79,7 @@ type VirtualRowData = {
   onRevealPureImage: (messageId: string) => void;
   onPreviewImage: (url: string) => void;
   cardActions?: ChatCardActions;
+  freshMessageIds: Set<string>;
   setRowHeight: (index: number, messageId: string, height: number) => void;
 };
 
@@ -186,6 +188,7 @@ function VirtualChatRow({ index, style, data }: ListChildComponentProps<VirtualR
           onRevealPureImage={data.onRevealPureImage}
           onPreviewImage={data.onPreviewImage}
           cardActions={data.cardActions}
+          animateIn={!data.pureMode && data.freshMessageIds.has(msg.id)}
           onContentResize={reportSize}
         />
       </div>
@@ -235,7 +238,11 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
   const [listHeight, setListHeight] = useState(0);
   const [listWidth, setListWidth] = useState(0);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [revealedPureImages, setRevealedPureImages] = useState<Set<string>>(() => new Set());
+  const lastTailMessageIdRef = useRef<string | null>(null);
+  const freshMessageIdsRef = useRef<Set<string>>(new Set());
+  const freshCleanupTimersRef = useRef<Set<number>>(new Set());
 
   const stickToBottomRef = useRef(true);
   const loadingOlderRef = useRef(false);
@@ -341,8 +348,46 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     stickToBottomRef.current = true;
     setShowLoadOlderHint(false);
     setShowScrollToBottom(false);
+    setUnreadCount(0);
+    lastTailMessageIdRef.current = messagesRef.current[messagesRef.current.length - 1]?.id ?? null;
     flushWelcomeConfetti();
   }, [flushWelcomeConfetti]);
+
+  useEffect(() => {
+    const tailId = messages[messages.length - 1]?.id ?? null;
+    const prevTailId = lastTailMessageIdRef.current;
+    lastTailMessageIdRef.current = tailId;
+    if (!initialScrollDoneRef.current || !tailId || !prevTailId || tailId === prevTailId) {
+      if (stickToBottomRef.current) setUnreadCount(0);
+      return;
+    }
+    if (stickToBottomRef.current) {
+      setUnreadCount(0);
+    }
+    const prevIndex = messages.findIndex((msg) => msg.id === prevTailId);
+    const added = prevIndex >= 0 ? messages.length - 1 - prevIndex : 1;
+    if (added > 0) {
+      if (!pureMode && prevIndex >= 0 && added <= 4) {
+        const idsToClean: string[] = [];
+        for (let i = prevIndex + 1; i < messages.length; i += 1) {
+          const item = messages[i];
+          if (item && freshMessageIdsRef.current.has(item.id)) {
+            idsToClean.push(item.id);
+          }
+        }
+        if (idsToClean.length > 0) {
+          const timer = window.setTimeout(() => {
+            freshCleanupTimersRef.current.delete(timer);
+            for (const id of idsToClean) freshMessageIdsRef.current.delete(id);
+          }, 600);
+          freshCleanupTimersRef.current.add(timer);
+        }
+      }
+      if (!stickToBottomRef.current) {
+        setUnreadCount((cur) => cur + added);
+      }
+    }
+  }, [messages, pureMode]);
 
   const setRowHeight = useCallback((_index: number, messageId: string, height: number) => {
     if (!(height > 0)) return;
@@ -398,6 +443,8 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     committedMessagesRef.current = [];
     initialScrollDoneRef.current = false;
     allowLoadOlderRef.current = false;
+    lastTailMessageIdRef.current = null;
+    freshMessageIdsRef.current.clear();
   }, [roomMeta.id]);
 
   useEffect(() => {
@@ -500,6 +547,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     const atBottom = distanceToBottom < 80;
     const nearTop = el.scrollTop < 120;
     stickToBottomRef.current = atBottom;
+    if (atBottom) setUnreadCount(0);
     setShowScrollToBottom((prev) => (prev === !atBottom ? prev : !atBottom));
     setShowLoadOlderHint((prev) => (prev === (nearTop && hasMoreOlder) ? prev : (nearTop && hasMoreOlder)));
 
@@ -550,6 +598,8 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     if (scrollbarHideTimerRef.current !== null) window.clearTimeout(scrollbarHideTimerRef.current);
     if (measureFrameRef.current !== null) cancelAnimationFrame(measureFrameRef.current);
     if (welcomeConfettiRafRef.current !== null) cancelAnimationFrame(welcomeConfettiRafRef.current);
+    for (const timer of freshCleanupTimersRef.current) window.clearTimeout(timer);
+    freshCleanupTimersRef.current.clear();
   }, []);
 
   const handleRevealPureImage = useCallback((messageId: string) => {
@@ -564,6 +614,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
   const stickToBottomOnSend = useCallback(() => {
     stickToBottomRef.current = true;
     setShowScrollToBottom(false);
+    setUnreadCount(0);
     setShowLoadOlderHint(false);
     scrollToBottomEnd();
   }, [scrollToBottomEnd]);
@@ -572,6 +623,28 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     stickToBottom: stickToBottomOnSend,
     getScrollRoot: () => chatScrollRoot,
   }), [stickToBottomOnSend, chatScrollRoot]);
+
+  // 在构建虚拟列表行数据前同步标记本帧刚到达的尾部新消息（首屏、翻历史与重连大批量补拉均不触发）
+  const renderTailId = messages[messages.length - 1]?.id ?? null;
+  const committedTailId = lastTailMessageIdRef.current;
+  if (
+    !pureMode
+    && initialScrollDoneRef.current
+    && renderTailId
+    && committedTailId
+    && renderTailId !== committedTailId
+  ) {
+    const prevIdx = messages.findIndex((msg) => msg.id === committedTailId);
+    const addedCount = prevIdx >= 0 ? messages.length - 1 - prevIdx : 0;
+    if (addedCount > 0 && addedCount <= 4) {
+      for (let i = prevIdx + 1; i < messages.length; i += 1) {
+        const item = messages[i];
+        if (item && item.kind !== 'welcome' && item.kind !== 'recall' && item.kind !== 'notice') {
+          freshMessageIdsRef.current.add(item.id);
+        }
+      }
+    }
+  }
 
   const virtualRowData = useMemo<VirtualRowData>(() => ({
     messages,
@@ -593,6 +666,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     onRevealPureImage: handleRevealPureImage,
     onPreviewImage,
     cardActions,
+    freshMessageIds: freshMessageIdsRef.current,
     setRowHeight,
   }), [
     messages,
@@ -642,7 +716,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
                   key={phrase}
                   type="button"
                   onClick={() => onPrefillDraft(phrase)}
-                  className="om-press-sm rounded-full bg-white/[0.055] px-2.5 py-1 text-[11px] text-white/62 transition-colors hover:bg-white/[0.12] hover:text-white"
+                  className="om-liquid-pill rounded-full px-2.5 py-1 text-[11px] text-white/70 hover:text-white"
                 >
                   {phrase}
                 </button>
@@ -678,18 +752,29 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
         </div>
       )}
       {showScrollToBottom && (
-        <Tooltip content="回到底部">
+        <Tooltip content={unreadCount > 0 ? `查看 ${unreadCount} 条新消息` : '回到底部'}>
           <button
             type="button"
             onClick={() => {
               stickToBottomRef.current = true;
               setShowScrollToBottom(false);
+              setUnreadCount(0);
               scrollToBottomEnd();
             }}
-            className="absolute bottom-3 right-3 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-netease-dark/95 text-white shadow-lg backdrop-blur transition-colors hover:bg-white/15"
-            aria-label="回到底部"
+            className={`om-glass-popover om-press absolute bottom-3 right-3 z-20 flex items-center justify-center rounded-full border text-white shadow-lg transition-colors hover:bg-white/15 ${
+              unreadCount > 0
+                ? 'h-8 gap-1 border-netease-red/40 px-3 text-xs font-medium'
+                : 'h-8 w-8 border-white/15'
+            }`}
+            aria-label={unreadCount > 0 ? `查看 ${unreadCount} 条新消息` : '回到底部'}
           >
-            <ChevronDown className="h-4 w-4" />
+            {unreadCount > 0 && (
+              <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap text-[11px] text-white/95">
+                <RollingNumber value={unreadCount} />
+                <span>条新消息</span>
+              </span>
+            )}
+            <ChevronDown className={`h-4 w-4 ${unreadCount > 0 ? (!pureMode ? 'om-chevron-bob text-netease-red' : 'text-netease-red') : ''}`} />
           </button>
         </Tooltip>
       )}

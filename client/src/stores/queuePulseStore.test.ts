@@ -200,3 +200,24 @@ test('纯净模式下 Socket 点赞仍发送顶部和桌面歌词提示，退出
   assert.equal(state().byQueueId['target-row'].id, freshPulse.id);
   assert.equal(state().byQueueId['target-row'].seq, previousSeq + 1);
 });
+
+test('点赞同时收到 room_song_pulse 与 system chat 时无论顺序都不重复触发提示', () => {
+  const toastStore = useChatSystemToastStore.getState;
+
+  // 正常顺序：room_song_pulse 先到，system chat 后到 -> 忽略 default，seq 不递增
+  toastStore().show('房友 点赞了《罗生门》', 'like');
+  const seqAfterLike = toastStore().seq;
+  toastStore().show('房友 点赞了 《罗生门》');
+  assert.equal(toastStore().seq, seqAfterLike);
+  assert.equal(toastStore().tone, 'like');
+
+  toastStore().clear();
+
+  // 乱序/旧服务端：system chat 先到，room_song_pulse 后到 -> 原地升级为 like，seq 不重复递增
+  toastStore().show('房友 点赞了 《罗生门》');
+  const seqAfterDefault = toastStore().seq;
+  toastStore().show('房友 点赞了《罗生门》', 'like');
+  assert.equal(toastStore().seq, seqAfterDefault);
+  assert.equal(toastStore().tone, 'like');
+  assert.equal(toastStore().text, '房友 点赞了《罗生门》');
+});

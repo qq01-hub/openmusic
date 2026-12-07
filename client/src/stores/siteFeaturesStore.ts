@@ -1,8 +1,18 @@
 import { create } from 'zustand';
 
+// 清理早期预览写入的本地提示缓存；首页下雪特效严格以服务端管理配置为准，默认关闭。
+try {
+  if (typeof window !== 'undefined') {
+    window.localStorage.removeItem('openmusic:home-snow-theme-hint:v1');
+  }
+} catch {
+  // 隐私模式或存储不可用时静默忽略
+}
+
 interface SiteFeaturesStore {
   /** 管理端是否开放全站共享会员入口 */
   sharedMembershipEnabled: boolean;
+  homeSnowThemeEnabled: boolean;
   qqGroupUrl: string;
   /** 管理端是否开放 SVIP 音质选项 */
   svipQualityEnabled: Record<'netease' | 'tencent' | 'kugou' | 'qishui', boolean>;
@@ -19,6 +29,7 @@ interface SiteFeaturesStore {
 
 export interface PlatformCapabilities {
   sharedMembershipEnabled?: boolean;
+  homeSnowThemeEnabled?: boolean;
   qqGroupUrl?: string;
   svipQualityEnabled?: boolean | Partial<Record<'netease' | 'tencent' | 'kugou' | 'qishui', boolean>>;
   neteaseSvip?: boolean;
@@ -30,6 +41,7 @@ export interface PlatformCapabilities {
 
 export const useSiteFeaturesStore = create<SiteFeaturesStore>((set) => ({
   sharedMembershipEnabled: true,
+  homeSnowThemeEnabled: false,
   qqGroupUrl: '',
   svipQualityEnabled: { netease: false, tencent: false, kugou: false, qishui: false },
   neteaseSvip: false,
@@ -46,6 +58,9 @@ export const useSiteFeaturesStore = create<SiteFeaturesStore>((set) => ({
     sharedMembershipEnabled: features.sharedMembershipEnabled === undefined
       ? state.sharedMembershipEnabled
       : Boolean(features.sharedMembershipEnabled),
+    homeSnowThemeEnabled: features.homeSnowThemeEnabled === undefined
+      ? state.homeSnowThemeEnabled
+      : features.homeSnowThemeEnabled === true,
     qqGroupUrl: features.qqGroupUrl === undefined ? state.qqGroupUrl : features.qqGroupUrl,
     svipQualityEnabled: features.svipQualityEnabled === undefined
       ? state.svipQualityEnabled

@@ -64,7 +64,7 @@ export default function ShareSongCardModal({
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-lg p-1.5 text-white/40 transition-colors hover:bg-white/10 hover:text-white"
+          className="om-modal-close rounded-lg p-1.5 text-white/40 hover:bg-white/10 hover:text-white"
           aria-label="关闭"
         >
           <X className="h-4 w-4" />
@@ -90,14 +90,14 @@ export default function ShareSongCardModal({
             type="button"
             onClick={onCancel}
             disabled={loading}
-            className="rounded-xl px-4 py-2 text-sm text-white/70 transition-colors hover:bg-white/10 disabled:opacity-40"
+            className="om-press-sm rounded-xl px-4 py-2 text-sm text-white/70 transition-colors hover:bg-white/10 disabled:opacity-40"
           >
             取消
           </button>
           <button
             type="submit"
             disabled={loading}
-            className="rounded-xl bg-netease-red px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-netease-red/85 disabled:opacity-50"
+            className="om-press-sm rounded-xl bg-netease-red px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-netease-red/85 disabled:opacity-50"
           >
             {loading ? '发送中…' : '发送'}
           </button>

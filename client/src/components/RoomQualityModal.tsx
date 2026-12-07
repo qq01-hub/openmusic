@@ -83,7 +83,7 @@ export default function RoomQualityModal({ open, value, saving = false, onClose,
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-white/40 transition-colors hover:bg-white/10 hover:text-white"
+            className="om-modal-close rounded-lg p-1.5 text-white/40 hover:bg-white/10 hover:text-white"
             aria-label="关闭"
           >
             <X className="h-5 w-5" />
@@ -106,10 +106,10 @@ export default function RoomQualityModal({ open, value, saving = false, onClose,
                   type="button"
                   disabled={saving}
                   onClick={() => handleNeteaseChange(opt.value)}
-                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                  className={`om-press-sm rounded-full border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
                     current.netease === opt.value
-                      ? 'border-[#ec4141]/40 bg-[#ec4141]/15 text-white'
-                      : 'border-white/10 bg-netease-card text-netease-muted hover:border-white/20 hover:text-white'
+                      ? 'om-pill-select-pop border-[#ec4141]/45 bg-[#ec4141]/18 text-white shadow-[0_0_14px_rgba(236,65,65,0.22)]'
+                      : 'border-white/[0.12] bg-white/[0.07] text-white/75 hover:border-white/22 hover:bg-white/[0.12] hover:text-white'
                   }`}
                 >
                   {opt.label}
@@ -129,10 +129,10 @@ export default function RoomQualityModal({ open, value, saving = false, onClose,
                   type="button"
                   disabled={saving}
                   onClick={() => handleTencentChange(opt.value)}
-                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                  className={`om-press-sm rounded-full border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
                     current.tencent === opt.value
-                      ? 'border-[#31c27c]/40 bg-[#31c27c]/15 text-white'
-                      : 'border-white/10 bg-netease-card text-netease-muted hover:border-white/20 hover:text-white'
+                      ? 'om-pill-select-pop border-[#31c27c]/45 bg-[#31c27c]/18 text-white shadow-[0_0_14px_rgba(49,194,124,0.22)]'
+                      : 'border-white/[0.12] bg-white/[0.07] text-white/75 hover:border-white/22 hover:bg-white/[0.12] hover:text-white'
                   }`}
                 >
                   {opt.label}
@@ -149,7 +149,7 @@ export default function RoomQualityModal({ open, value, saving = false, onClose,
               {kugouOptions.map((opt) => (
                 <button key={opt.value} type="button" disabled={saving}
                   onClick={() => setDraft((prev) => ({ ...prev, kugou: opt.value }))}
-                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${current.kugou === opt.value ? 'border-[#2688ee]/40 bg-[#2688ee]/15 text-white' : 'border-white/10 bg-netease-card text-netease-muted hover:border-white/20 hover:text-white'}`}>
+                  className={`om-press-sm rounded-full border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${current.kugou === opt.value ? 'om-pill-select-pop border-[#2688ee]/45 bg-[#2688ee]/18 text-white shadow-[0_0_14px_rgba(38,136,238,0.22)]' : 'border-white/[0.12] bg-white/[0.07] text-white/75 hover:border-white/22 hover:bg-white/[0.12] hover:text-white'}`}>
                   {opt.label}
                 </button>
               ))}
@@ -167,10 +167,10 @@ export default function RoomQualityModal({ open, value, saving = false, onClose,
                   type="button"
                   disabled={saving}
                   onClick={() => setDraft((prev) => ({ ...prev, qishui: opt.value }))}
-                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                  className={`om-press-sm rounded-full border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
                     current.qishui === opt.value
-                      ? 'border-[#f5c542]/40 bg-[#f5c542]/15 text-white'
-                      : 'border-white/10 bg-netease-card text-netease-muted hover:border-white/20 hover:text-white'
+                      ? 'om-pill-select-pop border-[#f5c542]/45 bg-[#f5c542]/18 text-white shadow-[0_0_14px_rgba(245,197,66,0.22)]'
+                      : 'border-white/[0.12] bg-white/[0.07] text-white/75 hover:border-white/22 hover:bg-white/[0.12] hover:text-white'
                   }`}
                 >
                   {opt.label}
@@ -184,7 +184,7 @@ export default function RoomQualityModal({ open, value, saving = false, onClose,
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-white/10 px-4 py-2 text-sm text-netease-muted transition-colors hover:border-white/20 hover:text-white"
+            className="om-press-sm rounded-lg border border-white/10 px-4 py-2 text-sm text-netease-muted transition-colors hover:border-white/20 hover:text-white"
           >
             取消
           </button>
@@ -192,7 +192,7 @@ export default function RoomQualityModal({ open, value, saving = false, onClose,
             type="button"
             disabled={!dirty || saving}
             onClick={handleApply}
-            className="rounded-lg bg-netease-red px-4 py-2 text-sm font-medium text-white transition-opacity disabled:opacity-40"
+            className="om-press-sm rounded-lg bg-netease-red px-4 py-2 text-sm font-medium text-white transition-opacity disabled:opacity-40"
           >
             {saving ? '保存中…' : '应用'}
           </button>

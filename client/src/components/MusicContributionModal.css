@@ -1,0 +1,694 @@
+/* OpenMusic 共享会员 · 极简流光声卡殿堂（柔光丝绸流体背景 + 居中 3D 悬浮晶卡 + 简洁致谢条） */
+
+.om-share-hall {
+  --share-rgb: 244 63 94;
+  --share-rgb-2: 251 146 60;
+  --share-rgb-3: 254 205 211;
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  isolation: isolate;
+  overflow: hidden;
+  background: #06070c;
+  color: #f4f4f5;
+  outline: none;
+  opacity: 0;
+  animation: om-share-fade-in 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.om-share-hall[data-leaving='true'] {
+  animation: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 260ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.om-share-hall[data-platform='netease'] {
+  --share-rgb: 244 63 94;
+  --share-rgb-2: 249 115 22;
+  --share-rgb-3: 254 205 211;
+}
+
+.om-share-hall[data-platform='tencent'] {
+  --share-rgb: 16 185 129;
+  --share-rgb-2: 20 184 166;
+  --share-rgb-3: 167 243 208;
+}
+
+.om-share-hall[data-platform='kugou'] {
+  --share-rgb: 59 130 246;
+  --share-rgb-2: 99 102 241;
+  --share-rgb-3: 191 219 254;
+}
+
+.om-share-hall[data-platform='qishui'] {
+  --share-rgb: 245 197 66;
+  --share-rgb-2: 249 115 22;
+  --share-rgb-3: 254 240 138;
+}
+
+.om-share-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.om-share-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 86% 74% at 50% 42%, transparent 38%, rgba(5, 6, 11, 0.64) 100%),
+    linear-gradient(180deg, rgba(6, 7, 12, 0.35) 0%, transparent 18%, transparent 82%, rgba(6, 7, 12, 0.72) 100%);
+}
+
+.om-share-scroll {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 顶部极简导航条 */
+.om-share-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  border-bottom: 1px solid transparent;
+  transition: background-color 240ms ease, border-color 240ms ease, backdrop-filter 240ms ease;
+}
+
+.om-share-topbar[data-scrolled='true'] {
+  background: rgba(7, 8, 14, 0.72);
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(22px) saturate(1.4);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+}
+
+.om-share-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.055);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: rgba(244, 244, 246, 0.88);
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    color 200ms ease,
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.om-share-pill-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.om-share-pill-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.om-share-pill-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.om-share-back-btn svg {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.om-share-back-btn:hover svg {
+  transform: translateX(-3px);
+}
+
+.om-share-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.055);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: rgba(244, 244, 246, 0.72);
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    color 200ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.om-share-icon-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+}
+
+.om-share-icon-btn--close:hover {
+  transform: rotate(90deg);
+}
+
+.om-share-icon-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+/* 优雅错峰入场 */
+.om-share-reveal {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+  animation: om-share-rise 680ms cubic-bezier(0.16, 1, 0.3, 1) var(--reveal-delay, 0ms) forwards;
+}
+
+.om-share-hall[data-leaving='true'] .om-share-reveal {
+  animation: none;
+  opacity: 0;
+  transform: translate3d(0, -8px, 0);
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+/* 主标题 */
+.om-share-hero-title {
+  font-size: clamp(1.85rem, 3.8vw, 2.75rem);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  text-shadow: 0 10px 36px rgba(0, 0, 0, 0.45);
+}
+
+.om-share-hero-accent {
+  background-image: linear-gradient(
+    96deg,
+    rgb(var(--share-rgb)) 0%,
+    rgb(var(--share-rgb-3)) 38%,
+    #ffffff 54%,
+    rgb(var(--share-rgb-2)) 80%,
+    rgb(var(--share-rgb)) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 22px rgb(var(--share-rgb) / 0.24));
+  transition: filter 480ms ease;
+}
+
+/* 四平台液态玻璃滑动栏 */
+.om-share-dock {
+  position: relative;
+  display: inline-grid;
+  width: min(100%, 440px);
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(14, 16, 25, 0.56);
+  backdrop-filter: blur(22px) saturate(1.45);
+  -webkit-backdrop-filter: blur(22px) saturate(1.45);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.om-share-dock__lens {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / var(--dock-count, 4));
+  border-radius: 999px;
+  border: 1px solid rgb(var(--share-rgb) / 0.38);
+  background: linear-gradient(135deg, rgb(var(--share-rgb) / 0.24), rgb(var(--share-rgb-2) / 0.14));
+  box-shadow:
+    0 4px 18px rgb(var(--share-rgb) / 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transform: translate3d(calc(var(--dock-index, 0) * 100%), 0, 0);
+  transition:
+    transform 420ms cubic-bezier(0.34, 1.28, 0.64, 1),
+    background 360ms ease,
+    border-color 360ms ease,
+    box-shadow 360ms ease;
+  pointer-events: none;
+}
+
+.om-share-dock__tab {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(244, 244, 246, 0.55);
+  transition: color 220ms ease, opacity 200ms ease;
+  white-space: nowrap;
+}
+
+.om-share-dock__tab:hover:not(:disabled) {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.om-share-dock__tab[aria-selected='true'] {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.om-share-dock__tab:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* 中央雕塑级 3D 悬浮液态晶卡 */
+.om-share-monolith-wrap {
+  position: relative;
+  width: min(100%, 408px);
+  margin: 0 auto;
+  perspective: 1200px;
+}
+
+/* 卡片背后的柔和漫射光晕（纯径向渐变合成，无每帧高斯模糊开销） */
+.om-share-aura {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  width: 500px;
+  height: 500px;
+  max-width: 100vw;
+  max-height: 100vw;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(
+    circle,
+    rgb(var(--share-rgb) / 0.22) 0%,
+    rgb(var(--share-rgb-2) / 0.09) 34%,
+    rgb(var(--share-rgb-2) / 0.025) 58%,
+    transparent 74%
+  );
+  will-change: transform, opacity;
+  transition: background 560ms ease;
+  animation: om-share-aura-breathe 6.4s ease-in-out infinite;
+}
+
+.om-share-monolith-tilt {
+  position: relative;
+  z-index: 2;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  will-change: transform;
+}
+
+.om-share-monolith {
+  position: relative;
+  border-radius: 32px;
+  padding: 22px 24px 24px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background:
+    radial-gradient(120% 75% at 50% 0%, rgb(var(--share-rgb) / 0.13), transparent 58%),
+    linear-gradient(168deg, rgba(24, 26, 38, 0.68) 0%, rgba(11, 13, 21, 0.78) 100%);
+  backdrop-filter: blur(30px) saturate(1.55);
+  -webkit-backdrop-filter: blur(30px) saturate(1.55);
+  box-shadow:
+    0 34px 90px rgba(0, 0, 0, 0.58),
+    0 0 0 1px rgb(var(--share-rgb) / 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition:
+    box-shadow 450ms ease,
+    border-color 420ms ease;
+}
+
+/* 顶部晶缘高光线 */
+.om-share-monolith::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 18%;
+  right: 18%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(var(--share-rgb-3) / 0.72),
+    transparent
+  );
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* 指针跟随镜面柔光（在卡片层，绝不遮挡二维码） */
+.om-share-monolith__glare {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  opacity: var(--glare-o, 0);
+  background: radial-gradient(
+    320px circle at var(--glare-x, 50%) var(--glare-y, 30%),
+    rgba(255, 255, 255, 0.14),
+    rgb(var(--share-rgb-3) / 0.06) 38%,
+    transparent 70%
+  );
+  transition: opacity 280ms ease;
+}
+
+/* 平台切换时的丝滑玻璃掠光（空闲隐藏，仅切换脉冲时挂载） */
+.om-share-monolith__sweep {
+  display: none;
+  position: absolute;
+  inset: -18%;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    112deg,
+    transparent 36%,
+    rgba(255, 255, 255, 0.24) 50%,
+    transparent 64%
+  );
+  transform: translate3d(-115%, 0, 0);
+}
+
+.om-share-monolith[data-pulse='true'] .om-share-monolith__sweep {
+  display: block;
+  animation: om-share-sweep 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* 悬浮纯白水晶二维码托盘 */
+.om-share-qr-stage {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  border-radius: 26px;
+  border: 1px solid rgb(var(--share-rgb) / 0.24);
+  background:
+    radial-gradient(circle at 50% 0%, rgb(var(--share-rgb) / 0.14), transparent 70%),
+    rgba(255, 255, 255, 0.045);
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.44),
+    0 0 32px -10px rgb(var(--share-rgb) / 0.28);
+  transform: translateZ(24px);
+  transition: border-color 360ms ease, box-shadow 360ms ease;
+}
+
+.om-share-qr-stage[data-phase='scanned'],
+.om-share-qr-stage[data-phase='verifying'] {
+  border-color: rgba(52, 211, 153, 0.62);
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.46),
+    0 0 38px rgba(52, 211, 153, 0.32);
+}
+
+.om-share-qr-plate {
+  position: relative;
+  width: 212px;
+  height: 212px;
+  padding: 10px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.22);
+  overflow: hidden;
+  animation: om-share-qr-pop 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.om-share-qr-plate--loading {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.om-share-qr-plate img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+/* 极细呼吸四角标（不挡码点） */
+.om-share-corner {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  color: rgb(var(--share-rgb));
+  opacity: 0.72;
+  transition: color 360ms ease;
+}
+
+.om-share-corner--tl {
+  top: 5px;
+  left: 5px;
+  border-top: 2px solid currentColor;
+  border-left: 2px solid currentColor;
+  border-top-left-radius: 6px;
+}
+
+.om-share-corner--tr {
+  top: 5px;
+  right: 5px;
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  border-top-right-radius: 6px;
+}
+
+.om-share-corner--bl {
+  bottom: 5px;
+  left: 5px;
+  border-bottom: 2px solid currentColor;
+  border-left: 2px solid currentColor;
+  border-bottom-left-radius: 6px;
+}
+
+.om-share-corner--br {
+  bottom: 5px;
+  right: 5px;
+  border-bottom: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  border-bottom-right-radius: 6px;
+}
+
+/* 一体化署名输入胶囊 */
+.om-share-name-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(7, 9, 15, 0.52);
+  padding: 0 14px;
+  height: 44px;
+  transition: border-color 240ms ease, box-shadow 240ms ease, background-color 240ms ease;
+}
+
+.om-share-name-field:focus-within {
+  border-color: rgb(var(--share-rgb) / 0.54);
+  background: rgba(7, 9, 15, 0.68);
+  box-shadow: 0 0 0 3px rgb(var(--share-rgb) / 0.14);
+}
+
+/* 绑定成功星芒徽章 */
+.om-share-success-orb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.48);
+  background: radial-gradient(circle, rgba(52, 211, 153, 0.26), rgba(52, 211, 153, 0.05));
+  box-shadow: 0 0 42px rgba(52, 211, 153, 0.3);
+  animation: om-share-qr-pop 480ms cubic-bezier(0.34, 1.38, 0.64, 1) both;
+}
+
+/* 致谢区紧凑型晶徽胶囊（覆盖全局 100% 宽度） */
+.om-share-hall .shared-contributor {
+  width: auto;
+  max-width: 240px;
+  height: 36px;
+  padding: 0 13px 0 8px;
+  gap: 7px;
+}
+
+.om-share-hall .shared-contributor__emblem {
+  width: 22px;
+  height: 22px;
+}
+
+.om-share-hall .shared-contributor__name {
+  flex: 0 1 auto;
+  font-size: 13px;
+}
+
+.om-share-hall .shared-contributor__platform {
+  font-size: 11px;
+}
+
+/* 右上悬浮液态玻璃「取消共享」轻卡片 */
+.om-share-drawer-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(4, 5, 10, 0.54);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: om-share-fade-in 200ms ease forwards;
+}
+
+.om-share-drawer {
+  position: fixed;
+  top: 72px;
+  right: max(16px, calc((100vw - 1040px) / 2 + 24px));
+  z-index: 121;
+  width: min(calc(100vw - 32px), 368px);
+  max-height: calc(100vh - 96px);
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background:
+    radial-gradient(90% 55% at 85% 0%, rgb(var(--share-rgb) / 0.14), transparent 72%),
+    linear-gradient(172deg, rgba(22, 24, 34, 0.92), rgba(10, 12, 18, 0.96));
+  backdrop-filter: blur(28px) saturate(1.45);
+  -webkit-backdrop-filter: blur(28px) saturate(1.45);
+  box-shadow: 0 24px 68px rgba(0, 0, 0, 0.64), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  display: flex;
+  flex-direction: column;
+  transform-origin: top right;
+  animation: om-share-drawer-in 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 关键帧 */
+@keyframes om-share-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes om-share-rise {
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes om-share-aura-breathe {
+  0%,
+  100% {
+    opacity: 0.78;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.06);
+  }
+}
+
+@keyframes om-share-sweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-115%, 0, 0);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(115%, 0, 0);
+  }
+}
+
+@keyframes om-share-qr-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes om-share-drawer-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@media (max-width: 640px) {
+  .om-share-monolith {
+    padding: 18px 18px 20px;
+    border-radius: 26px;
+  }
+
+  .om-share-qr-plate {
+    width: 196px;
+    height: 196px;
+  }
+
+  .om-share-dock__tab {
+    font-size: 12px;
+    gap: 4px;
+    padding: 0 4px;
+  }
+
+  .om-share-drawer {
+    top: 66px;
+    right: 14px;
+    width: calc(100vw - 28px);
+    border-radius: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .om-share-hall,
+  .om-share-reveal,
+  .om-share-hero-accent,
+  .om-share-aura,
+  .om-share-qr-plate,
+  .om-share-success-orb,
+  .om-share-drawer,
+  .om-share-drawer-scrim {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .om-share-monolith__sweep,
+  .om-share-monolith__glare {
+    display: none;
+  }
+}

@@ -2799,6 +2799,7 @@ function sendBootstrapResponse(res, userId, iat, token, deviceId = null) {
     features: {
       svipQualityEnabled: runtime.svipQualityEnabled,
       sharedMembershipEnabled: Boolean(runtime.sharedMembershipEnabled),
+      homeSnowThemeEnabled: Boolean(runtime.homeSnowThemeEnabled),
       qqGroupUrl: runtime.qqGroupUrl,
       musicSourcesEnabled: runtime.musicSourcesEnabled,
     },
@@ -7468,9 +7469,9 @@ io.on('connection', (socket) => {
 
     // 待播点赞参与排序，当前曲点赞仅计数；只推 queue/current 并合并高频广播
     emitQueueSnapshot(roomId);
-    emitSystemChat(roomId, result.systemMessage);
     if (result.liked && result.pulseInfo) {
       const { isCurrent, queueId: targetQueueId, songKey: targetSongKey, songName, actorId, actorNickname } = result.pulseInfo;
+      const safeSongName = String(songName || '').trim().slice(0, 40) || '未知歌曲';
       emitRoomSongPulse(roomId, {
         kind: 'like',
         isCurrent,
@@ -7479,10 +7480,11 @@ io.on('connection', (socket) => {
         songName,
         actorId,
         actorNickname,
-        toastText: `${actorNickname} 点赞了《${songName}》`,
+        toastText: `${actorNickname} 点赞了《${safeSongName}》`,
         bubbleText: `${actorNickname} 点赞`,
       });
     }
+    emitSystemChat(roomId, result.systemMessage);
     callback?.({ success: true, liked: result.liked });
   });
 

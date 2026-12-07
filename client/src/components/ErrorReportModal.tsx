@@ -141,7 +141,7 @@ export default function ErrorReportModal({ open, onClose }: Props) {
         <span>最多 500 字</span>
         <span>{description.trim().length}/500</span>
       </div>
-      {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
+      {error && <p key={error} className="om-micro-shake mt-2 text-xs text-red-400">{error}</p>}
       {okHint && <p className="mt-2 text-xs text-emerald-400">{okHint}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <button

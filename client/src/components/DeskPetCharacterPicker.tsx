@@ -1,9 +1,10 @@
+import { memo } from 'react';
 import { DESK_PET_CHARACTERS } from '../lib/deskPetCharacters';
 import { useDeskPetStore } from '../stores/deskPetStore';
 import DeskPetAppearance from './DeskPetAppearance';
 import './RoomAiDesktopPet.css';
 
-export default function DeskPetCharacterPicker() {
+export default memo(function DeskPetCharacterPicker() {
   const character = useDeskPetStore((state) => state.character);
   const updatePref = useDeskPetStore((state) => state.updatePref);
   return (
@@ -42,4 +43,4 @@ export default function DeskPetCharacterPicker() {
       </div>
     </div>
   );
-}
+});

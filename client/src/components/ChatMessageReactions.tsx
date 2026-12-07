@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import type { ChatReactionGroup } from '../types';
 import QFaceImage from './QFaceImage';
+import RollingNumber from './RollingNumber';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import {
   ensureQQFacesLoaded,
@@ -34,7 +35,7 @@ function ReactionFaceButton({
         type="button"
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => onPick(qqFaceToken(face.id))}
-        className="flex h-10 w-full items-center justify-center overflow-hidden rounded-lg transition-colors hover:bg-white/10 active:bg-white/15"
+        className="om-face-btn om-press-sm flex h-10 w-full items-center justify-center overflow-hidden rounded-lg transition-colors hover:bg-white/10 active:bg-white/15"
         aria-label={face.text}
       >
         <QFaceImage
@@ -207,15 +208,16 @@ function ReactionDetailModal({
       onClose={onClose}
       ariaLabel="关闭点评详情"
       panelRef={panelRef}
-      desktopPanelClassName="relative z-10 flex w-[min(280px,92%)] max-h-[min(72%,320px)] flex-col rounded-2xl border border-netease-border/70 room-feature-dialog p-3 shadow-2xl"
-      mobilePanelClassName="relative z-10 flex w-[min(300px,calc(100%-2rem))] max-h-[min(70vh,360px)] flex-col rounded-2xl border border-netease-border/70 room-feature-dialog p-3 shadow-2xl"
+      desktopPanelClassName="relative z-10 flex w-[min(280px,92%)] max-h-[min(72%,320px)] animate-fade-in flex-col rounded-2xl border border-netease-border/70 room-feature-dialog p-3 shadow-2xl"
+      mobilePanelClassName="relative z-10 flex w-[min(300px,calc(100%-2rem))] max-h-[min(70vh,360px)] animate-fade-in flex-col rounded-2xl border border-netease-border/70 room-feature-dialog p-3 shadow-2xl"
     >
       <div className="mb-2 flex flex-shrink-0 items-center justify-between">
         <span className="text-sm text-white">{title}</span>
         <button
           type="button"
           onClick={onClose}
-          className="rounded-lg p-1 text-netease-muted hover:bg-white/10 hover:text-white"
+          className="om-modal-close rounded-lg p-1 text-netease-muted hover:bg-white/10 hover:text-white"
+          aria-label="关闭"
         >
           <X className="h-4 w-4" />
         </button>
@@ -276,24 +278,34 @@ function ReactionChip({
   const isOverflow = Boolean(overflowGroups?.length);
   const [open, setOpen] = useState(false);
   const count = displayCount ?? group.users.length;
+  const prevCountRef = useRef(count);
+  const [jellySeq, setJellySeq] = useState(0);
+
+  useEffect(() => {
+    if (count > prevCountRef.current) {
+      setJellySeq((s) => s + 1);
+    }
+    prevCountRef.current = count;
+  }, [count]);
 
   return (
     <>
       <button
+        key={jellySeq > 0 ? `j-${jellySeq}` : undefined}
         type="button"
         onClick={() => setOpen(true)}
-        className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] transition-colors ${
+        className={`om-press-sm inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] transition-colors ${
           reacted
             ? 'border-netease-red/40 bg-netease-red/15 text-white'
             : 'border-white/10 bg-black/20 text-white/80 hover:bg-white/10'
-        }`}
+        } ${jellySeq > 0 ? 'om-reaction-jelly' : ''}`}
       >
         {isOverflow ? (
           <span className="px-0.5 text-xs leading-none">…</span>
         ) : (
           <ReactionEmoji emoji={group.emoji} className="h-3.5 w-3.5" />
         )}
-        <span className="tabular-nums">{count}</span>
+        <RollingNumber value={count} />
       </button>
       {open && (
         <ReactionDetailModal
@@ -422,8 +434,8 @@ export function ChatReactionPicker({
       onClose={onClose}
       ariaLabel="关闭点评表情"
       panelRef={panelRef}
-      desktopPanelClassName="relative z-10 box-border flex w-[min(280px,calc(100%-1.5rem))] max-h-[min(72%,360px)] flex-col overflow-hidden rounded-2xl border border-netease-border/70 room-feature-dialog p-2.5 shadow-2xl"
-      mobilePanelClassName="relative z-10 box-border flex w-[min(300px,calc(100%-2rem))] max-h-[min(70vh,400px)] flex-col overflow-hidden rounded-2xl border border-netease-border/70 room-feature-dialog p-2.5 shadow-2xl"
+      desktopPanelClassName="relative z-10 box-border flex w-[min(280px,calc(100%-1.5rem))] max-h-[min(72%,360px)] animate-fade-in flex-col overflow-hidden rounded-2xl border border-netease-border/70 room-feature-dialog p-2.5 shadow-2xl"
+      mobilePanelClassName="relative z-10 box-border flex w-[min(300px,calc(100%-2rem))] max-h-[min(70vh,400px)] animate-fade-in flex-col overflow-hidden rounded-2xl border border-netease-border/70 room-feature-dialog p-2.5 shadow-2xl"
     >
       <div className="mb-1.5 flex flex-shrink-0 items-center justify-between px-0.5">
         <span className="text-[11px] text-netease-muted">点评表情</span>

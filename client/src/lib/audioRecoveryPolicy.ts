@@ -1,5 +1,16 @@
 export const MAX_LOCAL_RECOVERY_ATTEMPTS = 4;
 export const MAX_AUTO_SOURCE_ERROR_SKIPS_PER_TRACK = 2;
+export const PLAYBACK_STALL_VISIBLE_MS = 4500;
+export const PLAYBACK_STALL_HIDDEN_MS = 8000;
+export const PLAYBACK_STALL_RECOVERY_COOLDOWN_MS = 5000;
+export const PLAYBACK_STALL_HEALTHY_ADVANCE_SEC = 1.5;
+
+export type StalledPlaybackAction =
+  | 'switch_proxy'
+  | 'rebuild_audio'
+  | 'reload_same'
+  | 'downgrade_quality'
+  | 'local_recovery';
 
 const NORMAL_RECOVERY_DELAYS_MS = [5000, 15000, 30000, 60000] as const;
 const SOURCE_UNAVAILABLE_RECOVERY_DELAYS_MS = [3000, 10000, 30000, 60000] as const;
@@ -27,6 +38,7 @@ export function shouldInvalidateUrlCacheOnRecovery(reason: string, attempt: numb
   if (attempt < 1) return false;
   if (
     isSourceUnavailableRecoveryReason(reason)
+    || reason === 'playback_stalled'
     || reason === 'qishui_temp_retry'
     || reason === 'qishui_playback_failed'
   ) {
@@ -160,6 +172,186 @@ export function createTrackRecoveryTracker(): TrackRecoveryTracker {
       state.exhaustedWhileHidden = false;
       state.foregroundRetryUsed = false;
       state.autoSourceErrorSkips = 0;
+    },
+  };
+}
+
+/**
+ * 播放停滞/假播（!paused 但 currentTime 长时间不前进）时的阶梯自愈策略：
+ * - 非汽水直链首轮切同源 /api/media-proxy；
+ * - 次轮降一档音质并重建 <audio>（释放卡死的解码器/192kHz WASAPI 输出流）；
+ * - 若已最低档或无法降档，则重建 <audio> 续播，仍失败交由指数退避 local_recovery。
+ */
+export function planStalledPlaybackRecovery(input: {
+  stage: number;
+  isProxied: boolean;
+  canProxy: boolean;
+  canDowngradeQuality: boolean;
+  isQishui: boolean;
+}): StalledPlaybackAction {
+  const { stage, isProxied, canProxy, canDowngradeQuality, isQishui } = input;
+  if (isQishui) {
+    return stage <= 1 ? 'reload_same' : 'local_recovery';
+  }
+  if (stage <= 1) {
+    if (!isProxied && canProxy) return 'switch_proxy';
+    return 'rebuild_audio';
+  }
+  if (stage === 2) {
+    return canDowngradeQuality ? 'downgrade_quality' : 'rebuild_audio';
+  }
+  if (stage === 3 && canDowngradeQuality && !isProxied) {
+    return 'downgrade_quality';
+  }
+  return 'local_recovery';
+}
+
+export interface PlaybackProgressSample {
+  nowMs: number;
+  queueId: string | null;
+  roomPlaying: boolean;
+  audioBound: boolean;
+  audioPaused: boolean;
+  audioEnded: boolean;
+  hasAudioError: boolean;
+  audioSeeking: boolean;
+  audioCurrentTime: number;
+  trackLoading: boolean;
+  skipping: boolean;
+  roomTakenOver: boolean;
+  needsAudioUnlock: boolean;
+  controllerRunning: boolean;
+  hasPendingRecovery: boolean;
+  recoveryExhausted: boolean;
+  documentHidden: boolean;
+}
+
+export interface PlaybackProgressWatchdog {
+  observe: (sample: PlaybackProgressSample) => { stalled: boolean; stage: number; frozenMs: number };
+  markRecoveryTriggered: (queueId: string, nowMs: number) => number;
+  getStage: (queueId: string) => number;
+  reset: (queueId?: string) => void;
+}
+
+/**
+ * 监控播放态下本机 audio.currentTime 是否真实推进，捕获被 waiting / 漏发 stalled /
+ * 192kHz 解码器假死掩盖的“进度走但无声”场景。
+ */
+export function createPlaybackProgressWatchdog(): PlaybackProgressWatchdog {
+  let queueId: string | null = null;
+  let lastTime = -1;
+  let lastAdvanceAtMs = 0;
+  let healthyBaselineTime = -1;
+  let stage = 0;
+  let lastRecoveryAtMs = 0;
+
+  const resetProgressAnchor = (nextTime: number, nowMs: number) => {
+    lastTime = nextTime;
+    lastAdvanceAtMs = nowMs;
+  };
+
+  const resetAll = () => {
+    queueId = null;
+    lastTime = -1;
+    lastAdvanceAtMs = 0;
+    healthyBaselineTime = -1;
+    stage = 0;
+    lastRecoveryAtMs = 0;
+  };
+
+  return {
+    observe(sample) {
+      if (
+        !sample.queueId
+        || !sample.roomPlaying
+        || !sample.audioBound
+        || sample.audioPaused
+        || sample.audioEnded
+        || sample.hasAudioError
+        || sample.trackLoading
+        || sample.skipping
+        || sample.roomTakenOver
+        || sample.needsAudioUnlock
+        || sample.controllerRunning
+        || sample.hasPendingRecovery
+        || sample.recoveryExhausted
+      ) {
+        if (!sample.queueId || (queueId && sample.queueId !== queueId)) {
+          resetAll();
+        } else {
+          // 暂停/加载/切回期间暂停计时，但保留同曲已累计的阶梯 stage
+          lastAdvanceAtMs = 0;
+          lastTime = -1;
+        }
+        return { stalled: false, stage, frozenMs: 0 };
+      }
+
+      const safeTime = Number.isFinite(sample.audioCurrentTime) && sample.audioCurrentTime >= 0
+        ? sample.audioCurrentTime
+        : 0;
+
+      if (queueId !== sample.queueId) {
+        queueId = sample.queueId;
+        stage = 0;
+        lastRecoveryAtMs = 0;
+        healthyBaselineTime = safeTime;
+        resetProgressAnchor(safeTime, sample.nowMs);
+        return { stalled: false, stage, frozenMs: 0 };
+      }
+
+      if (lastAdvanceAtMs === 0 || lastTime < 0) {
+        if (healthyBaselineTime < 0) healthyBaselineTime = safeTime;
+        resetProgressAnchor(safeTime, sample.nowMs);
+        return { stalled: false, stage, frozenMs: 0 };
+      }
+
+      const delta = safeTime - lastTime;
+      if (!sample.audioSeeking && Math.abs(delta) >= 0.05) {
+        resetProgressAnchor(safeTime, sample.nowMs);
+        if (delta > 0) {
+          if (healthyBaselineTime < 0 || safeTime < healthyBaselineTime) {
+            healthyBaselineTime = safeTime;
+          } else if (stage > 0 && safeTime - healthyBaselineTime >= PLAYBACK_STALL_HEALTHY_ADVANCE_SEC) {
+            stage = 0;
+          }
+        } else {
+          healthyBaselineTime = safeTime;
+        }
+        return { stalled: false, stage, frozenMs: 0 };
+      }
+
+      const frozenMs = Math.max(0, sample.nowMs - lastAdvanceAtMs);
+      const thresholdMs = sample.documentHidden ? PLAYBACK_STALL_HIDDEN_MS : PLAYBACK_STALL_VISIBLE_MS;
+      if (frozenMs < thresholdMs) {
+        return { stalled: false, stage, frozenMs };
+      }
+      if (lastRecoveryAtMs > 0 && sample.nowMs - lastRecoveryAtMs < PLAYBACK_STALL_RECOVERY_COOLDOWN_MS) {
+        return { stalled: false, stage, frozenMs };
+      }
+
+      stage += 1;
+      lastRecoveryAtMs = sample.nowMs;
+      healthyBaselineTime = safeTime;
+      resetProgressAnchor(safeTime, sample.nowMs);
+      return { stalled: true, stage, frozenMs };
+    },
+    markRecoveryTriggered(targetQueueId, nowMs) {
+      if (queueId !== targetQueueId) {
+        queueId = targetQueueId;
+        stage = 0;
+      }
+      stage += 1;
+      lastRecoveryAtMs = nowMs;
+      lastAdvanceAtMs = nowMs;
+      healthyBaselineTime = -1;
+      return stage;
+    },
+    getStage(targetQueueId) {
+      return queueId === targetQueueId ? stage : 0;
+    },
+    reset(targetQueueId) {
+      if (targetQueueId && queueId !== targetQueueId) return;
+      resetAll();
     },
   };
 }

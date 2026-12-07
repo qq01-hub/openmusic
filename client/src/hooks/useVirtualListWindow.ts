@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 interface Options {
   count: number;
@@ -17,6 +17,44 @@ interface VirtualWindowResult {
 }
 
 const STEP_GRANULARITY = 2;
+
+/**
+ * 分批渐进挂载：首帧仅挂载首屏及缓冲行（默认 20 行），随后按帧增量补齐到全量，
+ * 既避免切页/切歌单时一次性创建百行 DOM 卡顿，又避免滚动途中反复卸载/重建行节点破坏合成器线程滚动。
+ */
+export function useProgressiveRenderCount(
+  totalCount: number,
+  resetKey: string | number,
+  initialCount = 20,
+  batchSize = 24,
+): number {
+  const [rendered, setRendered] = useState(() => Math.min(totalCount, initialCount));
+  const lastResetKeyRef = useRef(resetKey);
+
+  useLayoutEffect(() => {
+    if (lastResetKeyRef.current !== resetKey) {
+      lastResetKeyRef.current = resetKey;
+      setRendered(Math.min(totalCount, initialCount));
+    } else {
+      setRendered((prev) => (prev > totalCount ? totalCount : prev));
+    }
+  }, [initialCount, resetKey, totalCount]);
+
+  useEffect(() => {
+    if (rendered >= totalCount) return;
+    let rafId = 0;
+    const step = () => {
+      rafId = 0;
+      setRendered((prev) => Math.min(totalCount, prev + batchSize));
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [batchSize, rendered, totalCount]);
+
+  return Math.min(totalCount, rendered);
+}
 
 function computeWindow(
   scrollTop: number,
@@ -46,8 +84,8 @@ export function useVirtualListWindow(
   {
     count,
     itemSize,
-    overscan = 5,
-    minVirtualCount = 20,
+    overscan = 6,
+    minVirtualCount = 120,
     defaultViewportHeight = 520,
     resetKey,
   }: Options,
@@ -68,11 +106,46 @@ export function useVirtualListWindow(
     syncWindow();
   }, [syncWindow, resetKey]);
 
+  const hasItems = count > 0;
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !hasItems) return;
+    let endTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearScrolling = () => {
+      if (endTimer !== null) {
+        clearTimeout(endTimer);
+        endTimer = null;
+      }
+      if (el.dataset.scrolling) {
+        delete el.dataset.scrolling;
+      }
+    };
+    const markScrolling = () => {
+      if (!el.dataset.scrolling) {
+        el.dataset.scrolling = '1';
+      }
+      if (endTimer !== null) clearTimeout(endTimer);
+      endTimer = setTimeout(clearScrolling, 140);
+    };
+    el.addEventListener('scroll', markScrolling, { passive: true });
+    el.addEventListener('pointerdown', clearScrolling, { passive: true, capture: true });
+    return () => {
+      el.removeEventListener('scroll', markScrolling);
+      el.removeEventListener('pointerdown', clearScrolling, true);
+      clearScrolling();
+    };
+  }, [hasItems, scrollRef]);
+
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || count <= minVirtualCount) return;
+    let scrollRafId = 0;
     const onScroll = () => {
-      syncWindow();
+      if (scrollRafId) return;
+      scrollRafId = window.requestAnimationFrame(() => {
+        scrollRafId = 0;
+        syncWindow();
+      });
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     let resizeRafId = 0;
@@ -89,6 +162,7 @@ export function useVirtualListWindow(
     return () => {
       el.removeEventListener('scroll', onScroll);
       resizeObserver?.disconnect();
+      if (scrollRafId) window.cancelAnimationFrame(scrollRafId);
       if (resizeRafId) window.cancelAnimationFrame(resizeRafId);
     };
   }, [count, minVirtualCount, scrollRef, syncWindow]);

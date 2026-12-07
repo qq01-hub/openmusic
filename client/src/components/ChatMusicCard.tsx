@@ -1,7 +1,17 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { Heart, Loader2, Music, Pause, Play, Plus } from 'lucide-react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Check, Heart, Loader2, Music, Pause, Play, Plus } from 'lucide-react';
 import type { ChatSongCard } from '../types';
+import { usePureModeStore } from '../stores/pureModeStore';
 import SongCover from './SongCover';
+
+const CARD_FAV_SPARKS: ReadonlyArray<{ deg: number; dist: number; color: string }> = [
+  { deg: 0, dist: -11, color: '#fb7185' },
+  { deg: 60, dist: -11, color: '#fda4af' },
+  { deg: 120, dist: -12, color: '#ff4d55' },
+  { deg: 180, dist: -11, color: '#fecdd3' },
+  { deg: 240, dist: -11, color: '#fb7185' },
+  { deg: 300, dist: -12, color: '#ff6b75' },
+];
 import Tooltip from './Tooltip';
 import TruncateTip from './TruncateTip';
 import { useChatCardPlaybackState } from '../hooks/useChatCardPlaybackState';
@@ -43,6 +53,31 @@ function ChatMusicCard({ song, messageId, preview = false, actions }: Props) {
   const isLoading = isThisCard && playback.status === 'loading';
   const isPlaying = isThisCard && playback.status === 'playing';
   const errorText = isThisCard && playback.status === 'error' ? playback.error : null;
+
+  const prevFavoritedRef = useRef(favoritedNow);
+  const [favBurst, setFavBurst] = useState<{ seq: number; kind: 'add' | 'remove' } | null>(null);
+  const prevInQueueRef = useRef(inQueue);
+  const [justAdded, setJustAdded] = useState(false);
+
+  useEffect(() => {
+    const prev = prevFavoritedRef.current;
+    prevFavoritedRef.current = favoritedNow;
+    if (prev === favoritedNow || preview || usePureModeStore.getState().enabled) return;
+    const kind = favoritedNow ? 'add' : 'remove';
+    setFavBurst((cur) => ({ seq: (cur?.seq ?? 0) + 1, kind }));
+    const timer = window.setTimeout(() => setFavBurst(null), favoritedNow ? 560 : 260);
+    return () => window.clearTimeout(timer);
+  }, [favoritedNow, preview]);
+
+  useEffect(() => {
+    const prev = prevInQueueRef.current;
+    prevInQueueRef.current = inQueue;
+    if (!prev && inQueue && !preview && !usePureModeStore.getState().enabled) {
+      setJustAdded(true);
+      const timer = window.setTimeout(() => setJustAdded(false), 1100);
+      return () => window.clearTimeout(timer);
+    }
+  }, [inQueue, preview]);
 
   const activeLyric = useMemo(
     () => (isThisCard ? resolveChatCardActiveLyric(playback) : null),
@@ -98,7 +133,7 @@ function ChatMusicCard({ song, messageId, preview = false, actions }: Props) {
         isPlaying || isLoading
           ? 'border-netease-red/30 bg-netease-card/60'
           : 'border-white/10 bg-netease-card/35 hover:bg-netease-card/55'
-      }`}
+      } ${justAdded ? 'om-row-added-flash' : ''}`}
     >
       <div className="flex min-w-0 items-center gap-2.5">
         {/* 播控集中在封面：单击播放/暂停 */}
@@ -106,14 +141,24 @@ function ChatMusicCard({ song, messageId, preview = false, actions }: Props) {
           type="button"
           onClick={handleToggle}
           disabled={preview}
-          className={`relative h-12 w-12 flex-shrink-0 overflow-hidden rounded-lg bg-netease-dark ${preview ? 'cursor-default' : ''}`}
+          className={`om-press relative h-12 w-12 flex-shrink-0 overflow-hidden rounded-lg bg-netease-dark ${preview ? 'cursor-default' : ''}`}
           aria-label={preview ? song.name : isPlaying ? `暂停 ${song.name}` : `播放 ${song.name}`}
         >
           <SongCover song={song} size="tiny" className="h-full w-full object-cover" />
+          {!preview && isPlaying && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-1 right-1 flex items-end gap-[2px] rounded bg-black/60 px-1 py-0.5 group-hover/card:opacity-0 transition-opacity"
+            >
+              <span className="om-eq-bar h-2 w-[2px] rounded-full bg-white" style={{ animationDelay: '0ms' }} />
+              <span className="om-eq-bar h-2.5 w-[2px] rounded-full bg-netease-red" style={{ animationDelay: '180ms' }} />
+              <span className="om-eq-bar h-1.5 w-[2px] rounded-full bg-white" style={{ animationDelay: '360ms' }} />
+            </span>
+          )}
           {!preview && (
             <span
               className={`absolute inset-0 flex items-center justify-center bg-black/45 transition-opacity ${
-                isPlaying || isLoading ? 'opacity-100' : 'opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100'
+                isLoading ? 'opacity-100' : isPlaying ? 'opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100' : 'opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100'
               }`}
             >
               {isLoading ? (
@@ -142,30 +187,65 @@ function ChatMusicCard({ song, messageId, preview = false, actions }: Props) {
                     type="button"
                     onClick={handleFavorite}
                     disabled={favoriteLoading}
-                    className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors disabled:opacity-50 ${
-                      favoritedNow ? 'text-rose-300' : 'text-netease-muted hover:bg-white/10 hover:text-rose-200'
+                    className={`om-press relative flex h-6 w-6 items-center justify-center overflow-visible rounded-full transition-colors disabled:opacity-50 ${
+                      favoritedNow ? 'text-rose-400' : 'text-netease-muted hover:bg-white/10 hover:text-rose-200'
                     }`}
                     aria-label={favoritedNow ? '取消收藏' : '收藏'}
                   >
+                    {favBurst?.kind === 'add' && (
+                      <span key={`cb-${favBurst.seq}`} className="pointer-events-none absolute inset-0" aria-hidden="true">
+                        <span className="om-fav-ring" />
+                        {CARD_FAV_SPARKS.map((spark) => (
+                          <span
+                            key={spark.deg}
+                            className="om-fav-spark"
+                            style={{
+                              '--fav-deg': `${spark.deg}deg`,
+                              '--fav-dist': `${spark.dist}px`,
+                              '--fav-color': spark.color,
+                            } as CSSProperties}
+                          />
+                        ))}
+                      </span>
+                    )}
                     {favoriteLoading ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
-                      <Heart className={`h-3.5 w-3.5 ${favoritedNow ? 'fill-current' : ''}`} />
+                      <span
+                        key={favBurst?.seq ?? 0}
+                        className={
+                          favBurst?.kind === 'add'
+                            ? 'om-queue-like-icon relative inline-flex'
+                            : favBurst?.kind === 'remove'
+                              ? 'om-fav-unheart relative inline-flex'
+                              : 'relative inline-flex'
+                        }
+                      >
+                        <Heart className={`h-3.5 w-3.5 ${favoritedNow ? 'fill-current' : ''}`} />
+                      </span>
                     )}
                   </button>
                 </Tooltip>
-                {/* 已在队列中的歌曲不再展示点歌按钮 */}
-                {!inQueue && (
-                  <Tooltip content="点歌到房间">
+                {/* 已在队列中的歌曲在刚点入时短暂展示翠绿勾，随后隐去 */}
+                {(!inQueue || justAdded) && (
+                  <Tooltip content={inQueue ? '已点入房间队列' : '点歌到房间'}>
                     <button
                       type="button"
-                      onClick={handleAdd}
-                      disabled={addingToQueue}
-                      className="flex h-6 w-6 items-center justify-center rounded-full text-netease-red/85 transition-colors hover:bg-netease-red/15 hover:text-netease-red disabled:opacity-50"
-                      aria-label="点歌到房间"
+                      onClick={inQueue ? undefined : handleAdd}
+                      disabled={addingToQueue || inQueue}
+                      className={`om-press flex h-6 w-6 items-center justify-center rounded-full transition-colors disabled:opacity-75 ${
+                        inQueue
+                          ? 'om-add-btn-glow bg-emerald-400/15 text-emerald-300'
+                          : 'text-netease-red/85 hover:bg-netease-red/15 hover:text-netease-red'
+                      }`}
+                      aria-label={inQueue ? '已点入队列' : '点歌到房间'}
                     >
                       {addingToQueue ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : inQueue ? (
+                        <span className="om-check-morph-in">
+                          <Check className="h-3.5 w-3.5" />
+                        </span>
                       ) : (
                         <Plus className="h-3.5 w-3.5" />
                       )}

@@ -2,7 +2,7 @@ import RoomCardBadges from '../components/RoomCardBadges';
 import { Suspense, lazy, useState, useEffect, useCallback, useMemo, memo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Users, ArrowRight, Lock, ListMusic,
+  Users, ArrowRight, Lock, ListMusic, Check,
   Loader2, RefreshCw, Plus, X, Disc3, Sparkles, Github, History, HeartHandshake, Heart,
   Play, Activity, Search, ShieldCheck, Download, Shuffle
 } from 'lucide-react';
@@ -25,11 +25,14 @@ import {
 } from '../lib/siteAnnouncement';
 import Tooltip from '../components/Tooltip';
 import Toast from '../components/Toast';
+import RollingNumber from '../components/RollingNumber';
 
 const ClientDownloadModal = lazy(() => import('../components/ClientDownloadModal'));
 const MusicContributionModal = lazy(() => import('../components/MusicContributionModal'));
+const DonationShowcase = lazy(() => import('../components/DonationShowcase'));
 const SiteAnnouncementPopup = lazy(() => import('../components/SiteAnnouncementPopup'));
 const UserGuideTour = lazy(() => import('../components/UserGuideTour'));
+const HomeSnowStage = lazy(() => import('../components/home-snow/HomeSnowStage'));
 import BrandMark from '../components/BrandMark';
 import HomeAuroraBackdrop from '../components/react-bits/HomeAuroraBackdrop';
 import { isWeakPlaybackDevice } from '../lib/weakPlaybackDevice';
@@ -213,8 +216,9 @@ const RoomCard = memo(function RoomCard({
               ) : null}
             </div>
             {isActive && !hardLocked && (
-              <span className="absolute -bottom-2 -right-2 w-8 h-8 rounded-full bg-[#111] border border-white/10 backdrop-blur-md flex items-center justify-center shadow-xl">
-                <Play className="w-3.5 h-3.5 text-netease-red fill-netease-red ml-0.5" />
+              <span className="absolute -bottom-2 -right-2 w-8 h-8 rounded-full bg-[#111] border border-white/10 backdrop-blur-md flex items-center justify-center shadow-xl transition-transform duration-300 group-hover:scale-110">
+                <span className="om-home-play-ring pointer-events-none absolute inset-0 rounded-full border border-netease-red/55" aria-hidden="true" />
+                <Play className="relative w-3.5 h-3.5 text-netease-red fill-netease-red ml-0.5" />
               </span>
             )}
           </div>
@@ -245,8 +249,8 @@ const RoomCard = memo(function RoomCard({
 
             {!hardLocked && room.tasteMatch && (
               <div className="mt-2 flex items-center">
-                <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] text-white/75 px-2.5 py-0.5 text-[11px] font-medium leading-4 backdrop-blur-sm">
-                  <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0 text-white/45" />
+                <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] text-white/75 px-2.5 py-0.5 text-[11px] font-medium leading-4 backdrop-blur-sm transition-colors group-hover:border-white/20 group-hover:bg-white/[0.1] group-hover:text-white/90">
+                  <Sparkles aria-hidden="true" className="om-taste-sparkle h-3 w-3 shrink-0 text-amber-300/75 group-hover:text-amber-200" />
                   <span className="truncate">{room.tasteMatch.reason}</span>
                 </span>
               </div>
@@ -324,7 +328,8 @@ function Modal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-full text-white/40 bg-white/5 hover:text-white hover:bg-white/10 transition-colors"
+            className="om-modal-close p-2 rounded-full text-white/40 bg-white/5 hover:text-white hover:bg-white/10"
+            aria-label="关闭"
           >
             <X className="w-5 h-5" />
           </button>
@@ -335,73 +340,11 @@ function Modal({
   );
 }
 
-function DonationModal({ open, onClose, donations }: { open: boolean; onClose: () => void; donations: DonationEntry[] }) {
-  if (!open) return null;
-  const sortedDonations = [...donations].sort((a, b) => {
-    const dateDiff = String(a.date).localeCompare(String(b.date));
-    if (dateDiff !== 0) return dateDiff;
-    return Number(b.amount || 0) - Number(a.amount || 0);
-  });
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <button type="button" className="absolute inset-0 room-feature-scrim backdrop-blur-md" onClick={onClose} aria-label="关闭赞赏弹窗" />
-      <div className="om-glass-donation scrollbar-hide relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-[28px] border border-pink-300/20 p-6 sm:p-8 animate-fade-in">
-        <div className="flex items-center justify-between mb-2">
-          <div className="flex items-start gap-3">
-            <span className="mt-0.5 inline-flex h-9 w-9 items-center justify-center rounded-full border border-pink-300/25 bg-pink-400/15 text-pink-200">
-              <Heart className="w-4 h-4 fill-current" />
-            </span>
-            <div>
-            <h2 className="text-xl font-bold text-pink-50">支持 OpenMusic</h2>
-            <p className="text-sm text-white/45 mt-1">感谢每一份支持与心意，让 OpenMusic 能继续陪大家听喜欢的歌，走过更多美好的时光 🎵</p>
-            </div>
-          </div>
-          <button type="button" onClick={onClose} className="p-2 rounded-full text-pink-100/50 bg-pink-300/10 hover:text-pink-50 hover:bg-pink-300/20" aria-label="关闭">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6">
-          {[
-            { name: '微信', src: '/donate-wechat.png' },
-            { name: '支付宝', src: '/donate-alipay.png' },
-          ].map((item) => (
-            <div key={item.name} className="rounded-2xl border border-pink-300/15 bg-pink-300/[0.05] p-4 text-center">
-              <img src={item.src} alt={`${item.name}赞赏二维码`} className="mx-auto w-full max-w-[240px] aspect-square object-contain rounded-xl bg-white" />
-              <div className="mt-3 text-sm font-semibold text-pink-100/85">{item.name}</div>
-            </div>
-          ))}
-        </div>
-
-        <p className="mt-3 text-center text-xs text-pink-100/45">请在备注中注明昵称，以便感谢</p>
-
-        <div className="mt-7 border-t border-pink-300/15 pt-5">
-          <div className="flex items-center justify-between">
-            <div className="text-sm font-semibold text-pink-100">捐赠名单</div>
-            <div className="text-xs text-pink-100/35">按捐赠时间排序</div>
-          </div>
-          {donations.length > 0 ? (
-            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {sortedDonations.map((entry, index) => (
-                <div key={entry.id} className="flex items-center justify-between rounded-xl border border-pink-300/10 bg-pink-300/[0.04] px-3 py-2 text-sm">
-                  <span className="flex min-w-0 items-center gap-2 text-pink-50/80 truncate"><span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-pink-300/10 text-[11px] tabular-nums text-pink-200/70">{index + 1}</span>{entry.name}</span>
-                  <span className="text-pink-100/35 ml-3 shrink-0">{entry.date}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="mt-3 text-sm text-pink-100/40">感谢第一位支持者。</p>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export default function Home({ entryReady = true, entranceActive = false, onReady }: { entryReady?: boolean; entranceActive?: boolean; onReady?: () => void }) {
   const [titleHandoff] = useState(entranceActive);
   useEffect(() => { onReady?.(); }, [onReady]);
   const sharedMembershipEnabled = useSiteFeaturesStore((state) => state.sharedMembershipEnabled);
+  const homeSnowThemeEnabled = useSiteFeaturesStore((state) => state.homeSnowThemeEnabled);
   const qqGroupUrl = useSiteFeaturesStore((state) => state.qqGroupUrl);
   const contributionPlatforms = useMemo<MusicAccountPlatform[]>(
     () => ['netease', 'tencent', 'kugou', 'qishui'],
@@ -415,7 +358,11 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
   const { leaveRoom } = useSocket();
 
   usePageSeo({ path: '/' });
-  const siteSeo = useSiteSeoConfig();
+  const siteSeo = useSiteSeoConfig({ refreshOnMount: true });
+  const headerSnowRef = useRef<HTMLDivElement | null>(null);
+  const consoleDriftHostRef = useRef<HTMLDivElement | null>(null);
+  const consoleFrostHostRef = useRef<HTMLDivElement | null>(null);
+  const consoleSnowPuffRef = useRef<((cleared?: boolean) => void) | null>(null);
 
   const initialPrefetchedRooms = useMemo(() => consumePrefetchedRooms(), []);
   const [rooms, setRooms] = useState<RoomSummary[]>(() => initialPrefetchedRooms ?? []);
@@ -434,11 +381,28 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
   const [joinCode, setJoinCode] = useState('');
   const [joinPassword, setJoinPassword] = useState('');
   const [modalError, setModalError] = useState('');
+  const [modalErrorSeq, setModalErrorSeq] = useState(0);
+  const [nicknameSaved, setNicknameSaved] = useState(false);
+  const [refreshDone, setRefreshDone] = useState(false);
+  const nicknameDirtyRef = useRef(false);
+  const nicknameSavedTimerRef = useRef<number | null>(null);
+  const refreshDoneTimerRef = useRef<number | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+
+  useEffect(() => () => {
+    if (nicknameSavedTimerRef.current !== null) window.clearTimeout(nicknameSavedTimerRef.current);
+    if (refreshDoneTimerRef.current !== null) window.clearTimeout(refreshDoneTimerRef.current);
+  }, []);
+
+  const reportModalError = useCallback((message: string) => {
+    setModalError(message);
+    if (message) setModalErrorSeq((s) => s + 1);
+  }, []);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [contributionOpen, setContributionOpen] = useState(false);
   const [donationOpen, setDonationOpen] = useState(false);
   const [donations, setDonations] = useState<DonationEntry[]>([]);
+  const [donationsLoading, setDonationsLoading] = useState(false);
   const [siteAnnouncement, setSiteAnnouncement] = useState<SiteAnnouncement | null>(null);
   const [siteAnnouncementOpen, setSiteAnnouncementOpen] = useState(false);
   const [accountPanelOpen, setAccountPanelOpen] = useState(false);
@@ -493,7 +457,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
     el.style.setProperty('--bry', '0deg');
   }, []);
 
-  const fetchRooms = useCallback(async (silent = false) => {
+  const fetchRooms = useCallback(async (silent = false, manual = false) => {
     const seq = ++roomsFetchSeq.current;
     if (!silent) setRoomsLoading(true);
 
@@ -519,6 +483,14 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
       }
 
       if (seq !== roomsFetchSeq.current) return;
+      if (succeeded && manual) {
+        setRefreshDone(true);
+        if (refreshDoneTimerRef.current !== null) window.clearTimeout(refreshDoneTimerRef.current);
+        refreshDoneTimerRef.current = window.setTimeout(() => {
+          refreshDoneTimerRef.current = null;
+          setRefreshDone(false);
+        }, 1300);
+      }
       if (!succeeded) {
         // 手动/首屏失败才提示；已有列表时轮询失败保持静默
         if (!silent || roomsRef.current.length === 0) {
@@ -586,9 +558,12 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
   useEffect(() => {
     if (!donationOpen) return;
     let cancelled = false;
+    setDonationsLoading(true);
     void fetchDonations().then((nextDonations) => {
       if (!cancelled) setDonations(nextDonations);
-    }).catch(() => undefined);
+    }).catch(() => undefined).finally(() => {
+      if (!cancelled) setDonationsLoading(false);
+    });
     return () => {
       cancelled = true;
     };
@@ -631,7 +606,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
     setModalError('');
     const pwd = createPassword.trim();
     if (pwd && pwd.length < 4) {
-      setModalError('房间密码至少 4 位');
+      reportModalError('房间密码至少 4 位');
       setActionLoading(false);
       return;
     }
@@ -649,7 +624,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
         setModalError('');
         setToast({ message: msg, type: 'error' });
       } else {
-        setModalError(msg || '创建房间失败，请重试');
+        reportModalError(msg || '创建房间失败，请重试');
       }
     } finally {
       setActionLoading(false);
@@ -679,7 +654,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
     if (!await requireHomeAccount()) return;
     const code = joinCode.trim().toUpperCase();
     if (!code) {
-      setModalError('请输入房间号');
+      reportModalError('请输入房间号');
       return;
     }
     setActionLoading(true);
@@ -689,7 +664,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
     try {
       const result = await checkRoom(code);
       if (!result.exists) {
-        setModalError('房间不存在，请检查房间号');
+        reportModalError('房间不存在，请检查房间号');
         return;
       }
       setShowJoin(false);
@@ -697,7 +672,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
       setJoinPassword('');
       goToRoom(code, joinPassword.trim() || undefined);
     } catch {
-      setModalError('加入房间失败，请重试');
+      reportModalError('加入房间失败，请重试');
     } finally {
       setActionLoading(false);
     }
@@ -734,15 +709,36 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
   const inputCls =
     'home-modal-input w-full rounded-2xl px-5 py-3.5 text-white text-[15px] caret-white placeholder:text-white/30 outline-none border border-white/10 bg-[#1a1a1a] focus:border-netease-red/60 transition-[border-color] duration-200';
 
+  const homeOverlayCovered = donationOpen || contributionOpen;
+  const homeBackgroundPaused = entranceActive || homeOverlayCovered;
+
   return (
-    <div data-home-startup={entranceActive || undefined} data-home-quiet={isWeakPlaybackDevice() || undefined} className={`home-page h-full flex flex-col relative overflow-hidden bg-[#050505] text-white font-sans selection:bg-netease-red/30${titleHandoff ? ' home-hero-handoff' : ''}`}>
-      {/* React Bits Aurora 背景（弱设备 / 移动端自动降级） */}
-      <HomeAuroraBackdrop paused={entranceActive} roomCount={rooms.length} />
+    <div
+      data-home-startup={entranceActive || undefined}
+      data-home-quiet={isWeakPlaybackDevice() || undefined}
+      data-home-covered={homeOverlayCovered || undefined}
+      className={`home-page h-full flex flex-col relative overflow-hidden bg-[#050505] text-white font-sans selection:bg-netease-red/30${titleHandoff ? ' home-hero-handoff' : ''}`}
+    >
+      {/* React Bits Aurora 背景（弱设备 / 移动端自动降级；全屏弹层遮挡时自动暂停） */}
+      <HomeAuroraBackdrop paused={homeBackgroundPaused} roomCount={rooms.length} />
+
+      {/* 首页下雪特效（1:1 复刻 AGY：仅在输入框与顶部顶栏正上方局部飘雪、顶沿积雪与边角冰霜，关闭时不加载） */}
+      {homeSnowThemeEnabled && (
+        <Suspense fallback={null}>
+          <HomeSnowStage
+            paused={homeBackgroundPaused}
+            headerRef={headerSnowRef}
+            consoleDriftHostRef={consoleDriftHostRef}
+            consoleFrostHostRef={consoleFrostHostRef}
+            consolePuffHandlerRef={consoleSnowPuffRef}
+          />
+        </Suspense>
+      )}
 
       {/* 悬浮顶栏 */}
       <header data-home-reveal className="home-hero-stage home-hero-stage--header relative z-20 pt-6 px-4 sm:px-6 max-w-7xl mx-auto w-full">
-        <div className={`bg-white/[0.03] border border-white/10 backdrop-blur-xl rounded-full px-5 py-3 flex items-center justify-between shadow-2xl ${qqGroupUrl ? 'max-[359px]:flex-wrap max-[359px]:gap-y-2' : ''}`}>
-          <div className="flex items-center gap-3">
+        <div ref={headerSnowRef} className={`home-liquid-header rounded-full px-5 py-3 flex items-center justify-between ${qqGroupUrl ? 'max-[359px]:flex-wrap max-[359px]:gap-y-2' : ''}`}>
+          <div className="relative z-[1] flex items-center gap-3">
             <BrandMark className="h-10 w-10 drop-shadow-[0_8px_20px_rgba(255,77,85,.18)]" />
             <span className={`brand-wordmark text-xl font-extrabold tracking-tight select-none ${qqGroupUrl ? 'max-sm:!hidden' : ''}`} aria-label="OpenMusic">
               {BRAND_LETTERS.map((letter, index) => (
@@ -768,17 +764,17 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
             </div>
           </div>
 
-          <div className={`flex items-center gap-2 sm:gap-2.5 ${qqGroupUrl ? 'max-[359px]:ml-auto' : ''}`}>
+          <div className={`relative z-[1] flex items-center gap-2 sm:gap-2.5 ${qqGroupUrl ? 'max-[359px]:ml-auto' : ''}`}>
             <div className="flex items-center gap-1.5 sm:gap-2">
               <Tooltip content="支持 OpenMusic">
-                <button type="button" onClick={() => setDonationOpen(true)} className={`hidden sm:inline-flex ${headerPillCls}`} aria-label="支持 OpenMusic">
-                  <Heart className="h-4 w-4 text-pink-300 fill-current" />
+                <button type="button" onClick={() => setDonationOpen(true)} className={`om-donate-btn hidden sm:inline-flex ${headerPillCls}`} aria-label="支持 OpenMusic">
+                  <Heart className="om-donate-heart h-4 w-4 text-pink-300 fill-current" />
                   <span>赞赏</span>
                 </button>
               </Tooltip>
               <Tooltip content="支持 OpenMusic">
-                <button type="button" onClick={() => setDonationOpen(true)} className={`inline-flex sm:hidden ${headerIconCls}`} aria-label="支持 OpenMusic">
-                  <Heart className="h-5 w-5 text-pink-300 fill-current" />
+                <button type="button" onClick={() => setDonationOpen(true)} className={`om-donate-btn inline-flex sm:hidden ${headerIconCls}`} aria-label="支持 OpenMusic">
+                  <Heart className="om-donate-heart h-5 w-5 text-pink-300 fill-current" />
                 </button>
               </Tooltip>
               {contributionEnabled && (
@@ -851,17 +847,19 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
           {/* 精简居中版 Hero Section */}
           <section className="mb-16 flex flex-col items-center text-center max-w-3xl mx-auto">
             {/* 状态徽章 */}
-            <div data-home-reveal className="home-hero-stage home-hero-stage--badge mb-6 inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/[0.04] border border-white/10 backdrop-blur-md text-xs sm:text-[13px] font-medium">
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-              </span>
-              <ShinyText
-                text="多人实时同步 · 边听边聊"
-                speed={5.8}
-                color="rgba(255,255,255,0.58)"
-                shineColor="rgba(255,255,255,0.95)"
-              />
+            <div data-home-reveal className="home-hero-stage home-hero-stage--badge mb-6 inline-flex">
+              <div className="om-liquid-pill inline-flex items-center gap-2 px-4 py-1.5 rounded-full backdrop-blur-md text-xs sm:text-[13px] font-medium">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                </span>
+                <ShinyText
+                  text="多人实时同步 · 边听边聊"
+                  speed={5.8}
+                  color="rgba(255,255,255,0.58)"
+                  shineColor="rgba(255,255,255,0.95)"
+                />
+              </div>
             </div>
 
             <h1
@@ -916,42 +914,77 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
 
             {/* 居中控制台 — Spotlight + BorderGlow（与房间卡片同款跟手高亮） */}
             <div data-home-reveal className="home-hero-stage home-hero-stage--bar w-full">
-              <BorderGlow
-                className="w-full rounded-[28px] sm:rounded-full"
-                color="#ff4d55"
-                colorSecondary="#c084fc"
-                duration={7}
-                bloom={0.55}
-                edgeProximity
-                edgeZone={48}
-              >
-                <SpotlightCard
-                  className="w-full rounded-[28px] sm:rounded-full border-0 bg-white/[0.03] p-2.5 shadow-2xl backdrop-blur-xl"
-                  spotlightColor="rgba(255, 77, 85, 0.22)"
+              <div ref={consoleDriftHostRef} className="relative w-full rounded-[28px] sm:rounded-full">
+                <BorderGlow
+                  className="w-full rounded-[28px] sm:rounded-full"
+                  color="#ff4d55"
+                  colorSecondary="#c084fc"
+                  duration={7}
+                  bloom={0.55}
+                  edgeProximity
+                  edgeZone={48}
                 >
-                  <div className="flex flex-col sm:flex-row gap-2.5">
-                    <div className="relative flex-1 group" data-guide="home-nickname">
-                      <div className="absolute inset-y-0 left-5 flex items-center pointer-events-none">
-                        <Users className="w-5 h-5 text-white/40 transition-all duration-300 group-focus-within:text-netease-red group-focus-within:scale-110" />
+                  <SpotlightCard
+                    surfaceRef={consoleFrostHostRef}
+                    className="home-liquid-console w-full rounded-[28px] sm:rounded-full border-0 p-2.5"
+                    spotlightColor="rgba(255, 77, 85, 0.22)"
+                  >
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <div className="relative flex-1 group" data-guide="home-nickname">
+                        <div className="absolute inset-y-0 left-5 flex items-center pointer-events-none">
+                          <Users className="w-5 h-5 text-white/40 transition-all duration-300 group-focus-within:text-netease-red group-focus-within:scale-110" />
+                        </div>
+                        <input
+                          type="text"
+                          value={nickname}
+                          onChange={(e) => {
+                            const nextValue = e.target.value;
+                            const prevLength = nickname.length;
+                            nicknameDirtyRef.current = true;
+                            if (nicknameSaved) setNicknameSaved(false);
+                            setNickname(nextValue);
+                            setError('');
+                            if (nextValue.trim()) markGuideFeatureUsed('home-nickname');
+                            if (homeSnowThemeEnabled) {
+                              if (nextValue.length === 0 && prevLength >= 2) {
+                                consoleSnowPuffRef.current?.(true);
+                              } else if (nextValue.length > 0) {
+                                consoleSnowPuffRef.current?.(false);
+                              }
+                            }
+                          }}
+                          placeholder="给自己起个昵称..."
+                          maxLength={20}
+                          onBlur={() => {
+                            const wasDirty = nicknameDirtyRef.current;
+                            nicknameDirtyRef.current = false;
+                            void persistAccountNickname()
+                              .then(() => {
+                                if (!wasDirty || !useRoomStore.getState().nickname.trim()) return;
+                                setNicknameSaved(true);
+                                if (nicknameSavedTimerRef.current !== null) window.clearTimeout(nicknameSavedTimerRef.current);
+                                nicknameSavedTimerRef.current = window.setTimeout(() => {
+                                  nicknameSavedTimerRef.current = null;
+                                  setNicknameSaved(false);
+                                }, 1500);
+                              })
+                              .catch((reason) => {
+                                setToast({ message: reason instanceof Error ? reason.message : '昵称保存失败，请稍后重试', type: 'error' });
+                              });
+                          }}
+                          className={`w-full h-12 sm:h-14 bg-transparent pl-14 text-white caret-netease-red placeholder:text-white/30 outline-none rounded-full text-[15px] transition-colors focus:bg-white/[0.04] ${nicknameSaved ? 'pr-24' : 'pr-6'}`}
+                        />
+                        {nicknameSaved && (
+                          <span
+                            role="status"
+                            aria-live="polite"
+                            className="om-saved-badge-in pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-400/14 px-2 py-0.5 text-[11px] font-medium text-emerald-300"
+                          >
+                            <Check className="h-3 w-3" strokeWidth={2.8} />
+                            <span>已保存</span>
+                          </span>
+                        )}
                       </div>
-                      <input
-                        type="text"
-                        value={nickname}
-                        onChange={(e) => {
-                          setNickname(e.target.value);
-                          setError('');
-                          if (e.target.value.trim()) markGuideFeatureUsed('home-nickname');
-                        }}
-                        placeholder="给自己起个昵称..."
-                        maxLength={20}
-                        onBlur={() => {
-                          void persistAccountNickname().catch((reason) => {
-                            setToast({ message: reason instanceof Error ? reason.message : '昵称保存失败，请稍后重试', type: 'error' });
-                          });
-                        }}
-                        className="w-full h-12 sm:h-14 bg-transparent pl-14 pr-6 text-white caret-netease-red placeholder:text-white/30 outline-none rounded-full text-[15px] transition-colors focus:bg-white/[0.04]"
-                      />
-                    </div>
                     <div className="flex flex-wrap sm:flex-nowrap gap-2.5">
                       <Magnet className="order-2 flex flex-1 sm:flex-none" strength={0.28} maxOffset={8}>
                         <div data-guide="home-match" className="flex w-full">
@@ -968,11 +1001,15 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                           >
                             <span className="btn-tilt-face flex h-full w-full items-center justify-center gap-2">
                               {matchLoading ? (
-                                <Loader2 className="w-5 h-5 animate-spin" />
-                              ) : null}
-                              匹配
-                              {!matchLoading && (
-                                <Shuffle className="h-4 w-0 ml-0 opacity-0 -translate-x-1 transition-all duration-300 ease-out group-hover/match:w-4 group-hover/match:ml-1.5 group-hover/match:opacity-100 group-hover/match:translate-x-0 group-focus-visible/match:w-4 group-focus-visible/match:ml-1.5 group-focus-visible/match:opacity-100 group-focus-visible/match:translate-x-0 group-active/match:w-4 group-active/match:ml-1.5 group-active/match:opacity-100 group-active/match:translate-x-0" />
+                                <>
+                                  <Shuffle className="om-match-shuffle h-4 w-4 text-netease-red" />
+                                  <span>寻找同频…</span>
+                                </>
+                              ) : (
+                                <>
+                                  匹配
+                                  <Shuffle className="h-4 w-0 ml-0 opacity-0 -translate-x-1 transition-all duration-300 ease-out group-hover/match:w-4 group-hover/match:ml-1.5 group-hover/match:opacity-100 group-hover/match:translate-x-0 group-focus-visible/match:w-4 group-focus-visible/match:ml-1.5 group-focus-visible/match:opacity-100 group-focus-visible/match:translate-x-0 group-active/match:w-4 group-active/match:ml-1.5 group-active/match:opacity-100 group-active/match:translate-x-0" />
+                                </>
                               )}
                             </span>
                           </button>
@@ -1012,8 +1049,9 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                       </Magnet>
                     </div>
                   </div>
-                </SpotlightCard>
-              </BorderGlow>
+                  </SpotlightCard>
+                </BorderGlow>
+              </div>
             </div>
 
             {error && rooms.length > 0 && (
@@ -1060,19 +1098,30 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
             <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight flex items-center gap-3">
               大厅
               {rooms.length > 0 && (
-                <span className="text-sm font-medium bg-white/10 text-white/80 px-3 py-1 rounded-full align-middle">
-                  {rooms.length} 个房间
+                <span className="inline-flex items-baseline gap-1 text-sm font-medium bg-white/10 text-white/80 px-3 py-1 rounded-full align-middle">
+                  <RollingNumber value={rooms.length} />
+                  <span>个房间</span>
                 </span>
               )}
             </h2>
             <button
               type="button"
-              onClick={() => void fetchRooms()}
+              onClick={() => void fetchRooms(false, true)}
               disabled={roomsLoading}
-              className="group flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white/60 hover:text-white bg-white/5 hover:bg-white/10 border border-white/5 transition-all disabled:opacity-50"
+              className={`om-press-sm group flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium border transition-all disabled:opacity-50 ${
+                refreshDone && !roomsLoading
+                  ? 'border-emerald-400/30 bg-emerald-400/12 text-emerald-300'
+                  : 'text-white/60 hover:text-white bg-white/5 hover:bg-white/10 border-white/5'
+              }`}
             >
-              <RefreshCw className={`w-4 h-4 group-hover:rotate-180 transition-transform duration-500 ${roomsLoading ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">刷新列表</span>
+              {refreshDone && !roomsLoading ? (
+                <span className="om-check-morph-in">
+                  <Check className="w-4 h-4" strokeWidth={2.5} />
+                </span>
+              ) : (
+                <RefreshCw className={`w-4 h-4 group-hover:rotate-180 transition-transform duration-500 ${roomsLoading ? 'animate-spin' : ''}`} />
+              )}
+              <span className="hidden sm:inline">{refreshDone && !roomsLoading ? '已更新' : '刷新列表'}</span>
             </button>
           </div>
 
@@ -1124,7 +1173,11 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                   {/* 这里改成了更宽的网格，最大 3 列，从而让卡片变宽 */}
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 sm:gap-6">
                     {recentRooms.map((room, index) => (
-                      <div key={room.id} className="home-room-grid-item">
+                      <div
+                        key={room.id}
+                        className={`home-room-grid-item${index < 9 ? ' om-home-card-in' : ''}`}
+                        style={index < 9 ? { ['--card-stagger' as string]: `${index * 35}ms` } : undefined}
+                      >
                         <RoomCard
                           room={room}
                           onJoin={handleRoomCardClick}
@@ -1146,7 +1199,11 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                   {/* 同样最大 3 列，保证宽度充足 */}
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 sm:gap-6">
                     {visibleOtherRooms.map((room, index) => (
-                      <div key={room.id} className="home-room-grid-item">
+                      <div
+                        key={room.id}
+                        className={`home-room-grid-item${index < 9 ? ' om-home-card-in' : ''}`}
+                        style={index < 9 ? { ['--card-stagger' as string]: `${Math.min(index + recentRooms.length, 8) * 35}ms` } : undefined}
+                      >
                         <RoomCard
                           room={room}
                           onJoin={handleRoomCardClick}
@@ -1223,7 +1280,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
               />
             </div>
             {modalError && (
-              <div className="flex items-center gap-2 px-4 py-3 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+              <div key={modalErrorSeq} className="om-micro-shake flex items-center gap-2 px-4 py-3 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
                 <Activity className="w-4 h-4 flex-shrink-0" />
                 {modalError}
               </div>
@@ -1231,7 +1288,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
             <button
               type="submit"
               disabled={actionLoading}
-              className="w-full flex items-center justify-center gap-2 bg-white text-black hover:bg-gray-200 disabled:opacity-50 font-bold py-4 rounded-2xl transition-all mt-2"
+              className="om-press-sm w-full flex items-center justify-center gap-2 bg-white text-black hover:bg-gray-200 disabled:opacity-50 font-bold py-4 rounded-2xl transition-all mt-2"
             >
               {actionLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Sparkles className="w-5 h-5" />}
               开启音乐之旅
@@ -1290,7 +1347,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
               />
             </div>
             {modalError && (
-              <div className="flex items-center gap-2 px-4 py-3 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+              <div key={modalErrorSeq} className="om-micro-shake flex items-center gap-2 px-4 py-3 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
                 <Activity className="w-4 h-4 flex-shrink-0" />
                 {modalError}
               </div>
@@ -1298,7 +1355,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
             <button
               type="submit"
               disabled={actionLoading}
-              className="w-full flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 border border-white/10 disabled:opacity-50 text-white font-bold py-4 rounded-2xl transition-all mt-2"
+              className="om-press-sm w-full flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 border border-white/10 disabled:opacity-50 text-white font-bold py-4 rounded-2xl transition-all mt-2"
             >
               {actionLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : <ArrowRight className="w-5 h-5" />}
               立即加入
@@ -1317,7 +1374,16 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
           <MusicContributionModal open onClose={() => setContributionOpen(false)} defaultProvider={nickname} enabledPlatforms={contributionPlatforms} />
         </Suspense>
       )}
-      <DonationModal open={donationOpen} onClose={() => setDonationOpen(false)} donations={donations} />
+      {donationOpen && (
+        <Suspense fallback={null}>
+          <DonationShowcase
+            open
+            onClose={() => setDonationOpen(false)}
+            donations={donations}
+            loading={donationsLoading}
+          />
+        </Suspense>
+      )}
 
       {entryReady && siteAnnouncementOpen && (
         <Suspense fallback={null}>
@@ -1340,7 +1406,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
 
       {entryReady && (
         <Suspense fallback={null}>
-          <UserGuideTour scope="home" paused={siteAnnouncementOpen || accountPanelOpen || showCreate || showJoin} delayMs={1000} />
+          <UserGuideTour scope="home" paused={siteAnnouncementOpen || accountPanelOpen || showCreate || showJoin || donationOpen || contributionOpen} delayMs={1000} />
         </Suspense>
       )}
     </div>

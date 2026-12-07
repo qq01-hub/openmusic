@@ -27,7 +27,7 @@ export default function ClientDownloadModal({ open, onClose }: Props) {
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
+            className="om-modal-close rounded-lg p-1.5 text-netease-muted hover:bg-white/10 hover:text-white"
             aria-label="关闭"
           >
             <X className="h-5 w-5" />
@@ -38,7 +38,7 @@ export default function ClientDownloadModal({ open, onClose }: Props) {
           <a
             href={WINDOWS_DESKTOP_CLIENT_URL}
             download="openmusic-desktop-setup.exe"
-            className="flex items-center gap-3 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-3 transition-colors hover:bg-sky-500/15"
+            className="om-press-sm flex items-center gap-3 rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-3 transition-colors hover:bg-sky-500/15"
           >
             <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-300">
               <MonitorDown className="h-5 w-5" />
@@ -52,7 +52,7 @@ export default function ClientDownloadModal({ open, onClose }: Props) {
           <a
             href={ANDROID_APK_URL}
             download="openmusic.apk"
-            className="flex items-center gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-3 transition-colors hover:bg-emerald-500/15"
+            className="om-press-sm flex items-center gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-3 transition-colors hover:bg-emerald-500/15"
           >
             <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-300">
               <Download className="h-5 w-5" />

@@ -3,6 +3,7 @@ import { getStoredSongResultPageSize } from '../lib/songResultPagination';
 export const RESULT_BODY_HEIGHT = 'min(52vh, 480px)';
 
 const SHIMMER_ROW_CAP = 6;
+const VISIBLE_SKELETON_ROW_CAP = 8;
 
 interface Props {
   count?: number;
@@ -12,7 +13,7 @@ interface Props {
 
 function PaginationSkeleton() {
   return (
-    <div className="mt-auto flex-shrink-0 space-y-2 overflow-visible border-t border-netease-border/40 bg-netease-bg/90 pt-3">
+    <div className="mt-auto flex-shrink-0 space-y-2 overflow-visible border-t border-white/[0.06] pt-3">
       <div className="flex items-center justify-between gap-2">
         <div className="h-7 w-24 rounded-lg skeleton-shimmer" />
         <div className="h-4 w-20 rounded skeleton-shimmer" />
@@ -31,13 +32,14 @@ export default function SearchSkeleton({
   fillHeight = false,
   showPaginationFooter = true,
 }: Props) {
+  const renderedCount = Math.min(Math.max(1, count), VISIBLE_SKELETON_ROW_CAP);
   return (
     <div
       className={`flex min-h-0 flex-col ${fillHeight ? 'h-full' : ''}`}
       style={fillHeight ? undefined : { height: RESULT_BODY_HEIGHT }}
     >
       <div className="min-h-0 flex-1 space-y-2 overflow-hidden">
-        {Array.from({ length: count }, (_, i) => {
+        {Array.from({ length: renderedCount }, (_, i) => {
           const shimmer = i < SHIMMER_ROW_CAP;
           const blockCls = shimmer ? 'skeleton-shimmer' : 'bg-white/5';
           return (

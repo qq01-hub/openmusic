@@ -77,6 +77,8 @@ async function requestSessionBootstrap(generation: number): Promise<string | nul
       tencentSvip?: boolean;
       qishuiVip?: boolean;
       sharedMembershipEnabled?: boolean;
+      homeSnowThemeEnabled?: boolean;
+      qqGroupUrl?: string;
       musicSourcesEnabled?: Partial<Record<'netease' | 'tencent' | 'kugou' | 'qishui', boolean>>;
     };
   };

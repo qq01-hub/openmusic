@@ -1,4 +1,4 @@
-import { memo, useId } from 'react';
+import { memo, useEffect, useId, useRef, useState } from 'react';
 import { useSignedApiUrl } from '../lib/signedApiUrl';
 import { useQueuePulseStore } from '../stores/queuePulseStore';
 import { usePureModeStore } from '../stores/pureModeStore';
@@ -8,6 +8,8 @@ interface Props {
   isPlaying: boolean;
   className?: string;
   size?: 'default' | 'large';
+  onDoubleClick?: () => void;
+  heartBurstSeq?: number;
 }
 
 const SIZE_CLASS = {
@@ -20,12 +22,32 @@ const HINGE_CX = 30;
 const HINGE_CY = 35;
 const ARM_PIVOT = `${(HINGE_CX / 140) * 100}% ${(HINGE_CY / 100) * 100}%`;
 
-function VinylPlayer({ coverUrl, isPlaying, className = '', size = 'default' }: Props) {
+function VinylPlayer({ coverUrl, isPlaying, className = '', size = 'default', onDoubleClick, heartBurstSeq = 0 }: Props) {
   const gradId = useId().replace(/:/g, '');
+  const heartGradId = `om-vinyl-heart-${gradId}`;
   const signedCover = useSignedApiUrl(coverUrl);
   const pureMode = usePureModeStore((s) => s.enabled);
   const currentPulse = useQueuePulseStore((s) => s.latestCurrentPulse);
   const ringToneClass = 'border-netease-red/35';
+  const prevCoverRef = useRef(signedCover);
+  const [coverChangeSeq, setCoverChangeSeq] = useState(0);
+  const [activeHeartSeq, setActiveHeartSeq] = useState(0);
+
+  useEffect(() => {
+    if (prevCoverRef.current && signedCover && prevCoverRef.current !== signedCover) {
+      setCoverChangeSeq((s) => s + 1);
+    }
+    prevCoverRef.current = signedCover;
+  }, [signedCover]);
+
+  useEffect(() => {
+    if (!heartBurstSeq || pureMode) return;
+    setActiveHeartSeq(heartBurstSeq);
+    const timer = window.setTimeout(() => {
+      setActiveHeartSeq((cur) => (cur === heartBurstSeq ? 0 : cur));
+    }, 780);
+    return () => window.clearTimeout(timer);
+  }, [heartBurstSeq, pureMode]);
 
   return (
     <div className={`relative pt-[10%] sm:pt-[12%] lg:pt-[14%] ${className}`}>
@@ -59,13 +81,40 @@ function VinylPlayer({ coverUrl, isPlaying, className = '', size = 'default' }: 
       </div>
 
       {/* 黑胶唱片 */}
-      <div className={`relative ${SIZE_CLASS[size]}`}>
-        {!pureMode && currentPulse && (
+      <div
+        className={`relative ${SIZE_CLASS[size]} ${onDoubleClick ? 'cursor-pointer select-none' : ''}`}
+        onDoubleClick={onDoubleClick}
+      >
+        {!pureMode && (currentPulse || activeHeartSeq > 0) && (
           <div
-            key={currentPulse.seq}
+            key={activeHeartSeq > 0 ? `heart-ring-${activeHeartSeq}` : currentPulse?.seq}
             className={`om-vinyl-pulse-ring pointer-events-none absolute -inset-1 rounded-full border ${ringToneClass}`}
             aria-hidden="true"
           />
+        )}
+        {!pureMode && activeHeartSeq > 0 && (
+          <div
+            key={`heart-${activeHeartSeq}`}
+            className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
+            aria-hidden="true"
+          >
+            <svg viewBox="0 0 32 32" className="om-vinyl-heart-pop h-16 w-16 drop-shadow-[0_6px_22px_rgba(255,77,85,0.55)]" fill="none">
+              <defs>
+                <linearGradient id={heartGradId} x1="18%" y1="8%" x2="84%" y2="95%">
+                  <stop offset="0%" stopColor="#ffe5e9" />
+                  <stop offset="36%" stopColor="#ff5f6b" />
+                  <stop offset="100%" stopColor="#d42034" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M16 27.55C15.52 27.55 15.05 27.37 14.67 27.03C8.1 21.42 4 17.45 4 12.12C4 8.05 7.12 5.05 10.95 5.05C13.16 5.05 15 6.12 16 7.6C17 6.12 18.84 5.05 21.05 5.05C24.88 5.05 28 8.05 28 12.12C28 17.45 23.9 21.42 17.33 27.03C16.95 27.37 16.48 27.55 16 27.55Z"
+                fill={`url(#${heartGradId})`}
+                stroke="rgba(255,245,247,0.55)"
+                strokeWidth="0.7"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
         )}
         <div
           className={`vinyl-disc w-full h-full rounded-full relative shadow-[0_8px_40px_rgba(0,0,0,0.6)]${isPlaying ? ' vinyl-disc--playing' : ''}`}
@@ -83,7 +132,15 @@ function VinylPlayer({ coverUrl, isPlaying, className = '', size = 'default' }: 
 
           <div className="absolute inset-0 flex items-center justify-center">
             <div className="w-[62%] h-[62%] rounded-full overflow-hidden ring-2 ring-black/50 shadow-inner">
-              <img src={signedCover || ''} alt="" className="w-full h-full object-cover" draggable={false} loading="eager" decoding="async" />
+              <img
+                key={coverChangeSeq}
+                src={signedCover || ''}
+                alt=""
+                className={`w-full h-full object-cover${coverChangeSeq > 0 ? ' om-vinyl-cover-in' : ''}`}
+                draggable={false}
+                loading="eager"
+                decoding="async"
+              />
             </div>
           </div>
         </div>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Crown, Minus, Plus, Search, Sparkles, ShieldCheck, Trash2, X } from 'lucide-react';
 import WechatUinBindModal from './WechatUinBindModal';
@@ -209,12 +209,12 @@ function Toggle({
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`relative h-6 w-11 flex-shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+        className={`om-toggle-switch relative h-6 w-11 flex-shrink-0 rounded-full transition-colors disabled:opacity-50 ${
           checked ? 'bg-netease-red' : 'bg-white/20'
         }`}
       >
         <span
-          className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+          className={`om-liquid-switch-thumb absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow ${
             checked ? 'translate-x-5' : 'translate-x-0'
           }`}
         />
@@ -325,7 +325,7 @@ function NumberStepper({
   );
 }
 
-export default function RoomSettingsModal({
+export default memo(function RoomSettingsModal({
   open,
   isOwner,
   canModerate,
@@ -687,7 +687,39 @@ export default function RoomSettingsModal({
   }, [playlistPlatformOpen]);
 
   const petSettingsRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const scrollIdleTimerRef = useRef<number>(0);
   const initialScrollDoneRef = useRef(false);
+
+  // 滚动期间临时关闭子项 hover 命中，避免滚轮经过几十个开关/卡片时逐帧触发样式重算与掉帧
+  useEffect(() => {
+    if (!open) return;
+    const scroller = scrollContainerRef.current;
+    if (!scroller) return;
+    const onScroll = () => {
+      if (scroller.dataset.scrolling !== '1') {
+        scroller.dataset.scrolling = '1';
+      }
+      if (scrollIdleTimerRef.current) {
+        window.clearTimeout(scrollIdleTimerRef.current);
+      }
+      scrollIdleTimerRef.current = window.setTimeout(() => {
+        scrollIdleTimerRef.current = 0;
+        if (scroller.dataset.scrolling === '1') {
+          delete scroller.dataset.scrolling;
+        }
+      }, 140);
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      scroller.removeEventListener('scroll', onScroll);
+      if (scrollIdleTimerRef.current) {
+        window.clearTimeout(scrollIdleTimerRef.current);
+        scrollIdleTimerRef.current = 0;
+      }
+      delete scroller.dataset.scrolling;
+    };
+  }, [open]);
 
   useEffect(() => {
     initialScrollDoneRef.current = false;
@@ -737,7 +769,7 @@ export default function RoomSettingsModal({
         aria-label="关闭"
       />
       <div
-        className="room-modal-panel room-feature-dialog relative flex h-[min(88vh,640px)] w-full max-w-lg animate-fade-in flex-col rounded-2xl border border-white/10 shadow-2xl"
+        className="room-modal-panel room-feature-dialog room-settings-dialog relative flex h-[min(88vh,640px)] w-full max-w-lg animate-fade-in flex-col rounded-2xl border border-white/10 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex flex-shrink-0 items-center justify-between border-b border-white/10 px-5 py-4">
@@ -747,7 +779,7 @@ export default function RoomSettingsModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-white/40 transition-colors hover:bg-white/10 hover:text-white"
+            className="om-modal-close rounded-lg p-1.5 text-white/40 hover:bg-white/10 hover:text-white"
             aria-label="关闭"
           >
             <X className="h-5 w-5" />
@@ -755,21 +787,30 @@ export default function RoomSettingsModal({
         </div>
 
         {tabs.length > 1 && (
-          <div className="grid flex-shrink-0 gap-1 overflow-x-auto border-b border-white/10 px-4 py-2.5" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`min-w-0 rounded-lg px-2 py-1.5 text-sm transition-colors ${
-                  activeTab === tab.id
-                    ? 'bg-white/10 font-medium text-white'
-                    : 'text-netease-muted hover:bg-white/5 hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+          <div className="flex-shrink-0 overflow-x-auto border-b border-white/10 px-4 py-2.5">
+            <div
+              className="om-segmented w-max min-w-full"
+              style={{
+                ['--seg-count' as string]: tabs.length,
+                ['--seg-index' as string]: Math.max(0, tabs.findIndex((t) => t.id === activeTab)),
+              }}
+            >
+              <span aria-hidden="true" className="om-segmented-lens" />
+              {tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`om-segmented-btn min-w-0 whitespace-nowrap rounded-[10px] px-2 py-1.5 text-sm ${
+                    activeTab === tab.id
+                      ? 'font-medium text-white'
+                      : 'text-netease-muted hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -777,7 +818,7 @@ export default function RoomSettingsModal({
           <p className="border-b border-white/8 px-5 py-2 text-xs text-netease-muted">绑定房间归属账号：{ownerAccountId}</p>
         )}
 
-        <div className="room-modal-scroll min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div ref={scrollContainerRef} className="room-modal-scroll min-h-0 flex-1 overflow-y-auto px-5 py-4">
           {activeTab === 'fm' && isOwner && (() => {
             const fmTabs = [
               { value: 'netease' as const, label: '网易云' },
@@ -792,11 +833,17 @@ export default function RoomSettingsModal({
             return (
               <section>
                 <div
-                  className="mb-4 grid gap-1 rounded-lg border border-white/10 bg-black/20 p-1"
-                  style={{ gridTemplateColumns: `repeat(${Math.max(fmTabs.length + 1, 1)}, minmax(0, 1fr))` }}
+                  className="om-segmented mb-4"
+                  style={{
+                    ['--seg-count' as string]: Math.max(fmTabs.length + 1, 1),
+                    ['--seg-index' as string]: roamingView === 'playlist'
+                      ? fmTabs.length
+                      : Math.max(0, fmTabs.findIndex((item) => item.value === effectiveFmSource)),
+                  }}
                   role="tablist"
                   aria-label="选择漫游来源"
                 >
+                  <span aria-hidden="true" className="om-segmented-lens" />
                   {fmTabs.map((item) => {
                     const options = getFmModeOptions(item.value);
                     const modeForSource = currentFm === FM_MODE_OFF
@@ -823,8 +870,8 @@ export default function RoomSettingsModal({
                           }
                           onSaveFmMode(modeForSource, item.value);
                         }}
-                        className={`min-h-9 rounded-md px-2 py-2 text-xs font-medium transition-colors disabled:opacity-50 ${
-                          roamingView === 'fm' && effectiveFmSource === item.value ? 'bg-white/10 text-white' : 'text-netease-muted hover:bg-white/[0.05] hover:text-white'
+                        className={`om-segmented-btn min-h-9 rounded-[10px] px-2 py-2 text-xs font-medium disabled:opacity-50 ${
+                          roamingView === 'fm' && effectiveFmSource === item.value ? 'text-white' : 'text-netease-muted hover:text-white'
                         }`}
                       >
                         {item.label}
@@ -846,8 +893,8 @@ export default function RoomSettingsModal({
                         setPlaylistRoamingSaving(false);
                       }
                     }}
-                    className={`min-h-9 rounded-md px-2 py-2 text-xs font-medium transition-colors disabled:opacity-50 ${
-                      roamingView === 'playlist' ? 'bg-netease-red/15 text-white' : 'text-netease-muted hover:bg-white/[0.05] hover:text-white'
+                    className={`om-segmented-btn min-h-9 rounded-[10px] px-2 py-2 text-xs font-medium disabled:opacity-50 ${
+                      roamingView === 'playlist' ? 'text-white' : 'text-netease-muted hover:text-white'
                     }`}
                   >
                     指定歌单
@@ -890,7 +937,7 @@ export default function RoomSettingsModal({
                             <ChevronDown className={`h-3.5 w-3.5 transition-transform ${playlistPlatformOpen ? 'rotate-180' : ''}`} />
                           </button>
                           {playlistPlatformOpen && (
-                            <div role="listbox" aria-label="歌单平台" className="absolute left-0 top-full z-50 mt-1 min-w-[6.5rem] rounded-lg border border-white/10 bg-netease-card py-0.5 shadow-lg animate-fade-in">
+                            <div role="listbox" aria-label="歌单平台" className="om-glass-popover absolute left-0 top-full z-50 mt-1 min-w-[6.5rem] rounded-xl border py-1 shadow-lg">
                               {([
                                 ['netease', '网易云'],
                                 ['qq', 'QQ'],
@@ -2317,4 +2364,4 @@ export default function RoomSettingsModal({
       )}
     </>
   );
-}
+});

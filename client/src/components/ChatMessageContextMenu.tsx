@@ -75,7 +75,7 @@ export default function ChatMessageContextMenu({
   }
 
   const itemClass =
-    'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-white/90 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent';
+    'om-menu-item om-press-sm flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-white/90 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent';
 
   return createPortal(
     <div
@@ -97,7 +97,7 @@ export default function ChatMessageContextMenu({
           onClose();
         }}
       >
-        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+        <Trash2 className="om-menu-icon om-menu-icon--trash h-3.5 w-3.5 shrink-0" />
         撤回
       </button>
       <button
@@ -111,7 +111,7 @@ export default function ChatMessageContextMenu({
           onClose();
         }}
       >
-        <Smile className="h-3.5 w-3.5 shrink-0" />
+        <Smile className="om-menu-icon om-menu-icon--smile h-3.5 w-3.5 shrink-0" />
         表情回复
       </button>
       <button
@@ -123,7 +123,7 @@ export default function ChatMessageContextMenu({
           onClose();
         }}
       >
-        <Reply className="h-3.5 w-3.5 shrink-0" />
+        <Reply className="om-menu-icon om-menu-icon--reply h-3.5 w-3.5 shrink-0" />
         回复
       </button>
     </div>,

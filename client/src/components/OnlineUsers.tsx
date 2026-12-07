@@ -50,6 +50,8 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(nickname);
   const [saving, setSaving] = useState(false);
+  const [renameSaved, setRenameSaved] = useState(false);
+  const renameSavedTimerRef = useRef<number | null>(null);
   const [kickingId, setKickingId] = useState<string | null>(null);
   const [adminTogglingId, setAdminTogglingId] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
@@ -193,6 +195,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
   useEffect(() => {
     return () => {
       if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+      if (renameSavedTimerRef.current !== null) window.clearTimeout(renameSavedTimerRef.current);
     };
   }, []);
 
@@ -212,6 +215,12 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
     const res = await renameUser(nextName);
     if (res.success) {
       setEditing(false);
+      setRenameSaved(true);
+      if (renameSavedTimerRef.current !== null) window.clearTimeout(renameSavedTimerRef.current);
+      renameSavedTimerRef.current = window.setTimeout(() => {
+        renameSavedTimerRef.current = null;
+        setRenameSaved(false);
+      }, 1150);
     } else {
       setError(res.error || "改名失败");
     }
@@ -364,11 +373,11 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
 
   return (
     <div className="relative shrink-0" ref={panelRef}>
-      <Tooltip content="查看房间用户" side="bottom" disabled={open}>
+      <Tooltip content="房间用户" side="bottom" disabled={open || orderedUsers.length > 0}>
         <button
           type="button"
           onClick={() => setOpen((value) => !value)}
-          className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-xs text-netease-muted transition-colors hover:border-white/15 hover:bg-white/[0.07] hover:text-white"
+          className="om-press-sm flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-xs text-netease-muted transition-colors hover:border-white/15 hover:bg-white/[0.07] hover:text-white"
           aria-label="查看房间用户"
         >
           <Users className="h-3.5 w-3.5 shrink-0" />
@@ -422,7 +431,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
                 setOpen(false);
                 setEditing(false);
               }}
-              className="rounded-lg p-1 text-netease-muted hover:bg-white/10 hover:text-white"
+              className="om-modal-close rounded-lg p-1 text-netease-muted hover:bg-white/10 hover:text-white"
               aria-label="关闭用户列表"
             >
               <X className="w-4 h-4" />
@@ -465,7 +474,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
                                 : undefined
                           }
                           className={`group relative w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0 ${
-                            isMe || avatarUrl ? "cursor-pointer" : ""
+                            isMe || avatarUrl ? "cursor-pointer transition-transform duration-200 hover:scale-105" : ""
                           } ${
                             avatarUrl
                               ? ""
@@ -490,19 +499,12 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
                         </div>
                       );
 
-                      if (isMe) {
-                        return (
-                          <Tooltip content="双击查看" side="bottom">
-                            {avatarNode}
-                          </Tooltip>
-                        );
-                      }
                       return avatarNode;
                     })()}
 
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <TruncateTip text={user.nickname} as="p" className="min-w-0 flex-1 truncate text-sm text-white" />
+                        <TruncateTip text={user.nickname} as="p" className={`min-w-0 flex-1 truncate text-sm text-white ${isMe && renameSaved ? "om-inline-saved-flash" : ""}`} />
                         {isMe && (
                           <span className="flex-shrink-0 whitespace-nowrap rounded-full bg-netease-red/20 px-1.5 py-0 text-[9px] leading-4 text-netease-red">
                             我
@@ -543,7 +545,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
                             setDraftName(user.nickname);
                             setEditing(true);
                           }}
-                          className="rounded-lg p-1.5 text-netease-muted hover:bg-white/10 hover:text-white"
+                          className="om-press rounded-lg p-1.5 text-netease-muted hover:bg-white/10 hover:text-white"
                           aria-label="修改昵称"
                         >
                           <Pencil className="w-3.5 h-3.5" />
@@ -556,7 +558,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
                             type="button"
                             onClick={() => handleToggleAdmin(user)}
                             disabled={adminTogglingId === user.id}
-                            className={`rounded-lg p-1.5 transition-colors disabled:opacity-40 ${
+                            className={`om-press rounded-lg p-1.5 transition-colors disabled:opacity-40 ${
                               isAppointedAdmin ? "bg-sky-400/15 text-sky-300" : "text-netease-muted hover:bg-sky-400/10 hover:text-sky-300"
                             }`}
                             aria-label={isAppointedAdmin ? "取消管理员" : "设为管理员"}
@@ -572,7 +574,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
                             type="button"
                             onClick={() => handleKick(user)}
                             disabled={kickingId === user.id}
-                            className="rounded-lg p-1.5 text-netease-muted hover:bg-red-500/10 hover:text-red-300 transition-colors disabled:opacity-40"
+                            className="om-press rounded-lg p-1.5 text-netease-muted hover:bg-red-500/10 hover:text-red-300 transition-colors disabled:opacity-40"
                             aria-label="踢出"
                           >
                             <UserMinus className="w-3.5 h-3.5" />
@@ -583,7 +585,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
                   </div>
 
                   {isMe && editing && (
-                    <div className="mt-2 flex gap-1.5">
+                    <div className="om-composer-bar-in mt-2 flex gap-1.5">
                       <input
                         value={draftName}
                         onChange={(event) => setDraftName(event.target.value)}
@@ -601,7 +603,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
                           type="button"
                           onClick={saveNickname}
                           disabled={saving || !draftName.trim()}
-                          className="rounded-lg bg-netease-red px-2 text-white disabled:opacity-40"
+                          className="om-press rounded-lg bg-netease-red px-2 text-white disabled:opacity-40"
                           aria-label="保存昵称"
                         >
                           <Check className="w-3.5 h-3.5" />
@@ -620,7 +622,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
                 type="button"
                 disabled={currentPage <= 1}
                 onClick={() => setPage(currentPage - 1)}
-                className="rounded-lg px-2 py-1 hover:bg-white/10 hover:text-white disabled:opacity-30"
+                className="om-press-sm rounded-lg px-2 py-1 hover:bg-white/10 hover:text-white disabled:opacity-30"
               >
                 上一页
               </button>
@@ -629,13 +631,13 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
                 type="button"
                 disabled={currentPage >= totalPages}
                 onClick={() => setPage(currentPage + 1)}
-                className="rounded-lg px-2 py-1 hover:bg-white/10 hover:text-white disabled:opacity-30"
+                className="om-press-sm rounded-lg px-2 py-1 hover:bg-white/10 hover:text-white disabled:opacity-30"
               >
                 下一页
               </button>
             </div>
           )}
-          {error && <p className="mt-2 text-xs text-netease-red">{error}</p>}
+          {error && <p key={error} className="om-micro-shake mt-2 text-xs text-netease-red">{error}</p>}
         </div>,
         document.body,
       )}
@@ -719,7 +721,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
             <button
               type="button"
               onClick={openAvatarFilePicker}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-netease-border/60 px-3 py-1.5 text-sm text-white hover:bg-white/10 transition-colors"
+              className="om-press-sm inline-flex items-center gap-1.5 rounded-lg border border-netease-border/60 px-3 py-1.5 text-sm text-white hover:bg-white/10 transition-colors"
             >
               <Upload className="w-3.5 h-3.5" />
               选择图片
@@ -727,13 +729,13 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
             <p className="mt-2 text-[11px] text-netease-muted">单击选择文件，双击查看。支持 JPG / PNG，自动裁剪为正方形并压缩</p>
           </div>
         </div>
-        {avatarError && <p className="mt-3 text-xs text-netease-red">{avatarError}</p>}
+        {avatarError && <p key={avatarError} className="om-micro-shake mt-3 text-xs text-netease-red">{avatarError}</p>}
         <div className="mt-4 flex justify-end gap-2">
           {avatarDraft && (
             <button
               type="button"
               onClick={() => setAvatarDraft("")}
-              className="mr-auto rounded-lg px-3 py-1.5 text-sm text-netease-muted hover:bg-red-500/10 hover:text-red-300 transition-colors"
+              className="om-press-sm mr-auto rounded-lg px-3 py-1.5 text-sm text-netease-muted hover:bg-red-500/10 hover:text-red-300 transition-colors"
             >
               移除头像
             </button>
@@ -741,7 +743,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
           <button
             type="button"
             onClick={() => setShowAvatarModal(false)}
-            className="rounded-lg px-4 py-1.5 text-sm text-netease-muted hover:bg-white/10 hover:text-white transition-colors"
+            className="om-press-sm rounded-lg px-4 py-1.5 text-sm text-netease-muted hover:bg-white/10 hover:text-white transition-colors"
           >
             取消
           </button>
@@ -749,7 +751,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
             type="button"
             onClick={saveAvatar}
             disabled={avatarSaving || avatarDraft === avatar_url}
-            className="rounded-lg bg-netease-red px-4 py-1.5 text-sm text-white hover:bg-netease-red/90 transition-colors disabled:opacity-40"
+            className="om-press-sm rounded-lg bg-netease-red px-4 py-1.5 text-sm text-white hover:bg-netease-red/90 transition-colors disabled:opacity-40"
           >
             {avatarSaving ? "保存中…" : "保存"}
           </button>

@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type RefObject } from 'react';
+import { useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { ChevronLeft, ChevronRight, ChevronsLeft, CornerDownLeft } from 'lucide-react';
 import { buildPageNumbers } from '../lib/pagination';
 import { useScrollToTopOnPageChange } from '../hooks/useScrollToTopOnPageChange';
@@ -28,6 +28,12 @@ export default function PageNumberPagination({
   useScrollToTopOnPageChange(page, scrollRef);
 
   const [jumpValue, setJumpValue] = useState('');
+  const prevPageRef = useRef(page);
+  const didPageChangeRef = useRef(false);
+  if (prevPageRef.current !== page) {
+    didPageChangeRef.current = true;
+    prevPageRef.current = page;
+  }
 
   const handleJump = () => {
     const target = parseInt(jumpValue, 10);
@@ -54,7 +60,7 @@ export default function PageNumberPagination({
             disabled={disabled || page <= 1}
             onClick={() => onPageChange(1)}
             aria-label="首页"
-            className="om-press-sm flex h-7 w-7 items-center justify-center rounded-full text-white/50 transition-colors hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+            className="om-press-sm om-page-prev flex h-7 w-7 items-center justify-center rounded-full text-white/50 transition-colors hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
           >
             <ChevronsLeft className="h-3.5 w-3.5" />
           </button>
@@ -67,7 +73,7 @@ export default function PageNumberPagination({
             disabled={disabled || page <= 1}
             onClick={() => onPageChange(page - 1)}
             aria-label="上一页"
-            className="om-press-sm flex h-7 w-7 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+            className="om-press-sm om-page-prev flex h-7 w-7 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
@@ -89,7 +95,7 @@ export default function PageNumberPagination({
               aria-current={item === page ? 'page' : undefined}
               className={`om-press-sm h-7 min-w-[1.75rem] rounded-full px-2 text-xs tabular-nums transition-colors ${
                 item === page
-                  ? 'bg-netease-red font-medium text-white shadow-[0_4px_12px_rgb(var(--om-accent-rgb)/0.3)]'
+                  ? `${didPageChangeRef.current ? 'om-pill-select-pop ' : ''}bg-netease-red font-medium text-white shadow-[0_4px_12px_rgb(var(--om-accent-rgb)/0.3)]`
                   : 'text-white/55 hover:bg-white/[0.08] hover:text-white disabled:opacity-50'
               }`}
             >
@@ -106,7 +112,7 @@ export default function PageNumberPagination({
             disabled={disabled || page >= totalPages}
             onClick={() => onPageChange(page + 1)}
             aria-label="下一页"
-            className="om-press-sm flex h-7 w-7 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
+            className="om-press-sm om-page-next flex h-7 w-7 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>

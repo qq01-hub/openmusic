@@ -13,7 +13,7 @@ import {
   resolveTrackDurationSeconds,
 } from '../hooks/useTrackDuration';
 import { reportTrackDurationToServer } from '../lib/reportTrackDuration';
-import { applyTailFadeForTime, applyTrackLoudness, cancelAudioFade, fadeInSharedAudio, resumeSharedAudioOutput, setSharedAudioRouting } from '../lib/audioElement';
+import { applyTailFadeForTime, applyTrackLoudness, cancelAudioFade, fadeInSharedAudio, resetSharedAudioElement, resumeSharedAudioOutput, setSharedAudioRouting } from '../lib/audioElement';
 import type { QueueItem } from '../types';
 import { getAudioController } from '../lib/audioController';
 import {
@@ -90,8 +90,10 @@ import {
 } from '../lib/playbackQualityLock';
 import { waitForAudioCanPlay, waitForAudioMinimumReady } from '../lib/audioReady';
 import {
+  createPlaybackProgressWatchdog,
   createTrackRecoveryTracker,
   isSourceUnavailableRecoveryReason,
+  planStalledPlaybackRecovery,
   shouldInvalidateUrlCacheOnRecovery,
   shouldPauseForAudioUnlock,
   shouldWatchdogTriggerReload,
@@ -118,6 +120,7 @@ import {
 } from '../lib/audioTrackBinding';
 import { debugLine, debugLog } from '../lib/debugTools';
 import {
+  getDowngradedQuality,
   getLowestQuality,
   getQualityLabel,
   getUserPlaybackQuality,
@@ -281,6 +284,8 @@ let enforcingFollowerSeek = false;
 const CALIBRATION_INTERVAL_MS = 6000;
 /** 音源脱节时重试 load 的最小间隔 */
 const LOAD_WATCHDOG_INTERVAL_MS = 4000;
+/** 检测“界面走进度但本机音频停滞/无声”的轮询间隔 */
+const PROGRESS_STALL_POLL_MS = 1500;
 
 type LoadLock = {
   queueId: string | null;
@@ -311,6 +316,11 @@ interface AudioRuntime {
   readyRecoveryTimer: MutableRefObject<number | null>;
   /** 主控本机失败：仅本地重试，不触发全屋切歌 */
   scheduleLocalRecovery: (song: QueueItem, reason: string) => void;
+  recoverStalledPlayback: (
+    song: QueueItem,
+    triggerReason: 'audio_stalled' | 'progress_watchdog' | 'sync_play_stalled',
+    forcedStage?: number,
+  ) => void;
   requestSkip: (options?: {
     bypassThrottle?: boolean;
     reason?: 'manual' | 'source_error' | 'system';
@@ -448,6 +458,10 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
   const audioCacheAbortRef = useRef<AbortController | null>(null);
   const loadWaitAbortRef = useRef<AbortController | null>(null);
   const currentLoudnessRef = useRef<{ loudness?: { gain?: number; peak?: number; lra?: number }; source?: string }>({});
+  const playbackProgressWatchdogRef = useRef(createPlaybackProgressWatchdog());
+  const stallRecoveryInFlightRef = useRef<{ queueId: string } | null>(null);
+  const initAudioRef = useRef<(() => HTMLAudioElement) | null>(null);
+  const recoverStalledPlaybackRef = useRef<AudioRuntime['recoverStalledPlayback'] | null>(null);
 
   const shouldSkipForEndedTrackKey = useCallback((song: QueueItem, audio: HTMLAudioElement): boolean => {
     if (isEndedWhileServerPlaying(audio, song)) return false;
@@ -491,6 +505,12 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       if (!stillLoading && skippingRef.current) return;
       if (stillLoading && !isRestrictedAutoplayEnv()) return;
       if (stillLoading && !audio.src) return;
+
+      // 元素本身并未暂停，却被 verifyPlaybackStarted 判定未前进：属于流卡顿/解码器假死而非自动播放受限
+      if (result === 'error' && !audio.paused && !audio.ended) {
+        recoverStalledPlaybackRef.current?.(latestRoom.current, 'sync_play_stalled');
+        return;
+      }
 
       if (isAudioSessionUnlocked()) {
         controller.enqueue(async () => {
@@ -707,6 +727,187 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     }, delayMs);
   }, []);
 
+  /**
+   * 本机播放态下 audio.currentTime 停滞 / stalled / 假播时的阶梯自愈：
+   * 直链切代理 → 降一档音质并重建 <audio>（释放卡死解码器/高采样输出流）→ 本地退避恢复。
+   */
+  const recoverStalledPlayback = useCallback((
+    song: QueueItem,
+    triggerReason: 'audio_stalled' | 'progress_watchdog' | 'sync_play_stalled',
+    forcedStage?: number,
+  ) => {
+    if (isHumanCheckPending() || isSessionBootstrapLoginRequired()) return;
+    if (skippingRef.current || isRoomAudioTakenOver()) return;
+    const targetQueueId = song.queueId;
+    if (hasPendingLocalRecovery(targetQueueId) || localRecoveryTracker.isExhausted(targetQueueId)) return;
+    if (stallRecoveryInFlightRef.current?.queueId === targetQueueId) return;
+
+    const liveBefore = useRoomStore.getState().room;
+    if (!liveBefore?.current || liveBefore.current.queueId !== targetQueueId || !liveBefore.isPlaying) return;
+
+    const stage = forcedStage ?? playbackProgressWatchdogRef.current.markRecoveryTriggered(targetQueueId, Date.now());
+    const audioBefore = controller.audio;
+    const currentSrc = audioBefore.currentSrc || audioBefore.src || '';
+    const source = song.source || 'netease';
+    const isQishui = source === 'qishui';
+    const isProxied = Boolean(currentSrc && isProxiedMediaUrl(currentSrc));
+    const canProxy = Boolean(!isQishui && currentSrc && !isProxied && !isSameOriginMediaUrl(currentSrc));
+    const activeQuality = isPlaybackQualityLockedToLowest()
+      ? getLowestQuality(source)
+      : getUserPlaybackQuality(source);
+    const canDowngradeQuality = !isQishui && Boolean(activeQuality && getDowngradedQuality(source, activeQuality));
+
+    const action = planStalledPlaybackRecovery({
+      stage,
+      isProxied,
+      canProxy,
+      canDowngradeQuality,
+      isQishui,
+    });
+
+    const rawAudioTime = Number.isFinite(audioBefore.currentTime) ? audioBefore.currentTime : 0;
+    const pbState = getClientPlaybackState();
+    const roomTime = pbState && (!pbState.trackId || pbState.trackId === targetQueueId)
+      ? getPlaybackTime(pbState)
+      : Math.max(0, Number(liveBefore.currentTime) || 0);
+    const resumeAt = capSeekTime(rawAudioTime > 0.25 ? rawAudioTime : roomTime, song, audioBefore.duration);
+
+    debugLog('audio_stall_recovery', debugLine({
+      queueId: targetQueueId,
+      trigger: triggerReason,
+      stage,
+      action,
+      readyState: audioBefore.readyState,
+      networkState: audioBefore.networkState,
+      seeking: audioBefore.seeking,
+      audioTime: Number(rawAudioTime.toFixed(3)),
+      resumeAt: Number(resumeAt.toFixed(3)),
+      proxied: isProxied,
+    }));
+
+    stallRecoveryInFlightRef.current = { queueId: targetQueueId };
+
+    const applyUrlOnAudio = async (nextUrl: string, rebuildElement: boolean) => {
+      const liveCheck = useRoomStore.getState().room;
+      if (!liveCheck?.current || liveCheck.current.queueId !== targetQueueId || !liveCheck.isPlaying || isRoomAudioTakenOver()) {
+        return;
+      }
+      if (rebuildElement) {
+        resetSharedAudioElement();
+        initAudioRef.current?.();
+      }
+      await controller.exec(async () => {
+        const liveNow = useRoomStore.getState().room;
+        if (!liveNow?.current || liveNow.current.queueId !== targetQueueId || !liveNow.isPlaying || isRoomAudioTakenOver()) {
+          return;
+        }
+        const a = controller.audio;
+        suppressAutoResumeRef.current = true;
+        a.pause();
+        applyTrackLoudness(
+          currentLoudnessRef.current.loudness,
+          currentLoudnessRef.current.source,
+          liveNow.qishuiProxyPercent ?? -30,
+        );
+        a.src = nextUrl;
+        bindAudioQueueId(a, targetQueueId);
+        a.load();
+        suppressAutoResumeRef.current = false;
+        if (resumeAt > 0.25) {
+          await waitForAudioMinimumReady(a);
+          if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
+          try { seekAudioTo(a, resumeAt); } catch { /* metadata 尚未就绪 */ }
+        }
+        const liveAfter = useRoomStore.getState().room;
+        if (liveAfter?.current?.queueId === targetQueueId && liveAfter.isPlaying && !isRoomAudioTakenOver()) {
+          await a.play().catch(() => {});
+        }
+      });
+    };
+
+    void (async () => {
+      try {
+        if (action === 'switch_proxy') {
+          const proxied = toProxiedMediaUrl(currentSrc);
+          if (proxied && proxied !== currentSrc) {
+            const signedProxied = await refreshSignedApiUrl(proxied);
+            if (signedProxied) {
+              await applyUrlOnAudio(signedProxied, false);
+              return;
+            }
+          }
+        }
+
+        if (action === 'downgrade_quality') {
+          invalidateTrackUrlCache(song);
+          const fallbackUrl = await fetchServiceFallbackUrl(song, { lockGlobalLowest: false });
+          const liveNow = useRoomStore.getState().room;
+          if (!liveNow?.current || liveNow.current.queueId !== targetQueueId || !liveNow.isPlaying) return;
+          if (fallbackUrl) {
+            const routedUrl = (isProxied && !isProxiedMediaUrl(fallbackUrl) && !isSameOriginMediaUrl(fallbackUrl))
+              ? toProxiedMediaUrl(fallbackUrl)
+              : fallbackUrl;
+            const signedFallback = (await resolveSignedApiUrl(routedUrl)) || routedUrl;
+            await applyUrlOnAudio(signedFallback, true);
+            const nextLabel = useAudioStore.getState().actualQualityByTrack[trackKeyOf(song)];
+            const now = Date.now();
+            if (now - lastLocalRecoveryToastAt >= LOCAL_RECOVERY_TOAST_COOLDOWN_MS) {
+              lastLocalRecoveryToastAt = now;
+              notifyPlaybackToast(
+                nextLabel ? `当前音频流卡顿，已切至「${nextLabel}」续播` : '当前音频流卡顿，已自动切换音质续播',
+                'error',
+              );
+            }
+            return;
+          }
+        }
+
+        if (action === 'rebuild_audio') {
+          let targetUrl = currentSrc && !currentSrc.startsWith('blob:') ? currentSrc : '';
+          if (!targetUrl) {
+            const resolved = await resolveSongUrl(song, { refresh: true }).catch(() => null);
+            targetUrl = resolved?.url || '';
+          }
+          const liveNow = useRoomStore.getState().room;
+          if (!liveNow?.current || liveNow.current.queueId !== targetQueueId || !liveNow.isPlaying) return;
+          if (targetUrl) {
+            const signed = (await refreshSignedApiUrl(targetUrl)) || targetUrl;
+            await applyUrlOnAudio(signed, true);
+            return;
+          }
+        }
+
+        if (action === 'reload_same') {
+          await controller.exec(async () => {
+            if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
+            await reloadAudioWithFreshSign(controller.audio, targetQueueId);
+          });
+          return;
+        }
+
+        const liveFallback = useRoomStore.getState().room;
+        if (!liveFallback?.current || liveFallback.current.queueId !== targetQueueId || !liveFallback.isPlaying) return;
+        resetSharedAudioElement();
+        initAudioRef.current?.();
+        scheduleLocalRecovery(song, isQishui ? 'qishui_playback_failed' : 'playback_stalled');
+      } catch (error) {
+        if (isAuthPlaybackError(error) || isSessionBootstrapLoginRequired()) {
+          controller.audio.pause();
+          return;
+        }
+        const liveErr = useRoomStore.getState().room;
+        if (liveErr?.current?.queueId === targetQueueId && liveErr.isPlaying) {
+          scheduleLocalRecovery(song, isQishui ? 'qishui_playback_failed' : 'playback_stalled');
+        }
+      } finally {
+        if (stallRecoveryInFlightRef.current?.queueId === targetQueueId) {
+          stallRecoveryInFlightRef.current = null;
+        }
+      }
+    })();
+  }, [controller, scheduleLocalRecovery]);
+  recoverStalledPlaybackRef.current = recoverStalledPlayback;
+
   const requestSkip = useCallback((options: {
     bypassThrottle?: boolean;
     reason?: 'manual' | 'source_error' | 'system';
@@ -795,6 +996,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       stallRetryTimer,
       readyRecoveryTimer,
       scheduleLocalRecovery,
+      recoverStalledPlayback,
       requestSkip,
       finishSong,
       playAudio,
@@ -1100,54 +1302,11 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           runtime.stallRetryTimer.current = null;
           if (audio.paused || audio.ended) return;
           if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
-          if (runtime.tempRetries.current >= MAX_TEMP_PLAYBACK_RETRIES) return;
-
-          runtime.tempRetries.current += 1;
-          controller.enqueue(async () => {
-            const latestRoom = useRoomStore.getState().room;
-            const current = latestRoom?.current;
-            if (!current || current.queueId !== targetQueueId) return;
-            const currentSrc = controller.audio.currentSrc || controller.audio.src;
-            const canProxy = current.source !== 'qishui'
-              && currentSrc
-              && !isProxiedMediaUrl(currentSrc);
-
-            // 直链连续 stalled 时切到同源代理，避免 CDN Range 请求在浏览器侧永久挂起。
-            if (canProxy) {
-              const proxied = toProxiedMediaUrl(currentSrc);
-              if (proxied !== currentSrc) {
-                const signedProxied = await resolveSignedApiUrl(proxied).catch(() => null);
-                if (!signedProxied || useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
-                const resumeAt = Number.isFinite(controller.audio.currentTime)
-                  ? controller.audio.currentTime
-                  : 0;
-                runtime.suppressAutoResumeRef.current = true;
-                controller.audio.pause();
-                controller.audio.src = signedProxied;
-                bindAudioQueueId(controller.audio, targetQueueId);
-                controller.audio.load();
-                runtime.suppressAutoResumeRef.current = false;
-                debugLog('audio_proxy_fallback', debugLine({
-                  queueId: targetQueueId,
-                  retryCount: runtime.tempRetries.current,
-                  fromProxied: false,
-                }));
-                if (resumeAt > 0) {
-                  await waitForAudioMinimumReady(controller.audio);
-                  if (useRoomStore.getState().room?.current?.queueId !== targetQueueId) return;
-                  try { seekAudioTo(controller.audio, resumeAt); } catch { /* metadata 尚未就绪 */ }
-                }
-                const liveAfter = useRoomStore.getState().room;
-                if (liveAfter?.current?.queueId === targetQueueId && liveAfter.isPlaying && !isRoomAudioTakenOver()) {
-                  await controller.audio.play().catch(() => {});
-                }
-                return;
-              }
-            }
-
-            await reloadAudioWithFreshSign(controller.audio, targetQueueId);
-          });
-        }, isProxiedMediaUrl(audio.currentSrc || audio.src) ? 6000 : 2500);
+          const latestRoom = useRoomStore.getState().room;
+          const current = latestRoom?.current;
+          if (!current || current.queueId !== targetQueueId || !latestRoom.isPlaying) return;
+          runtime.recoverStalledPlayback(current, 'audio_stalled');
+        }, isProxiedMediaUrl(audio.currentSrc || audio.src) ? 5000 : 2500);
       });
 
       audio.addEventListener('playing', () => {
@@ -1244,7 +1403,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     }
 
     return audio;
-  }, [controller, scheduleLocalRecovery, requestSkip, finishSong, playAudio, applyPlaybackResult, recoverReadyAudio]);
+  }, [controller, scheduleLocalRecovery, recoverStalledPlayback, requestSkip, finishSong, playAudio, applyPlaybackResult, recoverReadyAudio]);
+  initAudioRef.current = initAudio;
 
   const retryPlayback = useCallback(async (fromUserGesture = false) => {
     const liveRoom = useRoomStore.getState().room;
@@ -1268,6 +1428,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       setNeedsAudioUnlock(false);
       clearLocalRecoveryTimer(liveRoom.current.queueId);
       localRecoveryTracker.reset(liveRoom.current.queueId);
+      playbackProgressWatchdogRef.current.reset(liveRoom.current.queueId);
+      stallRecoveryInFlightRef.current = null;
       tryFlushPendingSnapshot();
       if (isAudioBoundToQueue(controller.audio, liveRoom.current.queueId)) {
         playInUserGesture(controller.audio);
@@ -1302,6 +1464,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       loadWaitAbortRef.current = null;
       clearLocalRecoveryTimer();
       localRecoveryTracker.reset();
+      playbackProgressWatchdogRef.current.reset();
+      stallRecoveryInFlightRef.current = null;
       loadGeneration.current += 1;
       loadLockRef.current = EMPTY_LOAD_LOCK;
       suppressAutoResumeRef.current = false;
@@ -1334,6 +1498,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       loadWaitAbortRef.current = null;
       clearLocalRecoveryTimer();
       localRecoveryTracker.reset(current.queueId);
+      playbackProgressWatchdogRef.current.reset(current.queueId);
+      stallRecoveryInFlightRef.current = null;
     }
 
     if (prevQueueIdRef.current && prevQueueIdRef.current !== current.queueId) {
@@ -1347,6 +1513,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       endedTrackKey.current = null;
       clearLocalRecoveryTimer();
       localRecoveryTracker.reset();
+      playbackProgressWatchdogRef.current.reset();
+      stallRecoveryInFlightRef.current = null;
       enqueuePause();
       // 取链期间不要让旧曲继续占用 audio；新曲加载失败时也应保持明确静音状态。
       controller.enqueue(() => {
@@ -2039,6 +2207,41 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     return createWorkerInterval(runLoadWatchdog, LOAD_WATCHDOG_INTERVAL_MS);
   }, [controller]);
 
+  // 播放停滞看门狗：捕获持续 waiting / 漏发 stalled / 192kHz 解码器假死导致的“进度走但本机无声”
+  useEffect(() => {
+    const checkProgressStall = () => {
+      if (isHumanCheckPending() || isSessionBootstrapLoginRequired()) return;
+      const liveRoom = useRoomStore.getState().room;
+      const current = liveRoom?.current ?? null;
+      const audio = controller.audio;
+      const audioStore = useAudioStore.getState();
+      const queueId = current?.queueId ?? null;
+      const observation = playbackProgressWatchdogRef.current.observe({
+        nowMs: Date.now(),
+        queueId,
+        roomPlaying: Boolean(liveRoom?.isPlaying),
+        audioBound: Boolean(queueId && isAudioBoundToQueue(audio, queueId)),
+        audioPaused: audio.paused,
+        audioEnded: audio.ended,
+        hasAudioError: Boolean(audio.error),
+        audioSeeking: audio.seeking,
+        audioCurrentTime: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+        trackLoading: audioStore.trackLoading,
+        skipping: skippingRef.current,
+        roomTakenOver: isRoomAudioTakenOver(),
+        needsAudioUnlock: audioStore.needsAudioUnlock,
+        controllerRunning: controller.isRunning || Boolean(queueId && stallRecoveryInFlightRef.current?.queueId === queueId),
+        hasPendingRecovery: Boolean(queueId && hasPendingLocalRecovery(queueId)),
+        recoveryExhausted: Boolean(queueId && localRecoveryTracker.isExhausted(queueId)),
+        documentHidden: document.hidden,
+      });
+      if (!observation.stalled || !current) return;
+      recoverStalledPlayback(current, 'progress_watchdog', observation.stage);
+    };
+
+    return createWorkerInterval(checkProgressStall, PROGRESS_STALL_POLL_MS);
+  }, [controller, recoverStalledPlayback]);
+
   // 服务端 PlaybackState（150ms 防抖后）→ 统一同步
   useEffect(() => {
     if (trackLoading) return;
@@ -2225,12 +2428,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         intentionalLocalPauseTimerRef.current = null;
         intentionalLocalPauseRef.current = false;
       }, 250);
-      if (intentionalLocalPauseTimerRef.current != null) {
-      window.clearTimeout(intentionalLocalPauseTimerRef.current);
-      intentionalLocalPauseTimerRef.current = null;
-    }
-    intentionalLocalPauseRef.current = false;
-    if (live?.current) {
+      if (live?.current) {
         const pos = Number.isFinite(audio.currentTime) && audio.currentTime > 0
           ? audio.currentTime
           : (live.currentTime || 0);
@@ -2417,6 +2615,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         clearLocalRecoveryTimer();
         activeAudioRuntime = null;
       }
+      playbackProgressWatchdogRef.current.reset();
+      stallRecoveryInFlightRef.current = null;
     };
   }, []);
 

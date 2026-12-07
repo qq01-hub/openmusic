@@ -658,7 +658,7 @@ export default function AccountAccess({
               <p className="mt-1 text-xs text-netease-muted">{account ? '管理登录方式与账户安全' : '你的音乐，你们的此刻'}</p>
             </div>
           </div>
-          {!required && <button type="button" onClick={close} className="account-icon-button rounded-xl p-1.5 text-netease-muted transition" aria-label="关闭">
+          {!required && <button type="button" onClick={close} className="account-icon-button om-modal-close rounded-xl p-1.5 text-netease-muted" aria-label="关闭">
             <X className="h-5 w-5" />
           </button>}
         </div>
@@ -743,7 +743,7 @@ export default function AccountAccess({
               <label className="block"><span className="mb-2 block pl-1 text-xs font-medium text-netease-muted">邮箱验证码</span><span className="flex gap-2"><input inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9]{6}" disabled={submitting} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} className="home-modal-input min-w-0 flex-1 rounded-xl border border-white/10 bg-white/[0.045] px-4 py-3.5 text-sm tracking-[0.2em] text-white outline-none transition focus:border-white/28" placeholder="6 位验证码" /><button type="button" disabled={submitting || codeCooldown > 0} onClick={() => void sendCode()} className="rounded-xl border border-white/10 bg-white/[0.07] px-4 text-xs font-medium text-white disabled:opacity-45">{codeCooldown > 0 ? `${codeCooldown}s` : '发送验证码'}</button></span></label>
             ) : null}
             {providers.turnstile?.enabled && <HumanVerification key={`${view}:${challengeAttempt}`} siteKey={providers.turnstile.siteKey} onToken={setTurnstileToken} />}
-            {error && <p role="alert" className="rounded-2xl border border-amber-300/15 bg-amber-300/[0.07] px-4 py-3 text-sm text-amber-100">{error}</p>}
+            {error && <p key={error} role="alert" className="om-micro-shake rounded-2xl border border-amber-300/15 bg-amber-300/[0.07] px-4 py-3 text-sm text-amber-100">{error}</p>}
             <button type="submit" disabled={submitting} className="account-primary-button flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-semibold text-white transition disabled:opacity-50">{submitting && <Loader2 className="h-4 w-4 animate-spin" />}{view === 'email-reset' ? '重置密码' : view === 'email-bind' ? '绑定邮箱与密码' : view === 'email-register' ? '创建并登录' : '登录'}</button>
             {view === 'email-login' && <button type="button" disabled={submitting} onClick={() => switchEmailView('email-reset')} className="w-full py-2 text-sm text-netease-muted transition hover:text-white disabled:opacity-50">忘记密码？</button>}
             {view !== 'email-bind' && <button type="button" disabled={submitting} onClick={() => switchEmailView(view === 'email-login' ? 'email-register' : 'email-login')} className="w-full py-2 text-sm text-netease-muted transition hover:text-white disabled:opacity-50">{view === 'email-reset' ? '返回邮箱登录' : view === 'email-register' ? '已有账户？返回登录' : '没有账户？使用邮箱注册'}</button>}
@@ -817,7 +817,7 @@ export default function AccountAccess({
                 );
               })}
             </div>
-            {error && <p className="mt-4 rounded-2xl border border-amber-300/15 bg-amber-300/[0.07] px-4 py-3 text-sm text-amber-100">{error}</p>}
+            {error && <p key={error} className="om-micro-shake mt-4 rounded-2xl border border-amber-300/15 bg-amber-300/[0.07] px-4 py-3 text-sm text-amber-100">{error}</p>}
             <button type="button" disabled={submitting} onClick={() => void logout()} className="account-logout-button mt-6 flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-sm transition"><LogOut className="h-4 w-4" />退出账户</button>
             <div className="mt-6 flex items-start justify-between gap-4 border-t border-white/10 pt-5">
               <div>
@@ -851,7 +851,7 @@ export default function AccountAccess({
               输入“注销账户”确认
               <input required pattern="注销账户" maxLength={4} autoComplete="off" value={deletionConfirmation} onChange={event => setDeletionConfirmation(event.target.value)} disabled={submitting} className="mt-2 w-full rounded-xl border border-white/15 bg-black/20 px-3 py-3 text-white outline-none focus:border-red-300/70" />
             </label>
-            {error && <p role="alert" className="text-sm leading-6 text-amber-200">{error}</p>}
+            {error && <p key={error} role="alert" className="om-micro-shake text-sm leading-6 text-amber-200">{error}</p>}
             <div className="flex flex-wrap justify-end gap-3 border-t border-white/10 pt-5">
               <button type="button" disabled={submitting} onClick={() => { setError(''); setView('manage'); }} className="rounded-xl border border-white/15 px-4 py-3 text-sm text-white/80 disabled:opacity-50">返回账户页</button>
               <button type="submit" disabled={submitting || accountDataLoading || accountRooms.length > 0 || deletionConfirmation !== '注销账户'} className="flex items-center justify-center gap-2 rounded-xl bg-red-700 px-4 py-3 text-sm font-medium text-white transition hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50">

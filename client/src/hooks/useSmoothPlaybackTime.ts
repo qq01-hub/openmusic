@@ -14,6 +14,7 @@ import type { Song, QueueItem } from '../types';
 type TimeCapSong = Pick<Song, 'duration' | 'id' | 'source'> & Partial<Pick<QueueItem, 'queueId'>>;
 
 const HIDDEN_TICK_MS = 250;
+const VISIBLE_TICK_MIN_MS = 45;
 
 let rafId = 0;
 let hiddenTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -21,6 +22,7 @@ let unsubscribeVisibility: (() => void) | null = null;
 let loopSubscribers = 0;
 let lastTrackKey = '';
 let lastPublishedTime = 0;
+let lastTickAt = 0;
 
 function publishSmoothPlaybackTime(time: number, force = false) {
   if (!force && Math.abs(time - lastPublishedTime) < 0.05) return;
@@ -127,7 +129,7 @@ function scheduleNextTick() {
   rafId = requestAnimationFrame(tick);
 }
 
-function tick() {
+function tick(now?: number) {
   rafId = 0;
   hiddenTimerId = null;
   if (loopSubscribers <= 0) {
@@ -135,8 +137,12 @@ function tick() {
     return;
   }
 
-  const { room } = useRoomStore.getState();
-  publishAudioTimeForSong(room?.current ?? null);
+  const ts = typeof now === 'number' ? now : performance.now();
+  if (ts - lastTickAt >= VISIBLE_TICK_MIN_MS) {
+    lastTickAt = ts;
+    const { room } = useRoomStore.getState();
+    publishAudioTimeForSong(room?.current ?? null);
+  }
   scheduleNextTick();
 }
 

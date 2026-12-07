@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, Sparkles } from 'lucide-react';
+import { Loader2, Play, Sparkles } from 'lucide-react';
 import type { PlaylistSearchItem } from '../api/music/playlist';
 import {
   CURATED_COUNT,
@@ -49,7 +49,7 @@ const PlaylistCover = memo(function PlaylistCover({
           loading={compact ? 'lazy' : 'eager'}
           decoding="async"
           referrerPolicy="no-referrer"
-          className="h-full w-full object-cover"
+          className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.06]"
           onError={(event) => {
             event.currentTarget.style.display = 'none';
             const fallback = event.currentTarget.nextElementSibling;
@@ -62,6 +62,14 @@ const PlaylistCover = memo(function PlaylistCover({
       >
         ♪
       </div>
+      {!isLoading && !compact && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-1.5 right-1.5 flex h-7 w-7 translate-y-1 items-center justify-center rounded-full bg-black/62 text-white opacity-0 shadow-md transition-[opacity,transform] duration-200 group-hover:translate-y-0 group-hover:opacity-100"
+        >
+          <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+        </span>
+      )}
       {isLoading && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/50">
           <Loader2 className={`animate-spin text-white ${compact ? 'h-3.5 w-3.5' : 'h-4 w-4'}`} />
@@ -127,7 +135,7 @@ const PlaylistCard = memo(function PlaylistCard({
       type="button"
       disabled={disabled}
       onClick={() => onSelect(playlist)}
-      className={`modal-card-grid-item group flex flex-col transition-colors disabled:opacity-60 ${
+      className={`modal-card-grid-item om-press-sm group flex flex-col transition-colors disabled:opacity-60 ${
         compact
           ? 'w-20 flex-shrink-0 items-center text-center'
           : immersive

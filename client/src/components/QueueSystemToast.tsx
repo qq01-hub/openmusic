@@ -74,16 +74,20 @@ export default function QueueSystemToast() {
           </p>
         </div>
       ) : showOperation ? (
-        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-3">
+        <div
+          className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center px-3"
+        >
           <p
             key={seq}
-            className={`om-glass-popover inline-flex max-w-full items-center gap-1.5 truncate rounded-full border px-3 py-1 text-center text-[11px] leading-4 text-white/90 transition-opacity duration-300 motion-reduce:transition-none ${
-              phase === 'exit' ? 'opacity-0' : 'opacity-100 motion-safe:animate-fade-in'
+            className={`om-glass-popover inline-flex max-w-full items-center gap-1.5 truncate rounded-full border px-3 py-1 text-center text-[11px] leading-4 text-white/90 ${
+              phase === 'exit' ? 'om-toast-exit' : ''
             }`}
             role="status"
             aria-live="polite"
           >
-            <ToneIcon tone={tone} />
+            <span className="om-check-morph-in flex-shrink-0">
+              <ToneIcon tone={tone} />
+            </span>
             <span className="truncate">{text}</span>
           </p>
         </div>

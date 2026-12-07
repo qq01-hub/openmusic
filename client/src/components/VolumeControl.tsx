@@ -34,9 +34,16 @@ export default function VolumeControl({
   const smoothTransition = useAudioStore((s) => s.smoothTransition);
   const setSmoothTransition = useAudioStore((s) => s.setSmoothTransition);
   const [expanded, setExpanded] = useState(false);
+  const [wheelHudVisible, setWheelHudVisible] = useState(false);
+  const [muteShakeSeq, setMuteShakeSeq] = useState(0);
+  const [smoothPopSeq, setSmoothPopSeq] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
+  const expandedRef = useRef(false);
+  const wheelHudTimerRef = useRef<number | null>(null);
+  expandedRef.current = expanded;
 
   const toggleMute = () => {
+    setMuteShakeSeq((s) => s + 1);
     if (volume > 0) {
       try { localStorage.setItem(MUTE_PREV_VOLUME_KEY, String(volume)); } catch {}
       setVolume(0);
@@ -46,6 +53,10 @@ export default function VolumeControl({
       setVolume(Math.max(0.05, prev));
     }
   };
+
+  useEffect(() => () => {
+    if (wheelHudTimerRef.current !== null) window.clearTimeout(wheelHudTimerRef.current);
+  }, []);
 
   useEffect(() => {
     applyAllAudioVolume(volume);
@@ -60,6 +71,14 @@ export default function VolumeControl({
       event.stopPropagation();
       const audio = useAudioStore.getState();
       audio.setVolume(Math.min(100, Math.max(0, Math.round(audio.volume * 100) + (event.deltaY < 0 ? 1 : -1))) / 100);
+      if (compact && !expandedRef.current) {
+        setWheelHudVisible(true);
+        if (wheelHudTimerRef.current !== null) window.clearTimeout(wheelHudTimerRef.current);
+        wheelHudTimerRef.current = window.setTimeout(() => {
+          wheelHudTimerRef.current = null;
+          setWheelHudVisible(false);
+        }, 900);
+      }
     };
     root.addEventListener('wheel', onWheel, { passive: false });
     return () => root.removeEventListener('wheel', onWheel);
@@ -101,27 +120,44 @@ export default function VolumeControl({
   if (compact) {
     return (
       <div ref={rootRef} className={`relative z-30 flex shrink-0 items-center ${className}`}>
-        <Tooltip content={`音量 ${pct}（滚轮调节，双击静音）`}>
+        <Tooltip content={`音量 ${pct} · 双击静音`} disabled={expanded || wheelHudVisible}>
           <button
             type="button"
-            onClick={() => setExpanded((v) => !v)}
+            onClick={() => {
+              setWheelHudVisible(false);
+              setExpanded((v) => !v);
+            }}
             onDoubleClick={(e) => { e.preventDefault(); toggleMute(); }}
             className={`om-press flex items-center justify-center rounded-full hover:bg-white/[0.09] ${buttonClassName}`}
             aria-label="音量"
             aria-expanded={expanded}
           >
-            <Icon className={iconClassName} />
+            <span key={muteShakeSeq} className={muteShakeSeq > 0 ? 'om-mute-shake' : 'inline-flex items-center justify-center'}>
+              <Icon className={iconClassName} />
+            </span>
           </button>
         </Tooltip>
+        {wheelHudVisible && !expanded && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="om-volume-hud om-glass-popover z-[60] whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium tabular-nums text-white/95 shadow-xl"
+          >
+            {pct}
+          </div>
+        )}
         {expanded && (
           <div className="om-glass-popover pointer-events-auto absolute bottom-full left-1/2 z-[60] mb-2.5 flex w-14 -translate-x-1/2 flex-col items-center rounded-2xl border px-2.5 py-3 shadow-2xl">
             <span className="mb-2 w-full whitespace-nowrap text-center text-xs tabular-nums text-white/80">{pct}</span>
             {slider}
             <div className="mt-2.5 flex w-full justify-center border-t border-white/10 pt-2">
-              <Tooltip content={smoothTransition ? '平滑切歌已开启（淡入淡出）' : '平滑切歌已关闭（点击开启淡入淡出）'}>
+              <Tooltip content={smoothTransition ? '平滑切歌：开' : '平滑切歌：关'}>
                 <button
                   type="button"
-                  onClick={() => setSmoothTransition(!smoothTransition)}
+                  onClick={() => {
+                    setSmoothPopSeq((s) => s + 1);
+                    setSmoothTransition(!smoothTransition);
+                  }}
                   aria-label="平滑切歌淡入淡出"
                   aria-pressed={smoothTransition}
                   className={`om-press inline-flex h-7 w-7 items-center justify-center rounded-full ${
@@ -130,7 +166,9 @@ export default function VolumeControl({
                       : 'text-netease-muted hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  <AudioLines className="h-3.5 w-3.5" />
+                  <span key={smoothPopSeq} className={smoothPopSeq > 0 ? 'om-play-icon-pop' : 'inline-flex items-center justify-center'}>
+                    <AudioLines className="h-3.5 w-3.5" />
+                  </span>
                 </button>
               </Tooltip>
             </div>

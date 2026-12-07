@@ -97,3 +97,4 @@ desktop-build.local.json
 
 electron/desktop-runtime-config.json
 
+.alma-snapshots

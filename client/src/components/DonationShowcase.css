@@ -1,0 +1,842 @@
+/* OpenMusic 赞赏星幕剧场（极简大气编辑式双栏 + 3D 悬浮翻面晶卡 + 致谢星墙） */
+
+.om-donate-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  isolation: isolate;
+  overflow: hidden;
+  background: #05060a;
+  color: #f4f4f5;
+  outline: none;
+  opacity: 0;
+  animation: om-donate-stage-in 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.om-donate-stage[data-leaving='true'] {
+  animation: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 300ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.om-donate-stage__canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.om-donate-stage__vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 88% 72% at 50% 42%, transparent 38%, rgba(4, 5, 10, 0.68) 100%),
+    linear-gradient(180deg, rgba(5, 6, 10, 0.48) 0%, transparent 18%, transparent 82%, rgba(5, 6, 10, 0.72) 100%);
+}
+
+.om-donate-stage__scroll {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 顶部悬浮导航栏 */
+.om-donate-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  border-bottom: 1px solid transparent;
+  transition:
+    background-color 240ms ease,
+    border-color 240ms ease,
+    backdrop-filter 240ms ease;
+}
+
+.om-donate-topbar[data-scrolled='true'] {
+  background: rgba(7, 8, 13, 0.78);
+  border-bottom-color: rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(22px) saturate(1.42);
+  -webkit-backdrop-filter: blur(22px) saturate(1.42);
+}
+
+.om-donate-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: rgba(244, 244, 246, 0.92);
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.om-donate-back-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.om-donate-back-btn:active {
+  transform: scale(0.97);
+}
+
+.om-donate-back-btn svg {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.om-donate-back-btn:hover svg {
+  transform: translateX(-3px);
+}
+
+.om-donate-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: rgba(244, 244, 246, 0.72);
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    color 200ms ease,
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.om-donate-close-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+  transform: rotate(90deg);
+}
+
+/* 编排式错峰入场 */
+.om-donate-reveal {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+  animation: om-donate-reveal-up 700ms cubic-bezier(0.16, 1, 0.3, 1) var(--reveal-delay, 0ms) forwards;
+}
+
+.om-donate-stage[data-leaving='true'] .om-donate-reveal {
+  animation: none;
+  opacity: 0;
+  transform: translate3d(0, -10px, 0);
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+/* 左侧叙事区 */
+.om-donate-hero-title {
+  font-size: clamp(2.05rem, 4.1vw, 3.35rem);
+  font-weight: 800;
+  line-height: 1.14;
+  letter-spacing: -0.028em;
+  text-shadow: 0 10px 36px rgba(0, 0, 0, 0.45);
+}
+
+.om-donate-hero-gradient {
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  transition: filter 420ms ease;
+}
+
+.om-donate-stage[data-channel='wechat'] .om-donate-hero-gradient {
+  background-image: linear-gradient(96deg, #ff708d 0%, #fda4af 28%, #fde68a 52%, #6ee7b7 78%, #ff708d 100%);
+  filter: drop-shadow(0 0 22px rgba(255, 112, 141, 0.24));
+}
+
+.om-donate-stage[data-channel='alipay'] .om-donate-hero-gradient {
+  background-image: linear-gradient(96deg, #7dd3fc 0%, #a5b4fc 30%, #f5d0fe 54%, #38bdf8 78%, #7dd3fc 100%);
+  filter: drop-shadow(0 0 22px rgba(56, 189, 248, 0.26));
+}
+
+/* 互动星光共鸣按钮 */
+.om-donate-echo-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 42px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: linear-gradient(135deg, rgba(255, 92, 128, 0.2), rgba(168, 85, 247, 0.16));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: #fff5f7;
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow:
+    0 10px 28px rgba(255, 77, 109, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition:
+    transform 220ms cubic-bezier(0.34, 1.4, 0.64, 1),
+    box-shadow 260ms ease,
+    border-color 220ms ease;
+}
+
+.om-donate-echo-btn:hover {
+  transform: translateY(-1px) scale(1.015);
+  border-color: rgba(255, 196, 214, 0.42);
+  box-shadow:
+    0 14px 34px rgba(255, 77, 109, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.om-donate-echo-btn:active {
+  transform: scale(0.96);
+}
+
+.om-donate-stage[data-channel='alipay'] .om-donate-echo-btn {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(129, 140, 248, 0.18));
+  box-shadow:
+    0 10px 28px rgba(56, 189, 248, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+/* 渠道滑块切换胶囊（微信 / 支付宝） */
+.om-donate-switcher {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(100%, 300px);
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(14, 15, 22, 0.62);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.om-donate-switcher__thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: linear-gradient(135deg, rgba(52, 211, 153, 0.26), rgba(255, 107, 139, 0.18));
+  box-shadow:
+    0 6px 18px rgba(16, 185, 129, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition:
+    transform 420ms cubic-bezier(0.34, 1.32, 0.64, 1),
+    background 360ms ease,
+    box-shadow 360ms ease;
+  pointer-events: none;
+}
+
+.om-donate-switcher[data-channel='alipay'] .om-donate-switcher__thumb {
+  transform: translateX(100%);
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(129, 140, 248, 0.22));
+  box-shadow:
+    0 6px 18px rgba(56, 189, 248, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.om-donate-switcher__btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: rgba(244, 244, 246, 0.56);
+  transition: color 220ms ease;
+}
+
+.om-donate-switcher__btn[aria-selected='true'] {
+  color: #ffffff;
+}
+
+/* 3D 舞台容器：柔和氛围光晕 + 3D 悬浮翻面赞赏卡 */
+.om-donate-card-stage {
+  position: relative;
+  width: min(100%, 352px);
+  margin: 0 auto;
+  perspective: 1180px;
+}
+
+/* 卡片背后的柔和漫射氛围光晕（纯径向渐变合成，避免每帧高斯模糊重绘） */
+.om-donate-card-aura {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 460px;
+  height: 460px;
+  max-width: 100vw;
+  max-height: 100vw;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(
+    circle,
+    rgba(52, 211, 153, 0.2) 0%,
+    rgba(255, 107, 139, 0.11) 34%,
+    rgba(255, 107, 139, 0.03) 58%,
+    transparent 74%
+  );
+  will-change: transform, opacity;
+  transition: background 560ms ease;
+  animation: om-donate-aura-breathe 6.2s ease-in-out infinite;
+}
+
+.om-donate-stage[data-channel='alipay'] .om-donate-card-aura {
+  background: radial-gradient(
+    circle,
+    rgba(56, 189, 248, 0.22) 0%,
+    rgba(129, 140, 248, 0.12) 34%,
+    rgba(129, 140, 248, 0.035) 58%,
+    transparent 74%
+  );
+}
+
+/* 3D 弹簧倾斜包裹层 */
+.om-donate-tilt {
+  position: relative;
+  z-index: 2;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  will-change: transform;
+}
+
+/* 3D 翻面容器（微信正面 ↔ 支付宝背面） */
+.om-donate-flipper {
+  position: relative;
+  width: 100%;
+  min-height: 404px;
+  transform-style: preserve-3d;
+  transition: transform 720ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.om-donate-flipper[data-flipped='true'] {
+  transform: rotateY(180deg);
+}
+
+.om-donate-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 30px;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform-style: preserve-3d;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow:
+    0 30px 76px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(28px) saturate(1.52);
+  -webkit-backdrop-filter: blur(28px) saturate(1.52);
+}
+
+.om-donate-face::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 18%;
+  right: 18%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.62), transparent);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.om-donate-card-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.055);
+  color: rgba(255, 255, 255, 0.72);
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, transform 180ms ease;
+}
+
+.om-donate-card-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.om-donate-card-icon-btn:active {
+  transform: scale(0.95);
+}
+
+.om-donate-face--wechat {
+  background:
+    radial-gradient(120% 80% at 14% 0%, rgba(52, 211, 153, 0.18), transparent 56%),
+    radial-gradient(100% 70% at 92% 100%, rgba(255, 92, 128, 0.16), transparent 58%),
+    linear-gradient(162deg, rgba(28, 30, 38, 0.78) 0%, rgba(13, 15, 22, 0.84) 100%);
+}
+
+.om-donate-face--alipay {
+  transform: rotateY(180deg);
+  background:
+    radial-gradient(120% 80% at 14% 0%, rgba(56, 189, 248, 0.2), transparent 56%),
+    radial-gradient(100% 70% at 92% 100%, rgba(129, 140, 248, 0.18), transparent 58%),
+    linear-gradient(162deg, rgba(24, 28, 42, 0.8) 0%, rgba(12, 14, 24, 0.86) 100%);
+}
+
+/* 平面光学特效裁切层（与 preserve-3d 解耦，杜绝扫光在窄屏撑宽横向滚动区域） */
+.om-donate-face__fx {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* 卡片外框全息棱镜光泽（仅作用在卡片底座，绝不遮挡二维码黑白对比度） */
+.om-donate-face__foil {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: calc(0.14 + var(--glare-o, 0) * 0.22);
+  background: linear-gradient(
+    125deg,
+    transparent 12%,
+    rgba(255, 130, 175, 0.32) 32%,
+    rgba(125, 249, 210, 0.34) 48%,
+    rgba(147, 197, 253, 0.34) 64%,
+    transparent 84%
+  );
+  background-size: 260% 260%;
+  background-position: calc(50% + var(--tilt-y, 0deg) * 3) calc(50% + var(--tilt-x, 0deg) * 3);
+  mix-blend-mode: screen;
+  transition: opacity 280ms ease;
+}
+
+.om-donate-face__glare {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--glare-o, 0);
+  background: radial-gradient(
+    280px circle at var(--glare-x, 50%) var(--glare-y, 30%),
+    rgba(255, 255, 255, 0.2),
+    rgba(255, 255, 255, 0.05) 38%,
+    transparent 70%
+  );
+  transition: opacity 260ms ease;
+}
+
+/* 共鸣脉冲扫光（空闲隐藏，仅触发扫光时挂载动画） */
+.om-donate-face__sweep {
+  display: none;
+  position: absolute;
+  inset: -20%;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 34%,
+    rgba(255, 255, 255, 0.36) 50%,
+    transparent 66%
+  );
+  transform: translate3d(-110%, 0, 0);
+}
+
+.om-donate-face[data-pulse='true'] .om-donate-face__sweep {
+  display: block;
+  animation: om-donate-card-sweep 860ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* 悬浮纯白二维码舞台（抬升 Z 轴 + 四角取景光框，确保 100% 清晰扫码） */
+.om-donate-qr-wrap {
+  position: relative;
+  z-index: 4;
+  margin: 12px auto;
+  padding: 12px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  transform: translateZ(24px);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.38);
+}
+
+.om-donate-qr-plate {
+  position: relative;
+  width: 224px;
+  height: 224px;
+  padding: 10px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+
+.om-donate-qr-plate img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+/* 四角光学取景器角标（位于白底外缘，不遮挡任何码点） */
+.om-donate-qr-corner {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  opacity: 0.78;
+  animation: om-donate-corner-breathe 3.2s ease-in-out infinite;
+}
+
+.om-donate-face[aria-hidden='true'] .om-donate-qr-corner {
+  animation: none;
+}
+
+.om-donate-qr-corner--tl {
+  top: 5px;
+  left: 5px;
+  border-top: 2px solid currentColor;
+  border-left: 2px solid currentColor;
+  border-top-left-radius: 7px;
+}
+
+.om-donate-qr-corner--tr {
+  top: 5px;
+  right: 5px;
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  border-top-right-radius: 7px;
+}
+
+.om-donate-qr-corner--bl {
+  bottom: 5px;
+  left: 5px;
+  border-bottom: 2px solid currentColor;
+  border-left: 2px solid currentColor;
+  border-bottom-left-radius: 7px;
+}
+
+.om-donate-qr-corner--br {
+  bottom: 5px;
+  right: 5px;
+  border-bottom: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  border-bottom-right-radius: 7px;
+}
+
+/* 卡片底部轻交互栏 */
+.om-donate-card-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(244, 244, 246, 0.82);
+  font-size: 12px;
+  font-weight: 500;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    transform 180ms ease;
+}
+
+.om-donate-card-action:hover {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.om-donate-card-action:active {
+  transform: scale(0.96);
+}
+
+/* 分割星光线 */
+.om-donate-divider {
+  position: relative;
+  height: 1px;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 128, 158, 0.28) 28%,
+    rgba(255, 240, 246, 0.55) 50%,
+    rgba(129, 140, 248, 0.28) 72%,
+    transparent 100%
+  );
+}
+
+.om-donate-divider::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: #fff1f5;
+  box-shadow: 0 0 14px rgba(255, 120, 152, 0.9);
+}
+
+/* 致谢星墙：星轨漫游 Marquee + 聚光卡片 */
+.om-donate-marquee-wrap {
+  position: relative;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 7%, #000 93%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 7%, #000 93%, transparent 100%);
+}
+
+.om-donate-marquee-track {
+  display: flex;
+  width: max-content;
+  gap: 12px;
+  will-change: transform;
+  animation: om-donate-marquee-left var(--marquee-dur, 36s) linear infinite;
+}
+
+.om-donate-marquee-track--reverse {
+  animation-name: om-donate-marquee-right;
+}
+
+.om-donate-marquee-wrap:hover .om-donate-marquee-track {
+  animation-play-state: paused;
+}
+
+.om-donate-star-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 15px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transition:
+    border-color 220ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 220ms ease;
+}
+
+.om-donate-star-chip:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 168, 194, 0.34);
+  background: linear-gradient(155deg, rgba(255, 130, 166, 0.14), rgba(255, 255, 255, 0.04));
+}
+
+.om-donate-supporter-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.02));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    box-shadow 240ms ease;
+}
+
+.om-donate-supporter-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 168, 194, 0.3);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* 空态星环卡片 */
+.om-donate-empty-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background:
+    radial-gradient(60% 100% at 50% 0%, rgba(255, 107, 139, 0.1), transparent 72%),
+    linear-gradient(165deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.018));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  padding: 30px 24px;
+  text-align: center;
+}
+
+/* 关键帧 */
+@keyframes om-donate-stage-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes om-donate-reveal-up {
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes om-donate-aura-breathe {
+  0%,
+  100% {
+    opacity: 0.78;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.07);
+  }
+}
+
+@keyframes om-donate-corner-breathe {
+  0%,
+  100% {
+    opacity: 0.56;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes om-donate-card-sweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-115%, 0, 0);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(115%, 0, 0);
+  }
+}
+
+@keyframes om-donate-marquee-left {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes om-donate-marquee-right {
+  from {
+    transform: translate3d(-50%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* 减弱玻璃效果模式适配 */
+html.om-glass-reduced .om-donate-face--wechat {
+  background: linear-gradient(162deg, rgba(24, 25, 32, 0.94), rgba(14, 15, 20, 0.96));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html.om-glass-reduced .om-donate-face--alipay {
+  background: linear-gradient(162deg, rgba(22, 25, 36, 0.94), rgba(13, 15, 23, 0.96));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html.om-glass-reduced .om-donate-supporter-card,
+html.om-glass-reduced .om-donate-star-chip,
+html.om-glass-reduced .om-donate-switcher,
+html.om-glass-reduced .om-donate-back-btn,
+html.om-glass-reduced .om-donate-close-btn {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(24, 24, 30, 0.88);
+}
+
+/* 窄屏 / 移动端适配 */
+@media (max-width: 640px) {
+  .om-donate-hero-title {
+    font-size: 1.85rem;
+  }
+  .om-donate-flipper {
+    min-height: 368px;
+  }
+  .om-donate-face {
+    border-radius: 26px;
+    padding: 16px 18px;
+  }
+  .om-donate-qr-wrap {
+    margin: 8px auto;
+    padding: 10px;
+  }
+  .om-donate-qr-plate {
+    width: 196px;
+    height: 196px;
+  }
+}
+
+/* 尊重系统减弱动态效果 */
+@media (prefers-reduced-motion: reduce) {
+  .om-donate-stage,
+  .om-donate-reveal,
+  .om-donate-hero-gradient,
+  .om-donate-card-aura,
+  .om-donate-qr-corner,
+  .om-donate-marquee-track {
+    animation: none !important;
+  }
+  .om-donate-stage,
+  .om-donate-reveal {
+    opacity: 1;
+    transform: none;
+  }
+  .om-donate-tilt {
+    transform: none !important;
+  }
+  .om-donate-flipper {
+    transition-duration: 180ms;
+  }
+}

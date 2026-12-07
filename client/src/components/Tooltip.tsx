@@ -46,7 +46,7 @@ function hasTooltipContent(content: ReactNode): boolean {
 }
 
 function getTooltipStyle(rect: DOMRect, side: TooltipSide): CSSProperties {
-  const gap = 8;
+  const gap = TOOLTIP_GAP;
   switch (side) {
     case 'top':
       return {
@@ -82,7 +82,25 @@ function getTooltipStyle(rect: DOMRect, side: TooltipSide): CSSProperties {
 }
 
 const VIEWPORT_PAD = 12;
-const TOOLTIP_GAP = 8;
+const TOOLTIP_GAP = 6;
+
+/** 全局单例提示协调：同一时刻页面最多展示一个 Tooltip/QueueTip，杜绝嵌套或快速滑过导致的双重遮挡 */
+let activeTipCloser: (() => void) | null = null;
+
+export function claimActiveTooltip(closer: () => void): void {
+  if (activeTipCloser && activeTipCloser !== closer) {
+    const prev = activeTipCloser;
+    activeTipCloser = null;
+    prev();
+  }
+  activeTipCloser = closer;
+}
+
+export function releaseActiveTooltip(closer: () => void): void {
+  if (activeTipCloser === closer) {
+    activeTipCloser = null;
+  }
+}
 
 function clampTooltipPosition(
   anchor: DOMRect,
@@ -223,7 +241,7 @@ function TooltipOverlay({
       id={tipId}
       role="tooltip"
       style={style}
-      className="om-glass-popover pointer-events-none z-[220] max-w-[min(280px,calc(100vw-24px))] rounded-lg border px-2.5 py-1.5 text-xs leading-snug text-white/90"
+      className="om-glass-popover pointer-events-none z-[220] max-w-[min(220px,calc(100vw-24px))] rounded-md border px-2 py-1 text-[11px] leading-4 text-white/90"
     >
       {content}
     </div>,
@@ -234,7 +252,7 @@ function TooltipOverlay({
 export default function Tooltip({
   content,
   side = 'top',
-  delay = 320,
+  delay = 450,
   disabled = false,
   shouldShow,
   tapToShow = false,
@@ -251,26 +269,9 @@ export default function Tooltip({
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
 
-  const show = useCallback((immediate = false) => {
-    if (!enabled) return;
-    const anchor = anchorRef.current;
-    if (!anchor || !anchor.isConnected) return;
-    if (shouldShowRef.current && !shouldShowRef.current(anchor)) return;
-    clearTimeout(timerRef.current);
-    interactionRef.current = true;
-    if (immediate) {
-      setOpen(true);
-      return;
-    }
-    timerRef.current = setTimeout(() => {
-      timerRef.current = undefined;
-      if (!enabledRef.current || !interactionRef.current) return;
-      const currentAnchor = anchorRef.current;
-      if (!currentAnchor || !currentAnchor.isConnected) return;
-      if (shouldShowRef.current && !shouldShowRef.current(currentAnchor)) return;
-      setOpen(true);
-    }, delay);
-  }, [delay, enabled]);
+  const setAnchorRef = useCallback((node: HTMLElement | null) => {
+    anchorRef.current = node;
+  }, []);
 
   const hide = useCallback(() => {
     clearTimeout(timerRef.current);
@@ -279,6 +280,43 @@ export default function Tooltip({
     setOpen((prev) => (prev ? false : prev));
   }, []);
 
+  const hideRef = useRef(hide);
+  hideRef.current = hide;
+
+  const stableClose = useCallback(() => {
+    hideRef.current();
+  }, []);
+
+  const openTip = useCallback(() => {
+    claimActiveTooltip(stableClose);
+    setOpen(true);
+  }, [stableClose]);
+
+  const show = useCallback((immediate = false) => {
+    if (!enabled) return;
+    const anchor = anchorRef.current;
+    if (!anchor || !anchor.isConnected) return;
+    clearTimeout(timerRef.current);
+    interactionRef.current = true;
+    if (immediate) {
+      if (shouldShowRef.current && !shouldShowRef.current(anchor)) return;
+      openTip();
+      return;
+    }
+    timerRef.current = setTimeout(() => {
+      timerRef.current = undefined;
+      if (!enabledRef.current || !interactionRef.current) return;
+      const currentAnchor = anchorRef.current;
+      if (!currentAnchor || !currentAnchor.isConnected) return;
+      if (shouldShowRef.current && !shouldShowRef.current(currentAnchor)) return;
+      openTip();
+    }, delay);
+  }, [delay, enabled, openTip]);
+
+  useEffect(() => {
+    if (!open) releaseActiveTooltip(stableClose);
+  }, [open, stableClose]);
+
   useEffect(() => {
     if (!enabled) hide();
   }, [enabled, hide]);
@@ -286,7 +324,8 @@ export default function Tooltip({
   useEffect(() => () => {
     clearTimeout(timerRef.current);
     interactionRef.current = false;
-  }, []);
+    releaseActiveTooltip(stableClose);
+  }, [stableClose]);
 
   if (!isValidElement(children)) return children;
 
@@ -294,7 +333,7 @@ export default function Tooltip({
   const childRef = (child as { ref?: React.Ref<HTMLElement> }).ref;
 
   const wrapped = cloneElement(child, {
-    ref: mergeRefs<HTMLElement>((node) => { anchorRef.current = node; }, childRef),
+    ref: childRef ? mergeRefs<HTMLElement>(setAnchorRef, childRef) : setAnchorRef,
     onMouseEnter: (event: MouseEvent<HTMLElement>) => {
       (child.props.onMouseEnter as ((e: MouseEvent<HTMLElement>) => void) | undefined)?.(event);
       if (getPrefersHover()) show();

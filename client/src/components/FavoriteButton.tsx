@@ -1,9 +1,19 @@
-import { memo, useEffect, useRef, useState, type Ref } from 'react';
+import { memo, useEffect, useRef, useState, type CSSProperties, type Ref } from 'react';
 import { Heart, Loader2 } from 'lucide-react';
 import type { Song } from '../types';
 import { useFavorites } from '../hooks/useFavorites';
+import { usePureModeStore } from '../stores/pureModeStore';
 import Tooltip from './Tooltip';
 import QueueTip from './queue/QueueTip';
+
+const FAV_SPARKS: ReadonlyArray<{ deg: number; dist: number; color: string }> = [
+  { deg: 0, dist: -13, color: '#fb7185' },
+  { deg: 58, dist: -12, color: '#fda4af' },
+  { deg: 122, dist: -14, color: '#ff4d55' },
+  { deg: 180, dist: -12, color: '#fecdd3' },
+  { deg: 238, dist: -13, color: '#fb7185' },
+  { deg: 302, dist: -14, color: '#ff6b75' },
+];
 
 interface Props {
   song: Song | null;
@@ -46,16 +56,31 @@ const FavoriteButtonView = memo(function FavoriteButtonView({
 }: ViewProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [burst, setBurst] = useState<{ seq: number; kind: 'add' | 'remove' } | null>(null);
   const clickTimer = useRef<number | null>(null);
+  const burstTimer = useRef<number | null>(null);
+  const burstSeqRef = useRef(0);
 
   const handleToggle = async (event?: React.MouseEvent) => {
     event?.stopPropagation();
     if (!song || loading) return;
     setLoading(true);
     setError('');
+    const nextFavorited = !favorited;
     const res = await onToggle(song);
     setLoading(false);
-    if (res.success) onToggleResult?.(!favorited);
+    if (res.success) {
+      onToggleResult?.(nextFavorited);
+      if (!usePureModeStore.getState().enabled) {
+        const seq = ++burstSeqRef.current;
+        setBurst({ seq, kind: nextFavorited ? 'add' : 'remove' });
+        if (burstTimer.current !== null) window.clearTimeout(burstTimer.current);
+        burstTimer.current = window.setTimeout(() => {
+          burstTimer.current = null;
+          setBurst((cur) => (cur?.seq === seq ? null : cur));
+        }, nextFavorited ? 560 : 280);
+      }
+    }
     if (!res.success) {
       setError(res.error || '收藏失败');
     }
@@ -63,6 +88,7 @@ const FavoriteButtonView = memo(function FavoriteButtonView({
 
   useEffect(() => () => {
     if (clickTimer.current !== null) window.clearTimeout(clickTimer.current);
+    if (burstTimer.current !== null) window.clearTimeout(burstTimer.current);
   }, []);
 
   const handleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -93,9 +119,20 @@ const FavoriteButtonView = memo(function FavoriteButtonView({
     ? 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
     : '';
 
-  const tip = error || `${titlePrefix}${favorited ? '取消收藏' : '收藏'}${onDoubleClick ? ' · 双击选择分类' : ''}`;
+  const tip = error || `${titlePrefix}${favorited ? '取消收藏' : '收藏'}${onDoubleClick ? '（双击选分类）' : ''}`;
   const TipWrapper = useQueueTip ? QueueTip : Tooltip;
-  const heartIcon = <Heart className={`${iconClassName} ${favorited ? 'fill-current' : ''}`} />;
+  const heartIcon = <Heart className={`${iconClassName} ${favorited ? 'fill-current text-rose-400' : ''}`} />;
+  const showSparks = burst?.kind === 'add';
+  const heartAnimKey = pulseSeq !== undefined
+    ? `p-${pulseSeq}`
+    : burst
+      ? `${burst.kind}-${burst.seq}`
+      : undefined;
+  const heartAnimClass = pulseSeq !== undefined || burst?.kind === 'add'
+    ? 'om-queue-like-icon'
+    : burst?.kind === 'remove'
+      ? 'om-fav-unheart'
+      : '';
 
   return (
     <TipWrapper content={tip}>
@@ -105,11 +142,27 @@ const FavoriteButtonView = memo(function FavoriteButtonView({
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         disabled={!song || loading}
-        className={`om-press flex flex-shrink-0 items-center justify-center rounded-full disabled:opacity-50 ${favorited ? 'text-rose-300' : ''} ${hoverClass} ${className}`}
+        className={`om-press relative flex flex-shrink-0 items-center justify-center overflow-visible rounded-full disabled:opacity-50 ${hoverClass} ${className} ${favorited ? '!text-rose-400' : ''}`}
         aria-label={favorited ? '取消收藏' : '收藏'}
       >
-        {pulseSeq !== undefined ? (
-          <span key={pulseSeq} className="om-queue-like-icon inline-flex items-center justify-center">
+        {showSparks && (
+          <span key={`burst-${burst.seq}`} className="pointer-events-none absolute inset-0" aria-hidden="true">
+            <span className="om-fav-ring" />
+            {FAV_SPARKS.map((spark) => (
+              <span
+                key={spark.deg}
+                className="om-fav-spark"
+                style={{
+                  '--fav-deg': `${spark.deg}deg`,
+                  '--fav-dist': `${spark.dist}px`,
+                  '--fav-color': spark.color,
+                } as CSSProperties}
+              />
+            ))}
+          </span>
+        )}
+        {heartAnimKey !== undefined ? (
+          <span key={heartAnimKey} className={`${heartAnimClass} relative inline-flex items-center justify-center`}>
             {heartIcon}
           </span>
         ) : loading ? (

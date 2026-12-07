@@ -9,11 +9,13 @@ import { applyPageSeo, fetchSiteSeo, removeSeoBootstrap } from './lib/seo';
 import { ensureSessionBootstrap } from './lib/sessionBootstrap';
 import { refreshQualityCapabilities } from './api/music/quality';
 import { applyStoredRoomThemeColor } from './lib/roomThemeColor';
+import { installLiquidGlassSystem } from './lib/liquidGlass';
 import { installGuideUsageTracking } from './lib/userGuide';
 import { prefetchLoadingQuote } from './lib/loadingQuote';
 import { fetchAccountSession } from './lib/accountAuth';
 
 applyStoredRoomThemeColor();
+installLiquidGlassSystem();
 const initialAccountSession = fetchAccountSession().catch(() => undefined);
 installOpenMusicDebug();
 installVisibilitySync();

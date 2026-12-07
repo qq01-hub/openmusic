@@ -34,7 +34,22 @@ export default function ChatImageLightbox({ imageUrl, onClose }: Props) {
   const [rotate, setRotate] = useState(0);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
+  const [zoomHudVisible, setZoomHudVisible] = useState(false);
   const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+  const zoomHudTimerRef = useRef<number | null>(null);
+
+  const flashZoomHud = useCallback(() => {
+    setZoomHudVisible(true);
+    if (zoomHudTimerRef.current !== null) window.clearTimeout(zoomHudTimerRef.current);
+    zoomHudTimerRef.current = window.setTimeout(() => {
+      zoomHudTimerRef.current = null;
+      setZoomHudVisible(false);
+    }, 850);
+  }, []);
+
+  useEffect(() => () => {
+    if (zoomHudTimerRef.current !== null) window.clearTimeout(zoomHudTimerRef.current);
+  }, []);
 
   const resetView = useCallback(() => {
     setScale(1);
@@ -79,6 +94,17 @@ export default function ChatImageLightbox({ imageUrl, onClose }: Props) {
     event.preventDefault();
     const delta = event.deltaY > 0 ? 1 / SCALE_RATIO : SCALE_RATIO;
     setScale((current) => clampScale(current * delta));
+    flashZoomHud();
+  };
+
+  const handleDoubleClickZoom = (event: React.MouseEvent<HTMLImageElement>) => {
+    event.stopPropagation();
+    setScale((current) => {
+      const next = current > 1.35 ? 1 : 2.2;
+      if (next === 1) setOffset({ x: 0, y: 0 });
+      return next;
+    });
+    flashZoomHud();
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLImageElement>) => {
@@ -116,7 +142,7 @@ export default function ChatImageLightbox({ imageUrl, onClose }: Props) {
   if (!imageUrl) return null;
 
   const toolbarButtonClass =
-    'flex h-11 w-11 items-center justify-center rounded-full text-white/90 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-35';
+    'om-press flex h-11 w-11 items-center justify-center rounded-full text-white/90 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-35';
 
   return createPortal(
     <div
@@ -135,7 +161,7 @@ export default function ChatImageLightbox({ imageUrl, onClose }: Props) {
       <button
         type="button"
         onClick={onClose}
-        className="image-viewer-close absolute right-6 top-6 z-20 flex h-10 w-10 items-center justify-center rounded-full text-white/85 transition-all hover:bg-white/10 hover:text-white sm:right-10 sm:top-10"
+        className="image-viewer-close om-modal-close absolute right-6 top-6 z-20 flex h-10 w-10 items-center justify-center rounded-full text-white/85 hover:bg-white/10 hover:text-white sm:right-10 sm:top-10"
         aria-label="关闭"
       >
         <X className="h-7 w-7" strokeWidth={1.75} />
@@ -156,9 +182,10 @@ export default function ChatImageLightbox({ imageUrl, onClose }: Props) {
           onPointerMove={handlePointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
+          onDoubleClick={handleDoubleClickZoom}
           style={{
             transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale}) rotate(${rotate}deg)`,
-            transition: isDragging ? 'none' : 'transform 0.28s ease',
+            transition: isDragging ? 'none' : 'transform 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
           }}
           className="max-h-[88vh] max-w-[92vw] cursor-grab object-contain active:cursor-grabbing"
           onClick={(event) => event.stopPropagation()}
@@ -166,53 +193,73 @@ export default function ChatImageLightbox({ imageUrl, onClose }: Props) {
       </div>
 
       <div className="image-viewer-actions pointer-events-none absolute inset-x-0 bottom-8 z-20 flex justify-center px-4 sm:bottom-10">
-        <div className="om-glass-popover pointer-events-auto flex h-11 items-center gap-1 rounded-full border px-3">
-          <button
-            type="button"
-            className={toolbarButtonClass}
-            onClick={() => setScale((current) => clampScale(current / SCALE_RATIO))}
-            aria-label="缩小"
-          >
-            <ZoomOut className="h-5 w-5" strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            className={toolbarButtonClass}
-            onClick={() => setScale((current) => clampScale(current * SCALE_RATIO))}
-            aria-label="放大"
-          >
-            <ZoomIn className="h-5 w-5" strokeWidth={1.75} />
-          </button>
+        <div className="relative">
+          {zoomHudVisible && (
+            <span
+              role="status"
+              aria-live="polite"
+              className="om-zoom-hud om-glass-popover pointer-events-none absolute bottom-full left-1/2 mb-2.5 -translate-x-1/2 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-white/95 shadow-lg"
+            >
+              {Math.round(scale * 100)}%
+            </span>
+          )}
+          <div className="om-glass-popover pointer-events-auto flex h-11 items-center gap-1 rounded-full border px-3">
+            <button
+              type="button"
+              className={toolbarButtonClass}
+              onClick={() => {
+                setScale((current) => clampScale(current / SCALE_RATIO));
+                flashZoomHud();
+              }}
+              aria-label="缩小"
+            >
+              <ZoomOut className="h-5 w-5" strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              className={toolbarButtonClass}
+              onClick={() => {
+                setScale((current) => clampScale(current * SCALE_RATIO));
+                flashZoomHud();
+              }}
+              aria-label="放大"
+            >
+              <ZoomIn className="h-5 w-5" strokeWidth={1.75} />
+            </button>
 
-          <span className="mx-1 h-6 w-px bg-white/25" aria-hidden />
+            <span className="mx-1 h-6 w-px bg-white/25" aria-hidden />
 
-          <button
-            type="button"
-            className={toolbarButtonClass}
-            onClick={() => setRotate((current) => current - 90)}
-            aria-label="逆时针旋转"
-          >
-            <RotateCcw className="h-5 w-5" strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            className={toolbarButtonClass}
-            onClick={() => setRotate((current) => current + 90)}
-            aria-label="顺时针旋转"
-          >
-            <RotateCw className="h-5 w-5" strokeWidth={1.75} />
-          </button>
+            <button
+              type="button"
+              className={toolbarButtonClass}
+              onClick={() => setRotate((current) => current - 90)}
+              aria-label="逆时针旋转"
+            >
+              <RotateCcw className="h-5 w-5" strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              className={toolbarButtonClass}
+              onClick={() => setRotate((current) => current + 90)}
+              aria-label="顺时针旋转"
+            >
+              <RotateCw className="h-5 w-5" strokeWidth={1.75} />
+            </button>
 
-          <span className="mx-1 h-6 w-px bg-white/25" aria-hidden />
+            <span className="mx-1 h-6 w-px bg-white/25" aria-hidden />
 
-          <button
-            type="button"
-            className={toolbarButtonClass}
-            onClick={resetView}
-            aria-label="还原"
-          >
-            <RefreshCw className="h-5 w-5" strokeWidth={1.75} />
-          </button>
+            <button
+              type="button"
+              className={toolbarButtonClass}
+              onClick={() => {
+                resetView();
+                flashZoomHud();
+              }}
+              aria-label="还原"
+            >
+              <RefreshCw className="h-5 w-5" strokeWidth={1.75} />
+            </button>
+          </div>
         </div>
       </div>
     </div>,

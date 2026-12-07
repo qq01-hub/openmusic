@@ -294,25 +294,61 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
     }
   };
 
+  const [mutePickerRect, setMutePickerRect] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
+
+  useEffect(() => {
+    if (!showMutePicker || isMobileLayout) {
+      setMutePickerRect(null);
+      return;
+    }
+    const syncRect = () => {
+      const el = chatPanelRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      setMutePickerRect({
+        top: rect.top,
+        left: rect.left,
+        width: rect.width,
+        height: rect.height,
+      });
+    };
+    syncRect();
+    window.addEventListener('resize', syncRect);
+    return () => {
+      window.removeEventListener('resize', syncRect);
+    };
+  }, [showMutePicker, isMobileLayout]);
+
   if (!chatRoomSlice || !roomMeta) return null;
 
-  const desktopMutePickerPortal = showMutePicker && !isMobileLayout && chatPanelRef.current ? (
-    <div className="absolute inset-0 z-30 flex items-center justify-center p-3">
+  const desktopMutePickerPortal = showMutePicker && !isMobileLayout && mutePickerRect ? (
+    <div className="fixed inset-0 z-[75]">
       <button
         type="button"
-        className="absolute inset-0 room-feature-scrim"
+        className="absolute inset-0 bg-transparent"
         onClick={() => setShowMutePicker(false)}
         aria-label="关闭禁言管理"
       />
-      <div className="room-feature-dialog relative z-10 flex w-[min(320px,92%)] max-h-[min(72%,360px)] flex-col rounded-2xl border border-white/10 p-4 shadow-2xl animate-fade-in">
-        <ChatMutePicker
-          slice={chatRoomSlice}
-          myUserId={myUserId}
-          muteSaving={muteSaving}
-          onClose={() => setShowMutePicker(false)}
-          onToggleMuteAll={() => { void toggleMuteAll(); }}
-          onToggleUserMute={(user) => { void toggleUserMute(user); }}
-        />
+      <div
+        className="pointer-events-none fixed flex items-center justify-center overflow-hidden rounded-2xl p-3"
+        style={{
+          top: mutePickerRect.top,
+          left: mutePickerRect.left,
+          width: mutePickerRect.width,
+          height: mutePickerRect.height,
+        }}
+      >
+        <div className="pointer-events-none absolute inset-0 rounded-2xl room-feature-scrim" />
+        <div className="room-feature-dialog pointer-events-auto relative z-10 flex w-[min(320px,92%)] max-h-[min(72%,360px)] flex-col rounded-2xl border border-white/10 p-4 shadow-2xl animate-fade-in">
+          <ChatMutePicker
+            slice={chatRoomSlice}
+            myUserId={myUserId}
+            muteSaving={muteSaving}
+            onClose={() => setShowMutePicker(false)}
+            onToggleMuteAll={() => { void toggleMuteAll(); }}
+            onToggleUserMute={(user) => { void toggleUserMute(user); }}
+          />
+        </div>
       </div>
     </div>
   ) : null;
@@ -457,7 +493,7 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
         onPreviewImage={setPreviewImageUrl}
       />
 
-      {desktopMutePickerPortal && createPortal(desktopMutePickerPortal, chatPanelRef.current!)}
+      {desktopMutePickerPortal && createPortal(desktopMutePickerPortal, document.body)}
       {mobileMutePickerPortal && createPortal(mobileMutePickerPortal, document.body)}
       {showClearPicker && isOwner && (
         <ConfirmModal

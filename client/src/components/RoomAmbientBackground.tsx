@@ -8,9 +8,10 @@ import { syncGalaxyHandGestureMode } from './galaxy/lib/galaxyHandGesture';
 import AmbientCoverLayers from './AmbientCoverLayers';
 import {
   applyRoomAmbientPaletteCssVars,
-  peekCoverBackdropTuning,
+  peekCachedCoverBackdropTuning,
   sampleCoverBackdropTuning,
 } from '../lib/coverBackdrop';
+import { AMBIENT_COVER_EMPTY_GRACE_MS } from '../lib/ambientCoverTransition';
 import { setDynamicCoverThemeColor } from '../lib/roomThemeColor';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { LOCAL_BACKGROUND_MEDIA_REF, readLocalBackgroundMedia } from '../lib/localBackgroundMedia';
@@ -41,16 +42,24 @@ export default memo(function RoomAmbientBackground({
   const showShaderBackground = shaderPreset !== undefined;
   const isTopography = effectiveVisualMode === 'topography';
   const isSonicWorkshop = effectiveVisualMode === 'topography-we';
-  const showCoverUnderlay = effectiveVisualMode === 'cover-bg' && Boolean(coverUrl);
+  const showCoverUnderlay = effectiveVisualMode === 'cover-bg';
 
   useEffect(() => {
     if (!coverUrl) {
-      applyRoomAmbientPaletteCssVars(null);
-      setDynamicCoverThemeColor(null);
-      return undefined;
+      // 切歌或漫游过渡期间短暂无封面时不立刻刷成灰黑；仅在真正空队列超过宽限期后再恢复默认主题
+      const resetTimer = window.setTimeout(() => {
+        applyRoomAmbientPaletteCssVars(null);
+        setDynamicCoverThemeColor(null);
+      }, AMBIENT_COVER_EMPTY_GRACE_MS);
+      return () => {
+        window.clearTimeout(resetTimer);
+      };
     }
-    const cached = peekCoverBackdropTuning(coverUrl);
-    applyRoomAmbientPaletteCssVars(cached);
+    const cached = peekCachedCoverBackdropTuning(coverUrl);
+    if (cached) {
+      applyRoomAmbientPaletteCssVars(cached);
+      setDynamicCoverThemeColor(cached.accentHex);
+    }
     let cancelled = false;
     void sampleCoverBackdropTuning(coverUrl).then((tuning) => {
       if (cancelled) return;
@@ -203,9 +212,9 @@ export default memo(function RoomAmbientBackground({
         }}
       />
       {effectiveVisualMode === 'off' && !hasCustomMedia ? <div className="absolute inset-0 bg-[#08090b]" /> : null}
-      {showCoverUnderlay ? (
+      {showCoverUnderlay && !hasCustomMedia ? (
         <div className="absolute inset-0">
-          <AmbientCoverLayers coverUrl={coverUrl!} />
+          <AmbientCoverLayers coverUrl={coverUrl} />
         </div>
       ) : null}
       {showShaderBackground ? (
@@ -238,17 +247,6 @@ export default memo(function RoomAmbientBackground({
             <SonicWorkshopBackground isPlaying={isPlaying} song={song} />
           </div>
         </Suspense>
-      ) : null}
-      {effectiveVisualMode === 'cover-bg' && !coverUrl && !hasCustomMedia ? (
-        <div
-          className="absolute inset-0 bg-[#09090b]"
-          style={{
-            backgroundImage: [
-              'radial-gradient(60% 52% at 50% 34%, rgb(var(--om-accent-rgb) / 0.12), transparent 72%)',
-              'radial-gradient(50% 48% at 18% 76%, rgba(255, 255, 255, 0.04), transparent 70%)',
-            ].join(', '),
-          }}
-        />
       ) : null}
     </div>
   );

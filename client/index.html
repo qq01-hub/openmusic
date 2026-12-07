@@ -148,6 +148,39 @@
           <feBlend in="rg" in2="blue" mode="screen" result="output"></feBlend>
           <feGaussianBlur in="output" stdDeviation="0.35"></feGaussianBlur>
         </filter>
+        <filter id="om-liquid-edge-filter" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">
+          <feImage id="om-liquid-edge-map" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map"></feImage>
+          <feDisplacementMap in="SourceGraphic" in2="map" scale="26" xChannelSelector="R" yChannelSelector="G" result="bentR"></feDisplacementMap>
+          <feDisplacementMap in="SourceGraphic" in2="map" scale="23" xChannelSelector="R" yChannelSelector="G" result="bentG"></feDisplacementMap>
+          <feDisplacementMap in="SourceGraphic" in2="map" scale="20" xChannelSelector="R" yChannelSelector="G" result="bentB"></feDisplacementMap>
+          <feColorMatrix in="bentR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="chR"></feColorMatrix>
+          <feColorMatrix in="bentG" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="chG"></feColorMatrix>
+          <feColorMatrix in="bentB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="chB"></feColorMatrix>
+          <feBlend in="chR" in2="chG" mode="screen" result="chRG"></feBlend>
+          <feBlend in="chRG" in2="chB" mode="screen"></feBlend>
+        </filter>
+        <filter id="om-liquid-bar-filter" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">
+          <feImage id="om-liquid-bar-map" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map"></feImage>
+          <feDisplacementMap in="SourceGraphic" in2="map" scale="24" xChannelSelector="R" yChannelSelector="G" result="bentR"></feDisplacementMap>
+          <feDisplacementMap in="SourceGraphic" in2="map" scale="21" xChannelSelector="R" yChannelSelector="G" result="bentG"></feDisplacementMap>
+          <feDisplacementMap in="SourceGraphic" in2="map" scale="18" xChannelSelector="R" yChannelSelector="G" result="bentB"></feDisplacementMap>
+          <feColorMatrix in="bentR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="chR"></feColorMatrix>
+          <feColorMatrix in="bentG" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="chG"></feColorMatrix>
+          <feColorMatrix in="bentB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="chB"></feColorMatrix>
+          <feBlend in="chR" in2="chG" mode="screen" result="chRG"></feBlend>
+          <feBlend in="chRG" in2="chB" mode="screen"></feBlend>
+        </filter>
+        <filter id="om-liquid-pill-filter" color-interpolation-filters="sRGB" x="0%" y="0%" width="100%" height="100%">
+          <feImage id="om-liquid-pill-map" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="map"></feImage>
+          <feDisplacementMap in="SourceGraphic" in2="map" scale="22" xChannelSelector="R" yChannelSelector="G" result="bentR"></feDisplacementMap>
+          <feDisplacementMap in="SourceGraphic" in2="map" scale="19" xChannelSelector="R" yChannelSelector="G" result="bentG"></feDisplacementMap>
+          <feDisplacementMap in="SourceGraphic" in2="map" scale="16" xChannelSelector="R" yChannelSelector="G" result="bentB"></feDisplacementMap>
+          <feColorMatrix in="bentR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="chR"></feColorMatrix>
+          <feColorMatrix in="bentG" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="chG"></feColorMatrix>
+          <feColorMatrix in="bentB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="chB"></feColorMatrix>
+          <feBlend in="chR" in2="chG" mode="screen" result="chRG"></feBlend>
+          <feBlend in="chRG" in2="chB" mode="screen"></feBlend>
+        </filter>
       </defs>
     </svg>
     <div id="root"></div>

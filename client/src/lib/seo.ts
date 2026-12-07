@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { fetchWithTimeout } from '../api/http';
+import { applySiteFeatures } from '../stores/siteFeaturesStore';
 import { isPureModeDisguiseActive } from './roomPureMode';
 
 export const SITE_NAME = 'OpenMusic';
@@ -50,6 +51,7 @@ export type SiteSeoConfig = {
   heroSubline: string;
   aboutTitle: string;
   aboutText: string;
+  homeSnowThemeEnabled: boolean;
   featureList: string[];
   faqs: { q: string; a: string }[];
 };
@@ -70,6 +72,7 @@ function builtinSeo(): SiteSeoConfig {
     heroSubline: DEFAULT_HERO_SUBLINE,
     aboutTitle: DEFAULT_ABOUT_TITLE,
     aboutText: DEFAULT_ABOUT_TEXT,
+    homeSnowThemeEnabled: false,
     featureList: FEATURE_LIST,
     faqs: SEO_FAQS,
   };
@@ -104,6 +107,7 @@ export async function fetchSiteSeo(force = false): Promise<SiteSeoConfig> {
         heroSubline: String(data.heroSubline || '').trim() || DEFAULT_HERO_SUBLINE,
         aboutTitle: String(data.aboutTitle || '').trim() || DEFAULT_ABOUT_TITLE,
         aboutText: String(data.aboutText || '').trim() || DEFAULT_ABOUT_TEXT,
+        homeSnowThemeEnabled: data.homeSnowThemeEnabled === true,
         featureList: Array.isArray(data.featureList) && data.featureList.length
           ? data.featureList.map(String)
           : FEATURE_LIST,
@@ -115,6 +119,7 @@ export async function fetchSiteSeo(force = false): Promise<SiteSeoConfig> {
           : SEO_FAQS,
       };
       remoteSeo = next;
+      applySiteFeatures({ homeSnowThemeEnabled: next.homeSnowThemeEnabled });
       return next;
     } catch {
       return null;
@@ -300,18 +305,19 @@ export function usePageSeo(options: PageSeoOptions) {
   }, [title, description, path, image, noindex]);
 }
 
-/** 首页等需要展示后台 SEO 文案的组件（当前首页不用，避免动可见区） */
-export function useSiteSeoConfig(): SiteSeoConfig {
+/** 首页等需要展示后台 SEO 与展示配置的组件 */
+export function useSiteSeoConfig(options?: { refreshOnMount?: boolean }): SiteSeoConfig {
+  const refreshOnMount = options?.refreshOnMount === true;
   const [seo, setSeo] = useState<SiteSeoConfig>(() => getActiveSeo());
   useEffect(() => {
     let cancelled = false;
-    void fetchSiteSeo().then((next) => {
+    void fetchSiteSeo(refreshOnMount).then((next) => {
       if (!cancelled) setSeo(next);
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshOnMount]);
   return seo;
 }
 

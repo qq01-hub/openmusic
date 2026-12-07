@@ -1,7 +1,8 @@
-import { memo, useCallback, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Plus, Minus, Loader2, Play, Pause, Share2, UserRound, Zap } from 'lucide-react';
 import type { FavoriteSong, SearchResult, Song } from '../types';
 import { formatDuration, songKey } from '../api/music';
+import { usePureModeStore } from '../stores/pureModeStore';
 import SongCover from './SongCover';
 import SongRowBadges from './SongRowBadges';
 import FavoriteButton from './FavoriteButton';
@@ -73,6 +74,20 @@ function SongResultRow({
   const previewLoading = isThisPreview && preview.status === 'loading';
   const previewPlaying = isThisPreview && preview.status === 'playing';
   const previewActive = previewPlaying;
+  const prevInQueueRef = useRef(inQueue);
+  const [addedSeq, setAddedSeq] = useState(0);
+  const [rowFlashing, setRowFlashing] = useState(false);
+
+  useEffect(() => {
+    const wasInQueue = prevInQueueRef.current;
+    prevInQueueRef.current = inQueue;
+    if (!wasInQueue && inQueue && !usePureModeStore.getState().enabled) {
+      setAddedSeq((s) => s + 1);
+      setRowFlashing(true);
+      const timer = window.setTimeout(() => setRowFlashing(false), 580);
+      return () => window.clearTimeout(timer);
+    }
+  }, [inQueue]);
 
   const secondaryVisibility = alwaysShowActions
     ? 'opacity-100'
@@ -114,16 +129,28 @@ function SongResultRow({
 
   return (
     <div
-      className={`group flex ${previewActive ? 'flex-wrap sm:flex-nowrap' : ''} cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-2 transition-colors sm:gap-2.5 sm:px-3 sm:py-2.5 ${
+      className={`om-result-row group flex ${previewActive ? 'flex-wrap sm:flex-nowrap' : ''} cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-2 sm:gap-2.5 sm:px-3 sm:py-2.5 ${
         glassRow ? immersiveGlassListRow : 'hover:bg-white/[0.06] active:bg-white/[0.08]'
-      }`}
+      } ${rowFlashing ? 'om-row-added-flash' : ''}`}
       onDoubleClick={() => { if (!inQueue && addingId !== key) handleAdd(); }}
     >
-      <SongCover
-        song={song}
-        lazy={false}
-        className="h-11 w-11 flex-shrink-0 rounded-lg bg-netease-card object-cover ring-1 ring-white/[0.08]"
-      />
+      <div className="relative h-11 w-11 flex-shrink-0">
+        <SongCover
+          song={song}
+          lazy={false}
+          className={`h-11 w-11 rounded-lg bg-white/[0.06] object-cover ring-1 ${previewPlaying ? 'ring-netease-red/60' : 'ring-white/[0.08]'}`}
+        />
+        {previewPlaying && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center gap-[2px] rounded-lg bg-black/45"
+          >
+            <span className="om-eq-bar h-3 w-[2.5px] rounded-full bg-white" style={{ animationDelay: '0ms' }} />
+            <span className="om-eq-bar h-3.5 w-[2.5px] rounded-full bg-netease-red" style={{ animationDelay: '180ms' }} />
+            <span className="om-eq-bar h-2.5 w-[2.5px] rounded-full bg-white" style={{ animationDelay: '360ms' }} />
+          </span>
+        )}
+      </div>
       <div className="min-w-0 flex-1 space-y-0.5">
         <TruncateTip text={song.name} as="p" className="truncate text-sm font-medium text-white/95" />
         <div className="flex min-w-0 items-center gap-2 text-xs text-white/50">
@@ -167,7 +194,7 @@ function SongResultRow({
       {extraActions}
 
       {onArtistClick && (
-        <Tooltip content={`查找 ${song.artist} 的其他歌曲`}>
+        <Tooltip content={`搜 ${song.artist}`}>
           <button
             type="button"
             onClick={(event) => {
@@ -182,7 +209,7 @@ function SongResultRow({
         </Tooltip>
       )}
 
-      <Tooltip content="分享到聊天">
+      <Tooltip content="分享">
         <button
           type="button"
           onClick={handleShare}
@@ -247,7 +274,7 @@ function SongResultRow({
         inQueue ? (
           <span className="h-7 w-7 flex-shrink-0" aria-hidden="true" />
         ) : (
-          <Tooltip content="点歌并插队到下一首">
+          <Tooltip content="点歌并插队">
             <button
               type="button"
               onClick={(event) => {
@@ -265,7 +292,7 @@ function SongResultRow({
         )
       )}
 
-      <Tooltip content={inQueue ? (cancelDisabledReason || (onRemove ? '点击取消点歌' : '已在播放队列')) : '点歌到房间'}>
+      <Tooltip content={inQueue ? (cancelDisabledReason || (onRemove ? '取消点歌' : '已在队列')) : '点歌'}>
         <button
           type="button"
           onClick={inQueue ? (canCancelInQueue ? handleRemove : undefined) : handleAdd}
@@ -277,13 +304,15 @@ function SongResultRow({
                 ? 'bg-white/[0.08] text-emerald-300 hover:bg-rose-500/20 hover:text-rose-200'
                 : 'bg-white/[0.07] text-emerald-300/85'
               : 'bg-netease-red/14 text-netease-red hover:bg-netease-red hover:text-white'
-          }`}
+          } ${rowFlashing && inQueue ? 'om-add-btn-glow' : ''}`}
         >
           {addingId === key ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : inQueue ? (
             <>
-              <Check className={`h-3.5 w-3.5 ${canCancelInQueue ? 'group-hover/addbtn:hidden' : ''}`} />
+              <span key={addedSeq} className={`${addedSeq > 0 ? 'om-check-morph-in ' : ''}${canCancelInQueue ? 'group-hover/addbtn:hidden' : ''}`}>
+                <Check className="h-3.5 w-3.5" />
+              </span>
               {canCancelInQueue && <Minus className="hidden h-3.5 w-3.5 group-hover/addbtn:inline" />}
               <span className={`hidden sm:inline ${canCancelInQueue ? 'group-hover/addbtn:hidden' : ''}`}>已点</span>
               {canCancelInQueue && <span className="hidden sm:group-hover/addbtn:inline">取消</span>}

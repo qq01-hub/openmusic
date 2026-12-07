@@ -41,7 +41,7 @@ export default function ConfirmModal({
           <button
             type="button"
             onClick={onCancel}
-            className="p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors"
+            className="om-modal-close p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/10"
             aria-label="关闭"
           >
             <X className="w-5 h-5" />
@@ -53,7 +53,7 @@ export default function ConfirmModal({
             type="button"
             onClick={onCancel}
             disabled={loading}
-            className="px-4 py-2 rounded-xl text-sm text-white/70 hover:bg-white/10 transition-colors disabled:opacity-40"
+            className="om-press-sm px-4 py-2 rounded-xl text-sm text-white/70 hover:bg-white/10 transition-colors disabled:opacity-40"
           >
             {cancelLabel}
           </button>
@@ -61,7 +61,7 @@ export default function ConfirmModal({
             type="button"
             onClick={onConfirm}
             disabled={loading}
-            className={`px-4 py-2 rounded-xl text-sm text-white transition-colors disabled:opacity-40 ${confirmClass}`}
+            className={`om-press-sm px-4 py-2 rounded-xl text-sm text-white transition-colors disabled:opacity-40 ${confirmClass}`}
           >
             {confirmLabel}
           </button>
