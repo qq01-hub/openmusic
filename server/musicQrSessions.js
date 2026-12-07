@@ -5,6 +5,7 @@ import {
   createMusicQrSession,
   fetchQishuiVerificationAsset,
   checkMusicQrSession,
+  normalizeKugouPlatform,
   requestQishuiVerification,
   startQishuiVerification,
 } from './metingAdmin.js';
@@ -132,9 +133,10 @@ async function requireOwnedSession({ sessionId, ownerId, purpose, roomId = '' })
   return session;
 }
 
-export async function createManagedMusicQrSession({ ownerId, platform, purpose, roomId = '' }) {
+export async function createManagedMusicQrSession({ ownerId, platform, purpose, roomId = '', kugouPlatform = '' }) {
   cleanExpired();
-  const result = await createMusicQrSession(platform);
+  const requestedKugouPlatform = platform === 'kugou' ? normalizeKugouPlatform(kugouPlatform) : '';
+  const result = await createMusicQrSession(platform, requestedKugouPlatform ? { kugouPlatform: requestedKugouPlatform } : {});
   if (!result.ok) return result;
   const raw = unwrap(result.data);
   const key = text(raw.key || raw.uuid || raw.unikey || raw.qrKey);
@@ -142,6 +144,9 @@ export async function createManagedMusicQrSession({ ownerId, platform, purpose, 
   if (platform === 'tencent' ? !qrsig : !key) {
     return { ok: false, error: '上游未返回有效扫码会话' };
   }
+  const resolvedKugouPlatform = platform === 'kugou'
+    ? (normalizeKugouPlatform(raw.kugouPlatform) || requestedKugouPlatform || 'lite')
+    : '';
   const sessionId = randomBytes(32).toString('base64url');
   const qrUrl = text(raw.qrurl || raw.qrUrl || raw.url || raw.loginUrl);
   let qrImage = normalizeQrImage(raw.qrimg || raw.qrImage || raw.image || raw.base64);
@@ -150,6 +155,7 @@ export async function createManagedMusicQrSession({ ownerId, platform, purpose, 
     ownerId: text(ownerId),
     roomId: text(roomId).toUpperCase(),
     platform,
+    ...(resolvedKugouPlatform ? { kugouPlatform: resolvedKugouPlatform } : {}),
     purpose,
     upstream: { platform, key, qrsig, ptqrtoken: text(raw.ptqrtoken || raw.ptqrToken) },
     credential: '',
@@ -162,6 +168,7 @@ export async function createManagedMusicQrSession({ ownerId, platform, purpose, 
   }
   console.info('[Music QR] 创建会话', JSON.stringify({
     platform,
+    kugouPlatform: resolvedKugouPlatform || undefined,
     purpose,
     roomId: text(roomId).toUpperCase() || undefined,
     sessionId: shortId(sessionId),
@@ -174,6 +181,7 @@ export async function createManagedMusicQrSession({ ownerId, platform, purpose, 
     data: {
       sessionId,
       platform,
+      ...(resolvedKugouPlatform ? { kugouPlatform: resolvedKugouPlatform } : {}),
       qrimg: qrImage || undefined,
       message: text(raw.message || raw.msg) || undefined,
     },
@@ -201,14 +209,29 @@ export async function checkManagedMusicQrSession(context) {
     expiresInMs: Math.max(0, Number(session.expiresAt) - Date.now()),
     redis: isRedisEnabled(),
   }));
-  if (session.credential) return { ok: true, data: { status: 'confirmed' } };
+  if (session.credential) {
+    return {
+      ok: true,
+      data: {
+        status: 'confirmed',
+        ...(session.kugouPlatform ? { kugouPlatform: session.kugouPlatform } : {}),
+      },
+    };
+  }
   const result = await checkMusicQrSession(session.upstream);
   if (!result.ok) return result;
   const raw = unwrap(result.data);
   const status = normalizeStatus(raw.status ?? raw.code ?? raw.state);
   if (status === 'confirmed') {
-    const credential = extractCookie(raw);
+    let credential = extractCookie(raw);
     if (!credential) return { ok: false, error: '登录成功但上游未返回有效凭证' };
+    if (session.platform === 'kugou') {
+      const checkedEdition = normalizeKugouPlatform(raw.kugouPlatform);
+      if (checkedEdition) session.kugouPlatform = checkedEdition;
+      if (session.kugouPlatform && !/(?:^|;)\s*(?:KUGOU_API_PLATFORM|kg_platform)=/i.test(credential)) {
+        credential = `${credential.replace(/;\s*$/, '')}; KUGOU_API_PLATFORM=${session.kugouPlatform}`;
+      }
+    }
     session.credential = credential;
     session.bindingUntil = 0;
     session.expiresAt = Date.now() + CONFIRMED_TTL_MS;
@@ -229,10 +252,14 @@ export async function checkManagedMusicQrSession(context) {
     }));
     await removeSession(text(context.sessionId));
   }
+  const responseKugouPlatform = session.platform === 'kugou'
+    ? (normalizeKugouPlatform(raw.kugouPlatform) || session.kugouPlatform || '')
+    : '';
   return {
     ok: true,
     data: {
       status,
+      ...(responseKugouPlatform ? { kugouPlatform: responseKugouPlatform } : {}),
       message: text(raw.message || raw.msg) || undefined,
       secondVerify: raw.secondVerify || undefined,
     },
@@ -294,7 +321,12 @@ export async function getManagedMusicQrCredential(context) {
     session.bindingUntil = 0;
     return { ok: false, error: `扫码凭证锁定失败：${err.message}` };
   }
-  return { ok: true, platform: session.platform, cookie: session.credential };
+  return {
+    ok: true,
+    platform: session.platform,
+    cookie: session.credential,
+    ...(session.kugouPlatform ? { kugouPlatform: session.kugouPlatform } : {}),
+  };
 }
 
 export async function releaseManagedMusicQrCredential(context) {

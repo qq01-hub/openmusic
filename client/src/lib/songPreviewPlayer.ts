@@ -19,7 +19,7 @@ import { getUserPlaybackQuality } from '../api/music/quality';
 import { cacheSongAudio, getCachedSongAudio, playSongAudio, releaseSongAudioSource, setSongAudioSource, songAudioCacheKey } from './songAudioCache';
 
 export type SongPreviewStatus = 'idle' | 'loading' | 'playing' | 'error';
-export type SongPreviewOwner = 'search' | 'favorites';
+export type SongPreviewOwner = 'search' | 'favorites' | 'library';
 
 export type SongPreviewState = {
   key: string | null;

@@ -1,10 +1,12 @@
 import { fetchWithTimeout } from './http';
-import type { MusicAccountPlatform, MusicAccountQrSession } from '../lib/musicAccountQr';
+import type { KugouEdition, MusicAccountPlatform, MusicAccountQrSession } from '../lib/musicAccountQr';
 
 interface ApiResponse<T> {
   success: boolean;
   error?: string;
   code?: string;
+  alreadyShared?: boolean;
+  existingSource?: 'homepage' | 'room' | 'pool' | string;
   data?: T;
   message?: string;
   revokeToken?: string;
@@ -14,6 +16,7 @@ interface ApiResponse<T> {
 export interface SharedContribution {
   providerName: string;
   platform: MusicAccountPlatform;
+  kugouPlatform?: KugouEdition;
   tier: 'vip' | 'svip';
   source: 'homepage' | 'room' | string;
   updatedAt: number;
@@ -27,11 +30,11 @@ function parseResponse<T>(response: Response): Promise<ApiResponse<T>> {
   }));
 }
 
-export async function createContributionQr(platform: MusicAccountPlatform) {
+export async function createContributionQr(platform: MusicAccountPlatform, kugouPlatform?: KugouEdition) {
   const response = await fetchWithTimeout('/api/music-account-contribution/qr/create', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ platform }),
+    body: JSON.stringify(platform === 'kugou' && kugouPlatform ? { platform, kugouPlatform } : { platform }),
   }, 45_000);
   return parseResponse<MusicAccountQrSession>(response);
 }
@@ -91,7 +94,7 @@ export async function revokeContribution(revokeToken: string) {
 }
 
 export async function fetchSharedContributions() {
-  const response = await fetchWithTimeout('/api/music-account-contribution/shared?limit=20', {
+  const response = await fetchWithTimeout('/api/music-account-contribution/shared?limit=200', {
     method: 'GET',
   }, 15_000);
   return parseResponse<SharedContribution[]>(response);

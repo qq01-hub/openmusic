@@ -20,7 +20,7 @@ export async function setAccountMusicShared(platform: keyof RoomMusicAccounts, s
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ shared }),
-  }, 10000);
+  }, 30_000);
   const data = await read(response);
   return data.account || null;
 }

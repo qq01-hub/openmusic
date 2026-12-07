@@ -58,7 +58,6 @@ import {
   isCachedUrlCrossSource,
   getCachedUrlCrossSourceFrom,
   getTrackCrossSourceFrom,
-  shouldProxyQishuiTrack,
 } from '../lib/songPreloadCache';
 import { resolveQishuiLocalPlaybackUrl, retainQishuiPlaybackUrl } from '../lib/qishuiLocalPlayback';
 import {
@@ -457,7 +456,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
   const qishuiLocalAbortRef = useRef<AbortController | null>(null);
   const audioCacheAbortRef = useRef<AbortController | null>(null);
   const loadWaitAbortRef = useRef<AbortController | null>(null);
-  const currentLoudnessRef = useRef<{ loudness?: { gain?: number; peak?: number; lra?: number }; source?: string }>({});
+  const currentLoudnessRef = useRef<{ gain?: number; peak?: number; lra?: number } | undefined>(undefined);
   const playbackProgressWatchdogRef = useRef(createPlaybackProgressWatchdog());
   const stallRecoveryInFlightRef = useRef<{ queueId: string } | null>(null);
   const initAudioRef = useRef<(() => HTMLAudioElement) | null>(null);
@@ -804,11 +803,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         const a = controller.audio;
         suppressAutoResumeRef.current = true;
         a.pause();
-        applyTrackLoudness(
-          currentLoudnessRef.current.loudness,
-          currentLoudnessRef.current.source,
-          liveNow.qishuiProxyPercent ?? -30,
-        );
+        applyTrackLoudness(currentLoudnessRef.current);
         a.src = nextUrl;
         bindAudioQueueId(a, targetQueueId);
         a.load();
@@ -1647,8 +1642,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           if (!cachedAudio && current.source === 'qishui' && /\/api\/qishui-source(?:\?|$)/i.test(url)) {
             const localAbort = new AbortController();
             qishuiLocalAbortRef.current = localAbort;
-            const proxyQishui = shouldProxyQishuiTrack(current, Boolean(useRoomStore.getState().room?.qishuiProxyEnabled), Number(useRoomStore.getState().room?.qishuiProxyPercent ?? 100));
-            let localResult = await resolveQishuiLocalPlaybackUrl(url, localAbort.signal, { proxy: proxyQishui });
+            let localResult = await resolveQishuiLocalPlaybackUrl(url, localAbort.signal);
             // 服务重启后旧的汽水播放会话会失效；清掉缓存地址后重取一次。
             if (localResult.status === 'failed' && !localAbort.signal.aborted) {
               invalidateTrackUrlCache(current);
@@ -1660,7 +1654,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
                 playbackUrl = url;
                 localResult = { status: 'ok', url: playbackUrl };
               } else {
-                localResult = await resolveQishuiLocalPlaybackUrl(url, localAbort.signal, { proxy: proxyQishui });
+                localResult = await resolveQishuiLocalPlaybackUrl(url, localAbort.signal);
               }
             }
             if (gen !== loadGeneration.current || localAbort.signal.aborted || localResult.status === 'aborted') {
@@ -1759,13 +1753,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           if (!liveNow || liveNow.queueId !== current.queueId) return;
           // 换源前保持 suppress：禁止对旧 src seek 0，否则后台竞态 play 会闪播旧曲开头
           suppressAutoResumeRef.current = true;
-          const activeSource = crossSource ? crossSourceFrom : (current.source || 'netease');
-          currentLoudnessRef.current = { loudness, source: activeSource };
-          applyTrackLoudness(
-            loudness,
-            activeSource,
-            useRoomStore.getState().room?.qishuiProxyPercent ?? -30,
-          );
+          currentLoudnessRef.current = loudness;
+          applyTrackLoudness(loudness);
           audio.pause();
           clearAudioQueueBinding(audio);
           // 先用已知进度占位，避免换源瞬间进度条跳回 0；真正对齐在 load 完成后 forceTime
@@ -1779,8 +1768,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           retainQishuiPlaybackUrl(cachedAudio ? '' : playbackUrl);
           const recoverQishui = current.source === 'qishui' && /\/api\/qishui-source(?:\?|$)/i.test(url)
             ? async () => {
-              const proxy = shouldProxyQishuiTrack(current, Boolean(useRoomStore.getState().room?.qishuiProxyEnabled));
-              const local = await resolveQishuiLocalPlaybackUrl(url, audioCacheAbort.signal, { proxy });
+              const local = await resolveQishuiLocalPlaybackUrl(url, audioCacheAbort.signal);
               if (local.status !== 'ok') throw new Error('汽水缓存回退失败');
               retainQishuiPlaybackUrl(local.url);
               return local.url;
@@ -2576,17 +2564,6 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     if (!canSyncAudioForQueue(controller.audio, roomState.current.queueId)) return;
     prefetchUpcomingFromRoom(roomState, { includeCurrent: roomState.isPlaying });
   }, [room?.queue, room?.nextRandom?.queueId, room?.nextRandom?.id, room?.current?.queueId, room?.current?.id, room?.current?.source]);
-
-  useEffect(() => {
-    const current = room?.current;
-    if (!current || current.source !== 'qishui') return;
-    if (!canSyncAudioForQueue(controller.audio, current.queueId)) return;
-    applyTrackLoudness(
-      currentLoudnessRef.current.loudness,
-      currentLoudnessRef.current.source || 'qishui',
-      room?.qishuiProxyPercent ?? -30,
-    );
-  }, [controller.audio, room?.current?.id, room?.current?.queueId, room?.current?.source, room?.qishuiProxyPercent]);
 
   useEffect(() => {
     return () => {

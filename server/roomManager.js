@@ -91,7 +91,6 @@ const DEFAULT_QUEUE_MAX_LENGTH = 200;
 export const MIN_PLAYBACK_RATE = 0.1;
 export const MAX_PLAYBACK_RATE = 3;
 export const DEFAULT_PLAYBACK_RATE = 1;
-export const DEFAULT_QISHUI_PROXY_PERCENT = -30;
 const ALLOWED_QUEUE_MAX_LENGTHS = [50, 100, 200];
 const ALLOWED_SONG_REQUEST_COOLDOWNS_SEC = [0, 10, 30, 60, 120];
 const DEFAULT_DISLIKE_SKIP_THRESHOLD = 5;
@@ -412,9 +411,14 @@ function normalizeMusicAccountEntry(raw) {
   const hasVip = Boolean(raw.hasVip);
   const id = cookieId || (hasVip ? "" : `local-fm-${raw.platform || "netease"}`);
   if (!id) return null;
+  const platform = raw.platform === "tencent" ? "tencent" : raw.platform === "kugou" ? "kugou" : raw.platform === "qishui" ? "qishui" : "netease";
+  const kugouPlatform = platform === "kugou" && (raw.kugouPlatform === "lite" || raw.kugouPlatform === "standard")
+    ? raw.kugouPlatform
+    : undefined;
   return {
     cookieId: id,
-    platform: raw.platform === "tencent" ? "tencent" : raw.platform === "kugou" ? "kugou" : raw.platform === "qishui" ? "qishui" : "netease",
+    platform,
+    ...(kugouPlatform ? { kugouPlatform } : {}),
     shared: hasVip ? Boolean(raw.shared) : false,
     hasVip,
     hasSvip: hasVip && Boolean(raw.hasSvip),
@@ -450,6 +454,7 @@ export function mergeSharedMusicAccount(current, upstream) {
     ...(remote || {}),
     cookieId: remote?.cookieId || local?.cookieId,
     platform: remote?.platform || local?.platform,
+    kugouPlatform: remote?.kugouPlatform || local?.kugouPlatform,
     shared: true,
     hasVip: remote?.hasVip ?? local?.hasVip ?? true,
     hasSvip: remote?.hasSvip ?? local?.hasSvip ?? false,
@@ -917,8 +922,6 @@ export function snapshotRoomForStorage(room) {
     neteaseFmMode: normalizeFmMode(room.neteaseFmMode),
     fmSource: normalizeFmSource(room.fmSource),
     fmModeBeforeOff: normalizeFmMode(room.fmModeBeforeOff),
-    qishuiProxyEnabled: room.qishuiProxyEnabled === true,
-    qishuiProxyPercent: normalizeQishuiProxyPercent(room.qishuiProxyPercent),
     playlistRoaming: normalizePlaylistRoaming(room.playlistRoaming),
     musicAccounts: normalizeMusicAccounts(room.musicAccounts),
     musicAccountSecrets: normalizeMusicAccountSecrets(room.musicAccountSecrets),
@@ -1035,8 +1038,6 @@ function restoreRoomFromStorage(data) {
   room.fmSource = normalizeFmSource(data.fmSource);
   const fmModeBeforeOff = normalizeFmMode(data.fmModeBeforeOff);
   room.fmModeBeforeOff = fmModeBeforeOff === FM_MODE_OFF ? DEFAULT_FM_MODE : fmModeBeforeOff;
-  room.qishuiProxyEnabled = data.qishuiProxyEnabled === true;
-  room.qishuiProxyPercent = normalizeQishuiProxyPercent(data.qishuiProxyPercent);
   room.playlistRoaming = normalizePlaylistRoaming(data.playlistRoaming);
   room.musicAccounts = normalizeMusicAccounts(data.musicAccounts);
   room.musicAccountSecrets = normalizeMusicAccountSecrets(data.musicAccountSecrets);
@@ -1414,8 +1415,18 @@ export function setSharedPlaybackMedia(roomId, payload = {}) {
   ) ? from : "";
   const loudness = payload.loudness && typeof payload.loudness === "object"
     ? Object.fromEntries(
-      ["gain", "peak", "lra"]
-        .map((key) => [key, Number(payload.loudness[key])])
+      [
+        ["gain", -40, 24],
+        ["peak", 0, 10],
+        ["lra", 0, 60],
+      ]
+        .map(([key, min, max]) => {
+          const raw = payload.loudness[key];
+          if (raw === null || raw === undefined || typeof raw === "boolean" || Array.isArray(raw)) return [key, NaN];
+          if (typeof raw === "string" && !raw.trim()) return [key, NaN];
+          const num = Number(raw);
+          return [key, Number.isFinite(num) && num >= min && num <= max ? num : NaN];
+        })
         .filter(([, value]) => Number.isFinite(value)),
     )
     : null;
@@ -1510,8 +1521,6 @@ function createEmptyRoom(roomId, name, passwordHash = null) {
     neteaseFmMode: DEFAULT_FM_MODE,
     fmSource: "netease",
     fmModeBeforeOff: DEFAULT_FM_MODE,
-    qishuiProxyEnabled: false,
-    qishuiProxyPercent: DEFAULT_QISHUI_PROXY_PERCENT,
     playlistRoaming: null,
     /** 房主扫码绑定的音源账号公开信息 */
     musicAccounts: { netease: null, tencent: null, kugou: null, qishui: null },
@@ -1963,14 +1972,6 @@ export function normalizePlaybackRate(value) {
   return Number.isFinite(rate) && rate >= MIN_PLAYBACK_RATE && rate <= MAX_PLAYBACK_RATE
     ? rate
     : DEFAULT_PLAYBACK_RATE;
-}
-
-export function normalizeQishuiProxyPercent(value) {
-  const percent = Math.trunc(Number(value));
-  if (!Number.isFinite(percent)) return DEFAULT_QISHUI_PROXY_PERCENT;
-  // 兼容旧版默认 100（原误作代理比例）并迁移为默认音量基准 -30%
-  if (percent === 100) return DEFAULT_QISHUI_PROXY_PERCENT;
-  return Math.min(50, Math.max(-90, percent));
 }
 
 function normalizeQueueMaxLength(value) {
@@ -3504,16 +3505,6 @@ export function setRoomFmMode(roomId, actorId, mode, connectionId = null, source
   return lazyRoomResult(room);
 }
 
-export function setQishuiProxyEnabled(roomId, actorId, enabled, connectionId = null, percent = DEFAULT_QISHUI_PROXY_PERCENT) {
-  const room = rooms.get(roomId);
-  if (!room) return { error: "房间不存在" };
-  if (!isOwnerConnection(room, actorId, connectionId)) return { error: "仅房主可设置汽水代理" };
-  room.qishuiProxyEnabled = enabled === true;
-  room.qishuiProxyPercent = normalizeQishuiProxyPercent(percent);
-  persistRoom(room);
-  return lazyRoomResult(room);
-}
-
 /** 更新房间音源账号公开缓存（VIP Cookie 在 Meting；无 VIP Cookie 在 musicAccountSecrets） */
 export function setRoomMusicAccountsCache(roomId, accounts) {
   const room = rooms.get(String(roomId || "").toUpperCase());
@@ -4561,6 +4552,9 @@ export function transferOwner(roomId, actorId, targetUserId, connectionId = null
   if (previousOwnerAccountId) void removeRoomFromAccountIndex(previousOwnerAccountId, room.id);
   // 同步设备绑定：否则原房主刷新进房时会因 creatorDeviceId 匹配被「恢复」为房主
   room.creatorDeviceId = sanitizeCreatorId(target.deviceId) || null;
+  // 房主转让必须清空原房主的房间音乐账号与私有凭证，防止新房主越权读取原房主私人歌单或复用凭证
+  room.musicAccounts = { netease: null, tencent: null, kugou: null, qishui: null };
+  room.musicAccountSecrets = { netease: null, tencent: null, kugou: null, qishui: null };
 
   // 原房主降为正式管理员（名额允许时），避免转让后立刻失去管理权
   if (actorId && actorId !== targetId) {
@@ -4613,6 +4607,9 @@ export function adminTransferOwner(roomId, targetUserId) {
   room.ownerAccountId = null;
   if (previousOwnerAccountId) void removeRoomFromAccountIndex(previousOwnerAccountId, room.id);
   room.creatorDeviceId = sanitizeCreatorId(target.deviceId) || null;
+  // 管理员强制转让房主时同样清空原房主的房间音乐账号与私有凭证
+  room.musicAccounts = { netease: null, tencent: null, kugou: null, qishui: null };
+  room.musicAccountSecrets = { netease: null, tencent: null, kugou: null, qishui: null };
 
   if (previousOwnerId && previousOwnerId !== targetId) {
     auto.delete(previousOwnerId);
@@ -7328,8 +7325,6 @@ function serializeRoom(room, options = {}) {
     neteaseFmMode: normalizeFmMode(room.neteaseFmMode),
     fmSource: normalizeFmSource(room.fmSource),
     fmModeBeforeOff: normalizeFmMode(room.fmModeBeforeOff),
-    qishuiProxyEnabled: room.qishuiProxyEnabled === true,
-    qishuiProxyPercent: normalizeQishuiProxyPercent(room.qishuiProxyPercent),
     playlistRoaming: normalizePlaylistRoaming(room.playlistRoaming),
     musicAccounts: normalizeMusicAccounts(room.musicAccounts),
     playMode: normalizePlayMode(room.playMode),
@@ -7419,8 +7414,6 @@ export function prepareRoomBroadcast(roomId) {
     neteaseFmMode: normalizeFmMode(room.neteaseFmMode),
     fmSource: normalizeFmSource(room.fmSource),
     fmModeBeforeOff: normalizeFmMode(room.fmModeBeforeOff),
-    qishuiProxyEnabled: room.qishuiProxyEnabled === true,
-    qishuiProxyPercent: normalizeQishuiProxyPercent(room.qishuiProxyPercent),
     playlistRoaming: normalizePlaylistRoaming(room.playlistRoaming),
     musicAccounts: normalizeMusicAccounts(room.musicAccounts),
     playMode: normalizePlayMode(room.playMode),

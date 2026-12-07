@@ -4,6 +4,7 @@ import { fetchWithTimeout } from '../../http';
 import { isSourceUnavailableMessage, SourceUnavailableError } from '../../../lib/audioPlaybackError';
 import { isExplicitAccountDenial } from '../../../lib/accountSessionRecovery';
 import { normalizeDurationMs } from '../../../lib/duration';
+import { parseFiniteLoudnessNumber } from '../../../lib/trackLoudness';
 
 const API_BASE = '/api/meting';
 
@@ -265,9 +266,9 @@ function createMetingProvider(
             const duration = Number(data.duration);
             const loudness = data.loudness && typeof data.loudness === 'object'
               ? Object.fromEntries(
-                Object.entries(data.loudness)
-                  .map(([key, value]) => [key, Number(value)])
-                  .filter(([, value]) => Number.isFinite(value)),
+                (['gain', 'peak', 'lra'] as const)
+                  .map((key) => [key, parseFiniteLoudnessNumber(data.loudness?.[key])] as const)
+                  .filter((entry): entry is [typeof entry[0], number] => entry[1] !== undefined),
               )
               : undefined;
             return {

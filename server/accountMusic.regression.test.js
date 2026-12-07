@@ -78,6 +78,10 @@ test('音乐凭证随账户加密持久化且公开响应不包含凭证', async
   assert.equal(JSON.stringify([...hashes.values()]).includes('private-cookie'), false);
   assert.equal(JSON.stringify(accounts).includes('private-cookie'), false);
   assert.equal((await service.list(otherId)).netease, null);
+  const ownCredential = await service.getCredential(accountId, 'netease');
+  assert.equal(ownCredential?.cookie, 'private-cookie');
+  assert.equal(ownCredential?.metadata?.nickname, '音乐账号');
+  assert.equal(await service.getCredential(otherId, 'netease'), null);
 });
 
 test('重建服务后新房间复用会员且原房间记录保持独立', async () => {
@@ -147,6 +151,30 @@ test('上游共享失败保留账号凭证和原共享状态', async () => {
 
 test('Redis 不可用时明确失败，不使用本地缓存保存账户凭证', async () => {
   const { service } = setup({ getStore: () => null });
+  await assert.rejects(service.list(''), { code: 'ACCOUNT_AUTH_REQUIRED' });
   await assert.rejects(service.list(accountId), { code: 'REDIS_UNAVAILABLE' });
   await assert.rejects(service.save(accountId, 'netease', metadata, 'private-cookie'), { code: 'REDIS_UNAVAILABLE' });
+});
+
+test('同号重存保留已共享状态与 revokeToken，且 markInvalid 仅按匹配凭证标记失效', async () => {
+  const { service } = setup();
+  await service.save(accountId, 'netease', { ...metadata, userId: 'u-888' }, 'cookie-v1');
+  await service.setShared(accountId, 'netease', true);
+  assert.equal((await service.list(accountId)).netease.shared, true);
+
+  // 房间重绑同号再次 save 不得清空 shared 与 revokeToken
+  await service.save(accountId, 'netease', { ...metadata, userId: 'u-888', nickname: '新昵称' }, 'cookie-v2');
+  const afterSave = (await service.list(accountId)).netease;
+  assert.equal(afterSave.shared, true);
+  assert.equal(afterSave.nickname, '新昵称');
+
+  // 旧凭证触发 markInvalid 不得误杀新凭证
+  const ignored = await service.markInvalid(accountId, 'netease', 'cookie-v1');
+  assert.equal(ignored, false);
+  assert.equal((await service.list(accountId)).netease.isValid, true);
+
+  // 匹配当前凭证触发 markInvalid 正确标记失效
+  const marked = await service.markInvalid(accountId, 'netease', 'cookie-v2');
+  assert.equal(marked, true);
+  assert.equal((await service.list(accountId)).netease.isValid, false);
 });

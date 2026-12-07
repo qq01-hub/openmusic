@@ -84,9 +84,6 @@ interface Props {
   enabledFmSources?: FmSource[];
   enabledMusicAccountPlatforms?: FmSource[];
   fmModeBeforeOff?: string;
-  qishuiProxyEnabled?: boolean;
-  qishuiProxyPercent?: number;
-  qishuiProxySaving?: boolean;
   initialTab?: SettingsTab;
   initialSection?: 'desk-pet';
   playlistRoaming?: { enabled: boolean; dedupeByName: boolean; playlists: Array<{ id: string; source: FmSource; name: string; url?: string; songs: { id: string; name: string; artist: string; source: string }[] }> } | null;
@@ -142,18 +139,18 @@ interface Props {
   identityGithubBound?: GithubBinding | null;
   musicAccounts?: RoomMusicAccounts;
   sharedMembershipEnabled?: boolean;
-  onMusicAccountCreateQr?: (platform: 'netease' | 'tencent' | 'kugou' | 'qishui') => Promise<{ success: boolean; error?: string; data?: Record<string, unknown> }>;
+  onMusicAccountCreateQr?: (platform: 'netease' | 'tencent' | 'kugou' | 'qishui', kugouPlatform?: 'lite' | 'standard') => Promise<{ success: boolean; error?: string; data?: Record<string, unknown> }>;
   onMusicAccountCheckQr?: (payload: Record<string, unknown>) => Promise<{ success: boolean; error?: string; data?: Record<string, unknown> }>;
   onMusicAccountBind?: (payload: {
     sessionId: string;
     shared?: boolean;
-  }) => Promise<{ success: boolean; error?: string; message?: string }>;
+  }) => Promise<{ success: boolean; error?: string; code?: string; shareIntercepted?: boolean; message?: string }>;
   onMusicAccountRefresh?: () => Promise<{ success: boolean; error?: string; data?: RoomMusicAccounts }>;
-  onMusicAccountSetShared?: (platform: 'netease' | 'tencent' | 'kugou' | 'qishui', shared: boolean) => Promise<{ success: boolean; error?: string }>;
+  onMusicAccountSetShared?: (platform: 'netease' | 'tencent' | 'kugou' | 'qishui', shared: boolean) => Promise<{ success: boolean; error?: string; code?: string; alreadyShared?: boolean }>;
   onMusicAccountUnbind?: (platform: 'netease' | 'tencent' | 'kugou' | 'qishui') => Promise<{ success: boolean; error?: string }>;
+  onOpenMusicLibrary?: (platform: 'netease' | 'tencent' | 'kugou' | 'qishui') => void;
   onClose: () => void;
   onSaveFmMode: (mode: string, source?: FmSource) => void;
-  onSaveQishuiProxy?: (enabled: boolean, percent: number) => void | Promise<void>;
   onSavePlaylistRoaming?: (payload: { platform?: 'netease' | 'qq' | 'kugou' | 'qishui'; input?: string; clear?: boolean; playlistId?: string; playlistSource?: FmSource; playlistName?: string; dedupeByName?: boolean; playlistEnabled?: boolean }) => Promise<{ success: boolean; error?: string }> | void;
   onOpenMemberModal: () => void;
   onSaveAnnouncement: (options: { enabled: boolean; text: string }) => void;
@@ -334,9 +331,6 @@ export default memo(function RoomSettingsModal({
   enabledFmSources,
   enabledMusicAccountPlatforms,
   fmModeBeforeOff,
-  qishuiProxyEnabled = false,
-  qishuiProxyPercent = -30,
-  qishuiProxySaving = false,
   initialTab,
   initialSection,
   playlistRoaming = null,
@@ -393,9 +387,9 @@ export default memo(function RoomSettingsModal({
   onMusicAccountRefresh,
   onMusicAccountSetShared,
   onMusicAccountUnbind,
+  onOpenMusicLibrary,
   onClose,
   onSaveFmMode,
-  onSaveQishuiProxy,
   onSavePlaylistRoaming,
   onOpenMemberModal,
   onSaveAnnouncement,
@@ -1115,6 +1109,7 @@ export default memo(function RoomSettingsModal({
               onRefresh={onMusicAccountRefresh}
               onSetShared={onMusicAccountSetShared}
               onUnbind={onMusicAccountUnbind}
+              onOpenMusicLibrary={onOpenMusicLibrary}
             />
           )}
 
@@ -1164,28 +1159,6 @@ export default memo(function RoomSettingsModal({
                       className="rounded-lg border border-netease-red/40 bg-netease-red/[0.12] px-3 py-2 text-xs text-white transition-colors hover:bg-netease-red/[0.2] disabled:opacity-50"
                     >保存</button>
                   </div>
-                </section>
-              )}
-
-              {isOwner && onSaveQishuiProxy && (
-                <section className="flex h-full flex-col rounded-2xl border border-white/10 bg-white/[0.025] p-4">
-                  <Toggle
-                    checked={qishuiProxyEnabled}
-                    disabled={qishuiProxySaving}
-                    onChange={(enabled) => { void onSaveQishuiProxy(enabled, qishuiProxyPercent); }}
-                    label="汽水同源代理"
-                    description="开启后通过本站同源代理转发加密音频并由浏览器本地解密，关闭则直连；下方百分比用于调整汽水内部音量基准（默认 -30%，滑块显示不变）"
-                  />
-                  <NumberStepper
-                    id="qishui-proxy-percent"
-                    value={qishuiProxyPercent}
-                    min={-90}
-                    max={50}
-                    disabled={qishuiProxySaving}
-                    suffix="% 音量基准"
-                    onChange={(percent) => { void onSaveQishuiProxy(qishuiProxyEnabled, percent); }}
-                    commitOnBlur
-                  />
                 </section>
               )}
 

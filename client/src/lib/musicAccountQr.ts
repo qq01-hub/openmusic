@@ -1,7 +1,43 @@
 export type MusicAccountPlatform = 'netease' | 'tencent' | 'kugou' | 'qishui';
+export type KugouEdition = 'lite' | 'standard';
+
+export const KUGOU_EDITION_META: Record<KugouEdition, {
+  label: string;
+  shortLabel: string;
+  hint: string;
+  waiting: string;
+  qrInstruction: string;
+}> = {
+  lite: {
+    label: '酷狗概念版',
+    shortLabel: '概念版',
+    hint: '可每日自动领概念 VIP',
+    waiting: '打开酷狗概念版 / 酷狗音乐 App 扫码',
+    qrInstruction: '使用酷狗概念版 / 酷狗音乐 App 扫码',
+  },
+  standard: {
+    label: '酷狗正版',
+    shortLabel: '正版',
+    hint: '支持正版 VIP / 超级 VIP',
+    waiting: '打开酷狗音乐 App 扫码',
+    qrInstruction: '使用酷狗音乐 App 扫码',
+  },
+};
+
+export function normalizeKugouEdition(value: unknown): KugouEdition | undefined {
+  const raw = textValue(value).toLowerCase();
+  if (raw === 'lite' || raw === 'concept' || raw === 'youth') return 'lite';
+  if (raw === 'standard' || raw === 'default' || raw === 'normal' || raw === 'official') return 'standard';
+  return undefined;
+}
+
+export function isAlreadySharedCode(code?: string): boolean {
+  return typeof code === 'string' && code.startsWith('MUSIC_ACCOUNT_ALREADY_SHARED');
+}
 
 export interface MusicAccountQrSession {
   platform: MusicAccountPlatform;
+  kugouPlatform?: KugouEdition;
   sessionId?: string;
   qrimg?: string;
   message?: string;

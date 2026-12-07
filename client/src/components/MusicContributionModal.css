@@ -528,6 +528,68 @@
   animation: om-share-qr-pop 480ms cubic-bezier(0.34, 1.38, 0.64, 1) both;
 }
 
+/* 重复共享暖心拦截徽章 */
+.om-share-warm-orb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.48);
+  background: radial-gradient(circle, rgba(251, 191, 36, 0.26), rgba(244, 114, 182, 0.08));
+  box-shadow: 0 0 42px rgba(251, 191, 36, 0.28);
+  animation: om-share-qr-pop 480ms cubic-bezier(0.34, 1.38, 0.64, 1) both;
+}
+
+/* 酷狗概念版 / 正版双态切换胶囊 */
+.om-share-edition-switch {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(7, 9, 16, 0.46);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.om-share-edition-switch__lens {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 2);
+  border-radius: 999px;
+  border: 1px solid rgb(var(--share-rgb) / 0.42);
+  background: linear-gradient(135deg, rgb(var(--share-rgb) / 0.28), rgb(var(--share-rgb-2) / 0.16));
+  box-shadow: 0 4px 14px rgb(var(--share-rgb) / 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transform: translate3d(calc(var(--edition-index, 0) * 100%), 0, 0);
+  transition: transform 320ms cubic-bezier(0.34, 1.28, 0.64, 1);
+  pointer-events: none;
+}
+
+.om-share-edition-switch__btn {
+  position: relative;
+  z-index: 1;
+  height: 30px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(244, 244, 246, 0.64);
+  transition: color 200ms ease;
+}
+
+.om-share-edition-switch__btn[aria-pressed='true'] {
+  color: #ffffff;
+}
+
+.om-share-edition-switch__btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 /* 致谢区紧凑型晶徽胶囊（覆盖全局 100% 宽度） */
 .om-share-hall .shared-contributor {
   width: auto;
@@ -680,6 +742,7 @@
   .om-share-aura,
   .om-share-qr-plate,
   .om-share-success-orb,
+  .om-share-warm-orb,
   .om-share-drawer,
   .om-share-drawer-scrim {
     animation: none !important;

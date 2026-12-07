@@ -8,6 +8,7 @@ import {
   Copy,
   Crown,
   Gem,
+  Heart,
   KeyRound,
   PenLine,
   QrCode,
@@ -23,10 +24,14 @@ import {
   type SharedContribution,
 } from '../api/musicContribution';
 import {
+  KUGOU_EDITION_META,
+  isAlreadySharedCode,
+  normalizeKugouEdition,
   normalizeQrImage,
   normalizeQrStatus,
   textValue,
   unwrapQrPayload,
+  type KugouEdition,
   type MusicAccountPlatform,
   type MusicAccountQrSession,
 } from '../lib/musicAccountQr';
@@ -137,11 +142,13 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
     [enabledPlatforms],
   );
   const [platform, setPlatform] = useState<MusicAccountPlatform>('netease');
+  const [kugouEdition, setKugouEdition] = useState<KugouEdition>('lite');
   const [session, setSession] = useState<MusicAccountQrSession | null>(null);
   const [qrPhase, setQrPhase] = useState<QrPhase>('loading');
   const [statusText, setStatusText] = useState('');
   const [secondVerifyUrl, setSecondVerifyUrl] = useState('');
   const [error, setError] = useState('');
+  const [warmNotice, setWarmNotice] = useState('');
   const [revokeError, setRevokeError] = useState('');
   const [success, setSuccess] = useState('');
   const [busy, setBusy] = useState(false);
@@ -170,6 +177,7 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
   const copyTimerRef = useRef<number>(0);
   const leavingRef = useRef(false);
   const providerRef = useRef(providerName);
+  const kugouEditionRef = useRef<KugouEdition>(kugouEdition);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const visibilityUnsubRef = useRef<(() => void) | null>(null);
   const runIdRef = useRef(0);
@@ -289,19 +297,27 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
     secondVerifySubmittedRef.current = false;
   }, [stopPoll]);
 
-  const startQr = useCallback(async (nextPlatform: MusicAccountPlatform) => {
+  const startQr = useCallback(async (nextPlatform: MusicAccountPlatform, nextKugouEdition?: KugouEdition) => {
     cancelRun();
     const runId = runIdRef.current;
+    const requestedEdition: KugouEdition | undefined = nextPlatform === 'kugou'
+      ? (nextKugouEdition || kugouEditionRef.current)
+      : undefined;
+    if (requestedEdition) {
+      kugouEditionRef.current = requestedEdition;
+      setKugouEdition(requestedEdition);
+    }
     setPlatform(nextPlatform);
-    setSession({ platform: nextPlatform });
+    setSession({ platform: nextPlatform, kugouPlatform: requestedEdition });
     setQrPhase('loading');
     secondVerifySubmittedRef.current = false;
     setBusy(true);
     setError('');
+    setWarmNotice('');
     setSuccess('');
     setStatusText('正在生成二维码…');
     try {
-      const created = await createContributionQr(nextPlatform);
+      const created = await createContributionQr(nextPlatform, requestedEdition);
       if (runId !== runIdRef.current) return;
       if (!created.success || !created.data) {
         setError(created.error || '二维码生成失败，请重试');
@@ -311,8 +327,16 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
         return;
       }
       const raw = unwrapQrPayload(created.data);
+      const resolvedEdition = nextPlatform === 'kugou'
+        ? (normalizeKugouEdition(raw.kugouPlatform) || requestedEdition || 'lite')
+        : undefined;
+      if (resolvedEdition) {
+        kugouEditionRef.current = resolvedEdition;
+        setKugouEdition(resolvedEdition);
+      }
       const next: MusicAccountQrSession = {
         platform: nextPlatform,
+        kugouPlatform: resolvedEdition,
         sessionId: textValue(raw.sessionId),
         qrimg: normalizeQrImage(raw.qrimg || raw.qrImage || raw.image || raw.base64),
       };
@@ -323,9 +347,12 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
         setStatusText('');
         return;
       }
+      const waitingText = nextPlatform === 'kugou' && resolvedEdition
+        ? KUGOU_EDITION_META[resolvedEdition].waiting
+        : PLATFORM_META[nextPlatform].waiting;
       setSession(next);
       setQrPhase('waiting');
-      setStatusText(PLATFORM_META[nextPlatform].waiting);
+      setStatusText(waitingText);
 
       let phase: 'waiting' | 'scanned' | 'done' = 'waiting';
       let checking = false;
@@ -372,7 +399,9 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
               ? '已扫码，请在 QQ 音乐 App 确认'
               : nextPlatform === 'qishui'
                 ? '已扫码，请在汽水音乐 App 确认'
-                : '已扫码，请在手机上确认',
+                : nextPlatform === 'kugou' && resolvedEdition
+                  ? `已扫码，请在手机确认（${KUGOU_EDITION_META[resolvedEdition].shortLabel}）`
+                  : '已扫码，请在手机上确认',
           );
           return;
         }
@@ -411,6 +440,16 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
             const bound = await bindContributionAccount(next.sessionId || '', name);
             if (runId !== runIdRef.current || !open) return;
             if (!bound.success) {
+              if (bound.alreadyShared || isAlreadySharedCode(bound.code)) {
+                setWarmNotice(bound.error || '这个账号已经在全站共享啦，不用重复添加，谢谢你的暖心支持 ♪');
+                setQrPhase('confirmed');
+                emitBloom([251, 191, 36]);
+                triggerCardSweep();
+                setStatusText('');
+                setSession(null);
+                void loadContributions();
+                return;
+              }
               setError(bound.error || '该账号暂不支持共享，请换一个会员账号');
               setQrPhase('error');
               setStatusText('');
@@ -442,7 +481,7 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
         }
         if (phase === 'waiting') {
           setQrPhase('waiting');
-          setStatusText(PLATFORM_META[nextPlatform].waiting);
+          setStatusText(waitingText);
         }
         if (phase === 'scanned') {
           setQrPhase('scanned');
@@ -451,7 +490,9 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
               ? '已扫码，请在 QQ 音乐 App 确认'
               : nextPlatform === 'qishui'
                 ? '已扫码，请在汽水音乐 App 确认'
-                : '已扫码，请在手机上确认',
+                : nextPlatform === 'kugou' && resolvedEdition
+                  ? `已扫码，请在手机确认（${KUGOU_EDITION_META[resolvedEdition].shortLabel}）`
+                  : '已扫码，请在手机上确认',
           );
         }
       };
@@ -504,6 +545,7 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
       setSession(null);
       setQrPhase('loading');
       setError('');
+      setWarmNotice('');
       setRevokeError('');
       setSuccess('');
       setStatusText('');
@@ -1028,10 +1070,10 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
                           }}
                           aria-hidden="true"
                         />
-                        <span>{activeMeta.fullName}</span>
+                        <span>{platform === 'kugou' ? KUGOU_EDITION_META[kugouEdition].label : activeMeta.fullName}</span>
                       </div>
 
-                      {!success && (
+                      {!success && !warmNotice && (
                         <Tooltip content="刷新二维码">
                           <button
                             type="button"
@@ -1046,8 +1088,31 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
                       )}
                     </div>
 
-                    {/* 核心扫码区 / 成功态 */}
-                    {success ? (
+                    {/* 核心扫码区 / 暖心拦截态 / 成功态 */}
+                    {warmNotice ? (
+                      <div className="w-full py-6">
+                        <div className="om-share-warm-orb">
+                          <Heart className="h-8 w-8 fill-amber-300/25 text-amber-300" />
+                        </div>
+                        <p className="mt-4 text-base font-semibold text-white">已经收到过这份心意啦</p>
+                        <p className="mx-auto mt-2 max-w-[280px] text-xs leading-relaxed text-amber-100/85">
+                          {warmNotice}
+                        </p>
+                        <div className="mt-5 flex items-center justify-center gap-2.5">
+                          <button type="button" onClick={() => void startQr(platform)} className="om-share-pill-btn">
+                            <QrCode className="h-3.5 w-3.5" />
+                            <span>换个账号</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={requestClose}
+                            className="inline-flex h-9 items-center rounded-full border border-amber-300/40 bg-amber-400/20 px-5 text-[13px] font-semibold text-amber-100 hover:bg-amber-400/30"
+                          >
+                            好哒
+                          </button>
+                        </div>
+                      </div>
+                    ) : success ? (
                       <div className="w-full py-6">
                         <div className="om-share-success-orb">
                           <CheckCircle2 className="h-9 w-9 text-emerald-300" />
@@ -1087,7 +1152,37 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
                       </div>
                     ) : (
                       <>
-                        <div className="mt-5">
+                        {platform === 'kugou' && (
+                          <div className="mt-3.5 w-full space-y-1.5">
+                            <div
+                              className="om-share-edition-switch"
+                              role="group"
+                              aria-label="选择酷狗客户端版本"
+                              style={{ ['--edition-index' as string]: kugouEdition === 'standard' ? 1 : 0 }}
+                            >
+                              <span className="om-share-edition-switch__lens" aria-hidden="true" />
+                              {(['lite', 'standard'] as const).map((edition) => (
+                                <button
+                                  key={edition}
+                                  type="button"
+                                  disabled={busy}
+                                  aria-pressed={kugouEdition === edition}
+                                  onClick={() => {
+                                    if (edition !== kugouEdition) void startQr('kugou', edition);
+                                  }}
+                                  className="om-share-edition-switch__btn"
+                                >
+                                  {KUGOU_EDITION_META[edition].label}
+                                </button>
+                              ))}
+                            </div>
+                            <p className="text-[11px] text-white/52">
+                              {KUGOU_EDITION_META[kugouEdition].hint}
+                            </p>
+                          </div>
+                        )}
+
+                        <div className={platform === 'kugou' ? 'mt-4' : 'mt-5'}>
                           <div className="om-share-qr-stage" data-phase={qrPhase}>
                             {qrDisplay ? (
                               <div key={`${platform}-${session?.sessionId || 'qr'}`} className="om-share-qr-plate">
@@ -1119,7 +1214,7 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
                             }}
                             aria-hidden="true"
                           />
-                          <span>{statusText || activeMeta.waiting}</span>
+                          <span>{statusText || (platform === 'kugou' ? KUGOU_EDITION_META[kugouEdition].waiting : activeMeta.waiting)}</span>
                           {(qrPhase === 'expired' || qrPhase === 'error') && (
                             <button
                               type="button"
@@ -1182,11 +1277,14 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                 {contributions.map((item, index) => {
                   const isSvip = item.tier === 'svip';
-                  const platformLabel = PLATFORM_META[item.platform]?.shortLabel || '网易';
+                  const normalizedEdition = item.platform === 'kugou' ? normalizeKugouEdition(item.kugouPlatform) : undefined;
+                  const platformLabel = normalizedEdition
+                    ? KUGOU_EDITION_META[normalizedEdition].label
+                    : (PLATFORM_META[item.platform]?.shortLabel || '网易');
                   return (
                     <Tooltip
                       key={`${item.platform}-${item.providerName}-${item.updatedAt}-${index}`}
-                      content={`${item.providerName} · ${platformLabel} ${isSvip ? 'SVIP' : 'VIP'}`}
+                      content={`${item.providerName} · ${platformLabel} ${isSvip ? 'SVIP' : 'VIP'}${item.source === 'room' ? ' · 房间共享' : ''}`}
                       side="top"
                       delay={180}
                       tapToShow
@@ -1317,12 +1415,14 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
                   }));
                   setRevokeBusy(false);
                   if (result.success) {
+                    cancelRun();
                     setRevokeInput('');
                     if (token === revokeToken) {
                       setRevokeToken('');
                       try { localStorage.removeItem('openmusic:contribution-revoke-id'); } catch { /* ignore */ }
                     }
                     setRevokeOpen(false);
+                    setWarmNotice('');
                     setSuccess(result.message || '共享已取消');
                     setQrPhase('confirmed');
                     void loadContributions();

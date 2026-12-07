@@ -1783,20 +1783,6 @@ export function useSocket() {
     });
   }, []);
 
-  const setRoomQishuiProxy = useCallback((enabled: boolean, percent = -30): Promise<{ success: boolean; error?: string; room?: RoomState }> => {
-    return emitWithAck<{ success: boolean; error?: string; room?: RoomState }>(
-      'set_room_qishui_proxy',
-      { enabled, percent },
-      { success: false, error: '连接超时，请重试' },
-    ).then((res) => {
-      if (res.success && res.room) {
-        applyRoomSnapshot(res.room);
-        cacheCurrentOwnerRoomConfig(res.room);
-      }
-      return res;
-    });
-  }, []);
-
   const setRoomPlaylistRoaming = useCallback((payload: { platform?: 'netease' | 'qq' | 'kugou' | 'qishui'; input?: string; clear?: boolean; playlistId?: string; playlistSource?: 'netease' | 'tencent' | 'kugou' | 'qishui'; playlistName?: string; dedupeByName?: boolean; playlistEnabled?: boolean }): Promise<{ success: boolean; error?: string; room?: RoomState }> => {
     return emitWithAck<{ success: boolean; error?: string; room?: RoomState }>(
       'set_room_playlist_roaming',
@@ -1812,10 +1798,13 @@ export function useSocket() {
     });
   }, []);
 
-  const createMusicAccountQr = useCallback((platform: 'netease' | 'tencent' | 'kugou' | 'qishui') => {
+  const createMusicAccountQr = useCallback((
+    platform: 'netease' | 'tencent' | 'kugou' | 'qishui',
+    kugouPlatform?: 'lite' | 'standard',
+  ) => {
     return emitWithAck<{ success: boolean; error?: string; data?: Record<string, unknown> }>(
       'music_account_qr_create',
-      { platform },
+      platform === 'kugou' && kugouPlatform ? { platform, kugouPlatform } : { platform },
       { success: false, error: '生成二维码超时，请重试' },
       SOCKET_MUSIC_ACCOUNT_ACK_TIMEOUT_MS,
     );
@@ -1837,6 +1826,8 @@ export function useSocket() {
     return emitWithAck<{
       success: boolean;
       error?: string;
+      code?: string;
+      shareIntercepted?: boolean;
       account?: import('../types').RoomMusicAccount;
       message?: string;
       room?: RoomState;
@@ -1871,6 +1862,8 @@ export function useSocket() {
     return emitWithAck<{
       success: boolean;
       error?: string;
+      code?: string;
+      alreadyShared?: boolean;
       account?: import('../types').RoomMusicAccount;
       room?: RoomState;
     }>(
@@ -2353,7 +2346,6 @@ export function useSocket() {
     cancelRoomPermanent,
 
     setRoomFmMode,
-    setRoomQishuiProxy,
     setRoomPlaylistRoaming,
 
     createMusicAccountQr,

@@ -5,6 +5,11 @@ import { clearAudioQueueBinding } from './audioTrackBinding';
 import { resetGalaxyAudioWireIfLoaded } from './galaxyAudioBridge';
 import { isSameOriginMediaUrl } from './mediaProxyUrl';
 import { releaseSongAudioSource } from './songAudioCache';
+import {
+  computeTrackLoudnessMultiplier,
+  DEFAULT_LOUDNESS_PREAMP_DB,
+  type TrackLoudnessInput,
+} from './trackLoudness';
 
 type AudioOutputNode = {
   context: AudioContext;
@@ -203,7 +208,7 @@ export function getSharedAudioOutput(): typeof output {
     outputContext ??= new AudioContextClass();
     if (outputContext.state !== 'running') void outputContext.resume().catch(() => {});
     const gain = outputContext.createGain();
-    gain.gain.value = Math.max(0.00001, useAudioStore.getState().volume * loudnessMultiplier);
+    gain.gain.value = Math.min(1, Math.max(0.00001, useAudioStore.getState().volume * loudnessMultiplier));
     gain.connect(outputContext.destination);
     if (!audio.src && !audio.crossOrigin) {
       audio.crossOrigin = 'anonymous';
@@ -298,21 +303,10 @@ function releaseAudioOutput(): void {
 }
 
 export function applyTrackLoudness(
-  loudness?: { gain?: number; peak?: number; lra?: number } | null,
-  source?: string,
-  qishuiVolumeDeltaPercent = -30,
+  loudness?: TrackLoudnessInput | null,
+  preampDb = DEFAULT_LOUDNESS_PREAMP_DB,
 ): void {
-  const gain = Number(loudness?.gain);
-  const peak = Number(loudness?.peak);
-  const safeGainDb = Number.isFinite(gain) ? Math.min(0, Math.max(-24, gain)) : 0;
-  const gainMultiplier = 10 ** (safeGainDb / 20);
-  const peakMultiplier = Number.isFinite(peak) && peak > 1 ? 0.98 / peak : 1;
-  const rawDelta = Number.isFinite(Number(qishuiVolumeDeltaPercent))
-    ? (Number(qishuiVolumeDeltaPercent) === 100 ? -30 : Number(qishuiVolumeDeltaPercent))
-    : -30;
-  const qishuiMultiplier = Math.min(1.5, Math.max(0.1, 1 + Math.min(50, Math.max(-90, rawDelta)) / 100));
-  const sourceMultiplier = source === 'qishui' ? qishuiMultiplier : source === 'kugou' ? 1.2 : 1;
-  loudnessMultiplier = Math.min(1.5, Math.max(0.05, Math.min(1, gainMultiplier, peakMultiplier) * sourceMultiplier));
+  loudnessMultiplier = computeTrackLoudnessMultiplier(loudness, preampDb);
   applyAudioVolume(useAudioStore.getState().volume);
 }
 

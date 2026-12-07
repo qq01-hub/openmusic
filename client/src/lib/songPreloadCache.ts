@@ -15,6 +15,7 @@ import {
   type ReferenceDurationInfo,
 } from './crossSourceMatch';
 import { prefetchQishuiLocalPlayback } from './qishuiLocalPlayback';
+import { parseFiniteLoudnessNumber } from './trackLoudness';
 import { shouldPrefetchCurrentSong } from './playbackPrefetchPolicy';
 import { isHttpsPageContext, isProxiedMediaUrl, shouldProxyPlaybackUrl, toProxiedMediaUrl } from './mediaProxyUrl';
 import { isIOS } from './audioUnlock';
@@ -138,8 +139,8 @@ function normalizeLoudness(value: unknown): TrackLoudness | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const result: TrackLoudness = {};
   for (const key of ['gain', 'peak', 'lra'] as const) {
-    const number = Number((value as Record<string, unknown>)[key]);
-    if (Number.isFinite(number)) result[key] = number;
+    const number = parseFiniteLoudnessNumber((value as Record<string, unknown>)[key]);
+    if (number !== undefined) result[key] = number;
   }
   return Object.keys(result).length > 0 ? result : undefined;
 }
@@ -609,14 +610,6 @@ function getEffectivePlaybackQuality(song: Pick<QueueItem, 'id' | 'source'>): st
     return getLowestQuality(source) ?? getUserPlaybackQuality(source);
   }
   return getUserPlaybackQuality(source);
-}
-
-export function shouldProxyQishuiTrack(
-  _song: Pick<QueueItem, 'queueId' | 'id'>,
-  enabled: boolean,
-  _percent?: number,
-): boolean {
-  return Boolean(enabled);
 }
 
 function songLikelyNeedsPlaybackProxy(song: Pick<QueueItem, 'source' | 'url'>): boolean {
@@ -1221,13 +1214,7 @@ export function prefetchQueueSongs(
     void fetchSongUrl(song, { allowQualityDowngrade: false }).then((result) => {
       if (!result?.url || !nextUp || song.queueId !== nextUp.queueId) return;
       if (songSourceOf(song) === 'qishui') {
-        const room = useRoomStore.getState().room;
-        const proxyQishui = shouldProxyQishuiTrack(
-          song,
-          Boolean(room?.qishuiProxyEnabled),
-          Number(room?.qishuiProxyPercent ?? 100),
-        );
-        prefetchQishuiLocalPlayback(result.url, proxyQishui, Boolean(useRoomStore.getState().isPlaybackLeader));
+        prefetchQishuiLocalPlayback(result.url);
         return;
       }
       if (isProxiedMediaUrl(result.url)) {

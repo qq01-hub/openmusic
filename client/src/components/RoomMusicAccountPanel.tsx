@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getMusicVerificationSandbox } from '../lib/harmonyMediaSession';
-import { Loader2, QrCode, Trash2 } from 'lucide-react';
+import { Heart, Library, Loader2, QrCode, Trash2 } from 'lucide-react';
 import MusicLoading from './MusicLoading';
 import type { RoomMusicAccount, RoomMusicAccounts } from '../types';
 import {
+  KUGOU_EDITION_META,
+  isAlreadySharedCode,
+  normalizeKugouEdition,
   normalizeQrImage,
   normalizeQrStatus,
   textValue,
   unwrapQrPayload,
+  type KugouEdition,
   type MusicAccountQrSession,
 } from '../lib/musicAccountQr';
 
@@ -17,15 +21,16 @@ interface Props {
   accounts: RoomMusicAccounts;
   sharedMembershipEnabled?: boolean;
   enabledPlatforms?: Platform[];
-  onCreateQr: (platform: Platform) => Promise<{ success: boolean; error?: string; data?: Record<string, unknown> }>;
+  onCreateQr: (platform: Platform, kugouPlatform?: KugouEdition) => Promise<{ success: boolean; error?: string; data?: Record<string, unknown> }>;
   onCheckQr: (payload: Record<string, unknown>) => Promise<{ success: boolean; error?: string; data?: Record<string, unknown> }>;
   onBind: (payload: {
     sessionId: string;
     shared?: boolean;
-  }) => Promise<{ success: boolean; error?: string; message?: string }>;
+  }) => Promise<{ success: boolean; error?: string; code?: string; shareIntercepted?: boolean; message?: string }>;
   onRefresh: () => Promise<{ success: boolean; error?: string; data?: RoomMusicAccounts }>;
-  onSetShared: (platform: Platform, shared: boolean) => Promise<{ success: boolean; error?: string }>;
+  onSetShared: (platform: Platform, shared: boolean) => Promise<{ success: boolean; error?: string; code?: string; alreadyShared?: boolean }>;
   onUnbind: (platform: Platform) => Promise<{ success: boolean; error?: string }>;
+  onOpenMusicLibrary?: (platform: Platform) => void;
 }
 
 function getShareBannerText(accounts: RoomMusicAccounts): string {
@@ -147,16 +152,61 @@ function QrBlock({
   );
 }
 
+function KugouEditionSelector({
+  edition,
+  disabled,
+  onChange,
+}: {
+  edition: KugouEdition;
+  disabled?: boolean;
+  onChange: (next: KugouEdition) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div
+        role="group"
+        aria-label="选择酷狗客户端版本"
+        className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-black/25 p-1"
+      >
+        {(['lite', 'standard'] as const).map((item) => {
+          const selected = edition === item;
+          return (
+            <button
+              key={item}
+              type="button"
+              disabled={disabled}
+              aria-pressed={selected}
+              onClick={() => onChange(item)}
+              className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                selected
+                  ? 'bg-sky-400/20 text-white shadow-sm ring-1 ring-sky-400/35'
+                  : 'text-netease-muted hover:bg-white/[0.05] hover:text-white/85'
+              }`}
+            >
+              {KUGOU_EDITION_META[item].label}
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-[11px] text-netease-muted">{KUGOU_EDITION_META[edition].hint}</p>
+    </div>
+  );
+}
+
 function PlatformCard({
+  platform,
   label,
   account,
   sharedMembershipEnabled,
   busy,
   wantShared,
   onWantSharedChange,
+  kugouEdition,
+  onKugouEditionChange,
   onStartQr,
   onToggleShared,
   onUnbind,
+  onOpenLibrary,
   scanning,
   qrDisplay,
   qrInstruction,
@@ -164,16 +214,21 @@ function PlatformCard({
   onCancelQr,
   error,
   hint,
+  hintWarm,
 }: {
+  platform: Platform;
   label: string;
   account: RoomMusicAccount | null;
   sharedMembershipEnabled: boolean;
   busy: boolean;
   wantShared: boolean;
   onWantSharedChange: (v: boolean) => void;
+  kugouEdition: KugouEdition;
+  onKugouEditionChange: (next: KugouEdition) => void;
   onStartQr: () => void;
   onToggleShared: (shared: boolean) => void;
   onUnbind: () => void;
+  onOpenLibrary?: () => void;
   scanning: boolean;
   qrDisplay: string;
   qrInstruction: string;
@@ -181,27 +236,45 @@ function PlatformCard({
   onCancelQr: () => void;
   error?: string;
   hint?: string;
+  hintWarm?: boolean;
 }) {
+  const normalizedEdition = platform === 'kugou' ? normalizeKugouEdition(account?.kugouPlatform) : undefined;
+  const editionBadge = normalizedEdition ? KUGOU_EDITION_META[normalizedEdition].shortLabel : '';
   return (
     <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
       <div className="flex items-center justify-between gap-2">
         <h4 className="text-sm font-medium text-white">{label}</h4>
         {account ? (
-          <span
-            className={`rounded-full px-2 py-0.5 text-[10px] ${
-              account.hasVip
-                ? account.shared
-                  ? 'bg-emerald-400/15 text-emerald-300'
-                  : 'bg-sky-400/15 text-sky-300'
-                : 'bg-amber-400/15 text-amber-300'
-            }`}
-          >
-            {account.hasSvip ? '支持 SVIP' : account.hasVip ? '支持 VIP' : '仅漫游'}
-          </span>
+          <div className="flex items-center gap-1.5">
+            {editionBadge && (
+              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-white/80">
+                {editionBadge}
+              </span>
+            )}
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] ${
+                account.hasVip
+                  ? account.shared
+                    ? 'bg-emerald-400/15 text-emerald-300'
+                    : 'bg-sky-400/15 text-sky-300'
+                  : 'bg-amber-400/15 text-amber-300'
+              }`}
+            >
+              {account.hasSvip ? '支持 SVIP' : account.hasVip ? '支持 VIP' : '仅漫游'}
+            </span>
+          </div>
         ) : (
           <span className="text-[10px] text-netease-muted">未绑定</span>
         )}
       </div>
+
+      {platform === 'kugou' && (
+        <KugouEditionSelector
+          edition={kugouEdition}
+          disabled={busy}
+          onChange={onKugouEditionChange}
+        />
+      )}
 
       {scanning ? (
         <QrBlock
@@ -248,6 +321,18 @@ function PlatformCard({
             />
           ) : null}
 
+          {onOpenLibrary && account.isValid !== false && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onOpenLibrary}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-300/20 bg-rose-400/10 py-2 text-xs font-medium text-rose-100 transition-colors hover:border-rose-300/35 hover:bg-rose-400/18 disabled:opacity-50"
+            >
+              <Library className="h-3.5 w-3.5 text-rose-300" />
+              <span>浏览我的歌单与喜欢</span>
+            </button>
+          )}
+
           <div className="flex gap-2">
             <button
               type="button"
@@ -290,7 +375,16 @@ function PlatformCard({
       )}
 
       {error && <p className="text-xs text-red-300">{error}</p>}
-      {hint && !error && <p className="text-xs text-amber-300/90">{hint}</p>}
+      {hint && !error && (
+        hintWarm ? (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-300/25 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-100">
+            <Heart className="mt-0.5 h-3.5 w-3.5 shrink-0 fill-amber-300/25 text-amber-300" />
+            <span>{hint}</span>
+          </div>
+        ) : (
+          <p className="text-xs text-amber-300/90">{hint}</p>
+        )
+      )}
     </div>
   );
 }
@@ -304,6 +398,7 @@ export default function RoomMusicAccountPanel({
   onRefresh,
   onSetShared,
   onUnbind,
+  onOpenMusicLibrary,
   enabledPlatforms,
 }: Props) {
   const platforms = useMemo(
@@ -311,11 +406,15 @@ export default function RoomMusicAccountPanel({
     [enabledPlatforms],
   );
   const [activePlatform, setActivePlatform] = useState<Platform>('netease');
+  const [kugouEdition, setKugouEdition] = useState<KugouEdition>(accounts.kugou?.kugouPlatform || 'lite');
+  const kugouEditionTouchedRef = useRef(false);
+  const kugouEditionRef = useRef<KugouEdition>(kugouEdition);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [errorPlatform, setErrorPlatform] = useState<Platform | null>(null);
   const [hint, setHint] = useState('');
   const [hintPlatform, setHintPlatform] = useState<Platform | null>(null);
+  const [hintWarm, setHintWarm] = useState(false);
   const [statusText, setStatusText] = useState('');
   const [secondVerifyUrl, setSecondVerifyUrl] = useState('');
   const [session, setSession] = useState<MusicAccountQrSession | null>(null);
@@ -330,6 +429,13 @@ export default function RoomMusicAccountPanel({
   const runIdRef = useRef(0);
   const secondVerifySubmittedRef = useRef(false);
   const secondVerifyFrameRef = useRef<HTMLIFrameElement | null>(null);
+
+  useEffect(() => {
+    if (!kugouEditionTouchedRef.current && accounts.kugou?.kugouPlatform) {
+      kugouEditionRef.current = accounts.kugou.kugouPlatform;
+      setKugouEdition(accounts.kugou.kugouPlatform);
+    }
+  }, [accounts.kugou?.kugouPlatform]);
 
   useEffect(() => {
     if (!sharedMembershipEnabled) {
@@ -348,6 +454,9 @@ export default function RoomMusicAccountPanel({
   const cancelQr = useCallback(() => {
     runIdRef.current += 1;
     stopPoll();
+    bindingRef.current = false;
+    secondVerifySubmittedRef.current = false;
+    setBusy(false);
     setSession(null);
     setStatusText('');
     setSecondVerifyUrl('');
@@ -355,6 +464,7 @@ export default function RoomMusicAccountPanel({
     setErrorPlatform(null);
     setHint('');
     setHintPlatform(null);
+    setHintWarm(false);
   }, [stopPoll]);
 
   useEffect(() => {
@@ -403,8 +513,12 @@ export default function RoomMusicAccountPanel({
           setErrorPlatform(platform);
           setHint('');
           setHintPlatform(null);
+          setHintWarm(false);
           secondVerifySubmittedRef.current = false;
           return;
+        }
+        if (res.shareIntercepted) {
+          setWantShared((current) => ({ ...current, [platform]: false }));
         }
         setSession(null);
         setStatusText('');
@@ -412,6 +526,7 @@ export default function RoomMusicAccountPanel({
         setErrorPlatform(null);
         setHint(res.message || '');
         setHintPlatform(res.message ? platform : null);
+        setHintWarm(Boolean(res.shareIntercepted || isAlreadySharedCode(res.code)));
         stopPoll();
       } finally {
         bindingRef.current = false;
@@ -422,18 +537,28 @@ export default function RoomMusicAccountPanel({
   );
 
   const startQr = useCallback(
-    async (platform: Platform) => {
+    async (platform: Platform, nextKugouEdition?: KugouEdition) => {
       stopPoll();
       const runId = ++runIdRef.current;
+      const requestedEdition: KugouEdition | undefined = platform === 'kugou'
+        ? (nextKugouEdition || kugouEditionRef.current)
+        : undefined;
+      if (requestedEdition) {
+        kugouEditionRef.current = requestedEdition;
+        setKugouEdition(requestedEdition);
+      }
       setError('');
       setErrorPlatform(null);
+      setHint('');
+      setHintPlatform(null);
+      setHintWarm(false);
       setStatusText('生成二维码…');
       setBusy(true);
-      setSession({ platform });
+      setSession({ platform, kugouPlatform: requestedEdition });
       secondVerifySubmittedRef.current = false;
       bindingRef.current = false;
       try {
-        const res = await onCreateQr(platform);
+        const res = await onCreateQr(platform, requestedEdition);
         if (runId !== runIdRef.current) return;
         if (!res.success || !res.data) {
           setError(res.error || '生成失败');
@@ -443,8 +568,16 @@ export default function RoomMusicAccountPanel({
           return;
         }
         const raw = unwrapQrPayload(res.data);
+        const resolvedEdition = platform === 'kugou'
+          ? (normalizeKugouEdition(raw.kugouPlatform) || requestedEdition || 'lite')
+          : undefined;
+        if (resolvedEdition) {
+          kugouEditionRef.current = resolvedEdition;
+          setKugouEdition(resolvedEdition);
+        }
         const next: MusicAccountQrSession = {
           platform,
+          kugouPlatform: resolvedEdition,
           sessionId: textValue(raw.sessionId),
           qrimg: normalizeQrImage(raw.qrimg || raw.qrImage || raw.image || raw.base64),
           message: textValue(raw.message || raw.msg) || undefined,
@@ -457,8 +590,11 @@ export default function RoomMusicAccountPanel({
           stopPoll();
           return;
         }
+        const waitingText = platform === 'kugou' && resolvedEdition
+          ? `等待扫码（${KUGOU_EDITION_META[resolvedEdition].label}）…`
+          : PLATFORM_META[platform].waitingText;
         setSession(next);
-        setStatusText(PLATFORM_META[platform].waitingText);
+        setStatusText(waitingText);
 
         // 状态水位：waiting < scanned < confirmed，禁止回退到「等待扫码」
         let phase: 'waiting' | 'scanned' | 'done' = 'waiting';
@@ -524,7 +660,7 @@ export default function RoomMusicAccountPanel({
 
           // waiting / 其它：已扫过就不要把文案打回「等待扫码」
           if (phase === 'waiting') {
-            setStatusText(PLATFORM_META[platform].waitingText);
+            setStatusText(waitingText);
           } else if (phase === 'scanned') {
             setStatusText(platform === 'tencent' ? '已扫码，请在 QQ 音乐 App 上确认' : platform === 'qishui' ? '已扫码，请在汽水音乐 App 上确认（5 秒后再次检查）' : '已扫码，请在手机上确认');
           }
@@ -553,12 +689,15 @@ export default function RoomMusicAccountPanel({
           })();
         }, platform === 'qishui' ? 5000 : 2000);
       } catch (e) {
+        if (runId !== runIdRef.current) return;
         setError(e instanceof Error ? e.message : '生成失败');
         setErrorPlatform(platform);
         setStatusText('');
         setSession(null);
       } finally {
-        setBusy(false);
+        if (runId === runIdRef.current) {
+          setBusy(false);
+        }
       }
     },
     [finishBind, onCheckQr, onCreateQr, stopPoll],
@@ -566,24 +705,54 @@ export default function RoomMusicAccountPanel({
 
   const qrDisplay = session?.qrimg || '';
 
+  const handleKugouEditionChange = useCallback(
+    (nextEdition: KugouEdition) => {
+      if (nextEdition === kugouEditionRef.current) return;
+      kugouEditionTouchedRef.current = true;
+      kugouEditionRef.current = nextEdition;
+      setKugouEdition(nextEdition);
+      if (session?.platform === 'kugou') {
+        void startQr('kugou', nextEdition);
+      }
+    },
+    [session?.platform, startQr],
+  );
+
   const cardProps = (platform: Platform, label: string) => ({
+    platform,
     label,
     account: accounts[platform],
     sharedMembershipEnabled,
     busy,
     wantShared: wantShared[platform],
     onWantSharedChange: (v: boolean) => setWantShared((s) => ({ ...s, [platform]: v })),
+    kugouEdition,
+    onKugouEditionChange: handleKugouEditionChange,
     onStartQr: () => void startQr(platform),
     onToggleShared: (shared: boolean) => {
       setBusy(true);
       void onSetShared(platform, shared)
         .then((res) => {
           if (!res.success) {
-            setError(res.error || (shared ? '加入共享失败' : '移出共享失败'));
-            setErrorPlatform(platform);
+            if (res.alreadyShared || isAlreadySharedCode(res.code)) {
+              setError('');
+              setErrorPlatform(null);
+              setHint(res.error || '这个账号已经在全站共享啦，无需重复共享，谢谢你的支持 ♪');
+              setHintPlatform(platform);
+              setHintWarm(true);
+            } else {
+              setError(res.error || (shared ? '加入共享失败' : '移出共享失败'));
+              setErrorPlatform(platform);
+              setHint('');
+              setHintPlatform(null);
+              setHintWarm(false);
+            }
           } else {
             setError('');
             setErrorPlatform(null);
+            setHint('');
+            setHintPlatform(null);
+            setHintWarm(false);
           }
         })
         .finally(() => setBusy(false));
@@ -598,17 +767,24 @@ export default function RoomMusicAccountPanel({
           } else {
             setError('');
             setErrorPlatform(null);
+            setHint('');
+            setHintPlatform(null);
+            setHintWarm(false);
           }
         })
         .finally(() => setBusy(false));
     },
+    onOpenLibrary: onOpenMusicLibrary ? () => onOpenMusicLibrary(platform) : undefined,
     scanning: session?.platform === platform,
     qrDisplay: session?.platform === platform ? qrDisplay : '',
-    qrInstruction: PLATFORM_META[platform].qrInstruction,
+    qrInstruction: platform === 'kugou'
+      ? KUGOU_EDITION_META[kugouEdition].qrInstruction
+      : PLATFORM_META[platform].qrInstruction,
     statusText: session?.platform === platform ? statusText : '',
     onCancelQr: cancelQr,
     error: errorPlatform === platform ? error : undefined,
     hint: hintPlatform === platform ? hint : undefined,
+    hintWarm: hintPlatform === platform ? hintWarm : false,
   });
 
   const shareBannerText = useMemo(() => getShareBannerText(accounts), [accounts]);

@@ -250,6 +250,28 @@ export default function RoomAiDesktopPet({
     setTiltDeg(tilt);
   }, []);
 
+  const commitFacingLeft = useCallback((next: boolean) => {
+    if (facingLeftRef.current === next) return;
+    facingLeftRef.current = next;
+    setFacingLeft(next);
+  }, []);
+
+  // 启动漫游时同步更新朝向，避免进入 roam 的首帧仍沿用旧朝向导致短暂反向跑动
+  const startRoamTo = useCallback(
+    (
+      target: { x: number; y: number; speed: number; onArrive?: () => void },
+      nextState: 'roam' | 'surf_progress' = 'roam',
+    ) => {
+      const dx = target.x - posRef.current.x;
+      if (Math.abs(dx) > 1) {
+        commitFacingLeft(dx < 0);
+      }
+      roamTargetRef.current = target;
+      setPetState(nextState);
+    },
+    [commitFacingLeft],
+  );
+
   useLayoutEffect(() => {
     applyPetTransform(posRef.current.x, posRef.current.y);
   }, [effectiveScale, applyPetTransform]);
@@ -537,8 +559,7 @@ export default function RoomAiDesktopPet({
     const dest = clampViewportPos(rawX, rawY);
 
     commitTilt(0);
-    setPetState('roam');
-    roamTargetRef.current = {
+    startRoamTo({
       x: dest.x,
       y: dest.y,
       speed: 210,
@@ -557,9 +578,9 @@ export default function RoomAiDesktopPet({
           setPetState('idle');
         }, 5000);
       },
-    };
+    });
     return true;
-  }, [clampViewportPos, commitTilt, findRoomUiTargets, say, spawnParticle]);
+  }, [clampViewportPos, commitTilt, findRoomUiTargets, say, spawnParticle, startRoamTo]);
 
   // 动作3：偷偷点击某个按钮，不触发实际效果，反而被按钮弹飞并傲娇生气！（Sneak Click & Bounce）
   const triggerSneakClickButtonAction = useCallback((silent = false) => {
@@ -574,10 +595,9 @@ export default function RoomAiDesktopPet({
     );
 
     commitTilt(0);
-    setPetState('roam');
     if (!silent) say(`🐾 嘿嘿，趁没人注意，本鱼悄悄去戳一下「${name}」按钮…`, 2600);
 
-    roamTargetRef.current = {
+    startRoamTo({
       x: dest.x,
       y: dest.y,
       speed: 240,
@@ -610,9 +630,9 @@ export default function RoomAiDesktopPet({
           if (!silent) say(angryLines[Math.floor(Math.random() * angryLines.length)], 5600, { force: true });
         }, 620);
       },
-    };
+    });
     return true;
-  }, [clampViewportPos, commitTilt, findRoomUiTargets, say, spawnButtonRipple, spawnParticle, triggerSquash]);
+  }, [clampViewportPos, commitTilt, findRoomUiTargets, say, spawnButtonRipple, spawnParticle, startRoamTo, triggerSquash]);
 
   // 动作4：在底栏播放进度条上踩着音浪冲浪滑行（Surf Progress Bar）
   const triggerSurfProgressAction = useCallback((silent = false) => {
@@ -625,14 +645,12 @@ export default function RoomAiDesktopPet({
     const endX = Math.min(w - PET_W - 24, Math.round(w * 0.78));
 
     commitTilt(0);
-    setPetState('roam');
-    roamTargetRef.current = {
+    startRoamTo({
       x: startX,
       y: surfY,
       speed: 250,
       onArrive: () => {
-        setPetState('surf_progress');
-        setFacingLeft(false);
+        commitFacingLeft(false);
         spawnParticle('note', '🌊', -12, 16);
         spawnParticle('note', '♪', 14, -10);
         const songTitle = (currentSong?.name || '这首歌').slice(0, 14);
@@ -642,7 +660,7 @@ export default function RoomAiDesktopPet({
             : '🏄‍♀️ 踩着底栏进度条滑板巡航～快点播一首嗨歌掀起音浪吧！',
           5600,
         );
-        roamTargetRef.current = {
+        startRoamTo({
           x: endX,
           y: surfY,
           speed: 155,
@@ -651,10 +669,10 @@ export default function RoomAiDesktopPet({
             spawnParticle('spark', '✨', 0, -12);
             setPetState('idle');
           },
-        };
+        }, 'surf_progress');
       },
-    };
-  }, [commitTilt, currentSong?.name, isPlaying, say, spawnParticle, triggerSquash]);
+    });
+  }, [commitFacingLeft, commitTilt, currentSong?.name, isPlaying, say, spawnParticle, startRoamTo, triggerSquash]);
 
   // 动作5：坐在播放队列面板顶部甩竿垂钓待播好歌（Fish in Queue）
   const triggerFishQueueAction = useCallback((silent = false) => {
@@ -665,8 +683,7 @@ export default function RoomAiDesktopPet({
       : clampViewportPos(window.innerWidth * 0.52, window.innerHeight * 0.28);
 
     commitTilt(0);
-    setPetState('roam');
-    roamTargetRef.current = {
+    startRoamTo({
       x: dest.x,
       y: dest.y,
       speed: 220,
@@ -688,8 +705,8 @@ export default function RoomAiDesktopPet({
           setPetState('idle');
         }, 4800);
       },
-    };
-  }, [clampViewportPos, commitTilt, queueLength, say, spawnParticle, triggerSquash]);
+    });
+  }, [clampViewportPos, commitTilt, queueLength, say, spawnParticle, startRoamTo, triggerSquash]);
 
   // 动作6：跑到左下角专辑封面旁戴墨镜搓碟打碟（DJ Scratch Cover）
   const triggerDjCoverAction = useCallback((silent = false) => {
@@ -700,8 +717,7 @@ export default function RoomAiDesktopPet({
       : clampViewportPos(48, window.innerHeight - PET_H - 80);
 
     commitTilt(0);
-    setPetState('roam');
-    roamTargetRef.current = {
+    startRoamTo({
       x: dest.x,
       y: dest.y,
       speed: 230,
@@ -719,8 +735,8 @@ export default function RoomAiDesktopPet({
           setPetState('idle');
         }, 5200);
       },
-    };
-  }, [clampViewportPos, commitTilt, currentSong?.name, say, spawnParticle]);
+    });
+  }, [clampViewportPos, commitTilt, currentSong?.name, say, spawnParticle, startRoamTo]);
 
   // 动作7：在热榜或搜索区举着放大镜寻宝（Treasure Hunt Hotlist）
   const triggerTreasureHotAction = useCallback((silent = false) => {
@@ -733,8 +749,7 @@ export default function RoomAiDesktopPet({
       : clampViewportPos(90, window.innerHeight * 0.36);
 
     commitTilt(0);
-    setPetState('roam');
-    roamTargetRef.current = {
+    startRoamTo({
       x: dest.x,
       y: dest.y,
       speed: 215,
@@ -748,8 +763,8 @@ export default function RoomAiDesktopPet({
           setPetState('idle');
         }, 5000);
       },
-    };
-  }, [clampViewportPos, commitTilt, say, spawnParticle]);
+    });
+  }, [clampViewportPos, commitTilt, say, spawnParticle, startRoamTo]);
 
   // 动作8：趴在聊天室输入框上沿擦灰尘催大家聊天点歌（Perch Chat Input）
   const triggerPerchChatAction = useCallback((silent = false) => {
@@ -760,8 +775,7 @@ export default function RoomAiDesktopPet({
       : clampViewportPos(window.innerWidth - PET_W - 80, window.innerHeight - PET_H - 130);
 
     commitTilt(0);
-    setPetState('roam');
-    roamTargetRef.current = {
+    startRoamTo({
       x: dest.x,
       y: dest.y,
       speed: 220,
@@ -781,8 +795,8 @@ export default function RoomAiDesktopPet({
           setPetState('idle');
         }, 5200);
       },
-    };
-  }, [aiEnabled, botName, clampViewportPos, commitTilt, say, spawnParticle]);
+    });
+  }, [aiEnabled, botName, clampViewportPos, commitTilt, say, spawnParticle, startRoamTo]);
 
   const petAiHandlerRef = useRef<(command: 'get_state' | 'control', args: DeskPetAiArgs) => DeskPetAiResult>(() => ({ success: false }));
   petAiHandlerRef.current = (command, args) => {
@@ -1104,12 +1118,10 @@ export default function RoomAiDesktopPet({
             posRef.current.y +
             (dy / dist) * stepDist +
             Math.sin(now / 150) * 0.45;
-          const nextFacing = dx < 0;
-          if (facingLeftRef.current !== nextFacing) {
-            facingLeftRef.current = nextFacing;
-            setFacingLeft(nextFacing);
+          if (Math.abs(dx) > 0.5) {
+            commitFacingLeft(dx < 0);
           }
-          applyPetTransform(nx, ny, nextFacing ? -5 : 5);
+          applyPetTransform(nx, ny, facingLeftRef.current ? -5 : 5);
         }
       }
 
@@ -1138,7 +1150,7 @@ export default function RoomAiDesktopPet({
       unsubscribeVisibility();
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [clampViewportPos, deskPetEnabled, needsAnimationLoop, petEnabled, physicsEnabled, triggerSquash]);
+  }, [clampViewportPos, commitFacingLeft, deskPetEnabled, needsAnimationLoop, petEnabled, physicsEnabled, triggerSquash]);
 
   // AI 自主行为调度器：根据用户个人开关自动在 待机 / 走动漫游 / 玩耍 / 组件互动 / 音乐碎碎念 之间切换
   useEffect(() => {
@@ -1166,8 +1178,7 @@ export default function RoomAiDesktopPet({
             40 + Math.random() * Math.max(120, w - PET_W - 80),
             72 + Math.random() * Math.max(120, h - PET_H - 180),
           );
-          setPetState('roam');
-          roamTargetRef.current = { x: dest.x, y: dest.y, speed: 135 };
+          startRoamTo({ x: dest.x, y: dest.y, speed: 135 });
         });
       }
 
@@ -1220,6 +1231,7 @@ export default function RoomAiDesktopPet({
     playEnabled,
     roamEnabled,
     say,
+    startRoamTo,
     triggerDjCoverAction,
     triggerFishQueueAction,
     triggerPerchChatAction,

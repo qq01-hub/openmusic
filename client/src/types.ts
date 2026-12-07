@@ -247,6 +247,7 @@ export interface SkipRequest {
 export interface RoomMusicAccount {
   cookieId: string;
   platform: 'netease' | 'tencent' | 'kugou' | 'qishui';
+  kugouPlatform?: 'lite' | 'standard';
   shared: boolean;
   hasVip: boolean;
   hasSvip?: boolean;
@@ -332,9 +333,6 @@ export interface RoomState {
   fmSource?: 'netease' | 'tencent' | 'kugou' | 'qishui';
   /** 漫游关闭前的模式，重新开启时恢复 */
   fmModeBeforeOff?: string;
-  /** 汽水密文是否经同源代理后仍在浏览器本地解密 */
-  qishuiProxyEnabled?: boolean;
-  qishuiProxyPercent?: number;
   /** 队列为空时仅从这些歌单的合并曲库循环取歌；不存在时使用私人漫游 */
   playlistRoaming?: {
     /** 开启后同名歌曲按网易云、QQ、汽水、酷狗顺序保留一个候选 */

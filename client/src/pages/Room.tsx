@@ -8,13 +8,15 @@ import { filterCrossPlatformDuplicates, type FavoriteDuplicateMode } from '../li
 
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 
-import { Search, Loader2, Check, LogOut, X, Heart, Plus, Download, ListMusic, Upload, History, ListPlus, Pencil, Share2, Lock, LockOpen, ChevronLeft, SlidersHorizontal, Shield, Maximize2, Smartphone, ImagePlus, MoreHorizontal, RefreshCw, Users, Trash2, Shuffle, Dices, Megaphone, Radio } from 'lucide-react';
+import { Search, Loader2, Check, LogOut, X, Heart, Plus, Download, ListMusic, Upload, History, ListPlus, Pencil, Share2, Lock, LockOpen, ChevronLeft, SlidersHorizontal, Shield, Maximize2, Smartphone, ImagePlus, MoreHorizontal, RefreshCw, Users, Trash2, Shuffle, Dices, Megaphone, Radio, Library } from 'lucide-react';
 import { copyToClipboard } from '../lib/copyToClipboard';
 import { isSongInRoomQueue } from '../lib/roomSongStatus';
 
 import { searchAllSongs, getAvailableSources, getSongByShareLink, listRooms, type SearchFilterMode } from '../api/music';
 import { importPlaylist, searchPlaylists, type PlaylistSearchItem, type PlaylistPlatform, type PlaylistChannelFilter as PlaylistChannelFilterMode } from '../api/music/playlist';
 import { fetchDjPrograms, type DjRadioItem } from '../api/music/djRadio';
+import { fetchMyLibraryAccounts } from '../api/myMusicLibrary';
+import type { MusicAccountPlatform } from '../lib/musicAccountQr';
 import { getRecommendedPlaylists } from '../lib/recommendedPlaylists';
 import { getDjRadiosByMode } from '../lib/djRadios';
 import { normalizeFmMode, normalizeFmSource, type FmSource } from '../api/music/fmMode';
@@ -132,8 +134,10 @@ const PlayerPage = lazyWithRetry(() => import('../components/PlayerPage'), 'Play
 const PlaylistImportModal = lazyWithRetry(() => import('../components/PlaylistImportModal'), 'PlaylistImportModal');
 const loadRecommendedPlaylistsDrawer = () => import('../components/RecommendedPlaylistsDrawer');
 const loadDjRadioDrawer = () => import('../components/DjRadioDrawer');
+const loadAccountMusicLibraryDrawer = () => import('../components/AccountMusicLibraryDrawer');
 const RecommendedPlaylistsDrawer = lazyWithRetry(loadRecommendedPlaylistsDrawer, 'RecommendedPlaylistsDrawer');
 const DjRadioDrawer = lazyWithRetry(loadDjRadioDrawer, 'DjRadioDrawer');
+const AccountMusicLibraryDrawer = lazyWithRetry(loadAccountMusicLibraryDrawer, 'AccountMusicLibraryDrawer');
 const ClientDownloadModal = lazyWithRetry(() => import('../components/ClientDownloadModal'), 'ClientDownloadModal');
 const RoomMemberModal = lazyWithRetry(() => import('../components/RoomMemberModal'), 'RoomMemberModal');
 const RoomSettingsModal = lazyWithRetry(() => import('../components/RoomSettingsModal'), 'RoomSettingsModal');
@@ -385,8 +389,6 @@ export default function Room() {
       fmSource: r.fmSource,
       neteaseFmMode: r.neteaseFmMode,
       fmModeBeforeOff: r.fmModeBeforeOff,
-      qishuiProxyEnabled: r.qishuiProxyEnabled,
-      qishuiProxyPercent: r.qishuiProxyPercent,
       playlistRoaming: r.playlistRoaming,
       chatHistoryVisibleOnJoin: r.chatHistoryVisibleOnJoin,
       chatShowAvatars: r.chatShowAvatars,
@@ -453,7 +455,7 @@ export default function Room() {
     noindex: true,
   });
 
-  const { joinRoom, addSong, addSongs, removeSong, leaveRoom, shareSongToChat, createFavoriteShare, revokeFavoriteShare, previewFavoriteShare, importFavoriteShare, renameRoomName, setRoomLock, setRoomFmMode, setRoomQishuiProxy, setRoomPlaylistRoaming, setRoomAnnouncement, setRoomCustomCover, setChatHistoryVisibleOnJoin, setChatShowAvatars, setRoomHideIpLocation, setRoomJoinNotice, setRoomAiSettings, setRoomMaxAdmins, setRoomAdminSelfManageMemberTier, setRoomPlaybackRate, setSongRequestEnabled, unbanRoomSong, addRoomForbiddenWord, removeRoomForbiddenWord, setRoomMemberTier, removeRoomMemberTier, setRoomMemberSettings, loadSongHistory, transferOwner, destroyRoom, applyRoomPermanent, cancelRoomPermanent, clearQueue, shuffleQueue, createMusicAccountQr, checkMusicAccountQr, bindMusicAccount, listMusicAccounts, setMusicAccountShared, unbindMusicAccount, skipSong, togglePlay } = useSocket();
+  const { joinRoom, addSong, addSongs, removeSong, leaveRoom, shareSongToChat, createFavoriteShare, revokeFavoriteShare, previewFavoriteShare, importFavoriteShare, renameRoomName, setRoomLock, setRoomFmMode, setRoomPlaylistRoaming, setRoomAnnouncement, setRoomCustomCover, setChatHistoryVisibleOnJoin, setChatShowAvatars, setRoomHideIpLocation, setRoomJoinNotice, setRoomAiSettings, setRoomMaxAdmins, setRoomAdminSelfManageMemberTier, setRoomPlaybackRate, setSongRequestEnabled, unbanRoomSong, addRoomForbiddenWord, removeRoomForbiddenWord, setRoomMemberTier, removeRoomMemberTier, setRoomMemberSettings, loadSongHistory, transferOwner, destroyRoom, applyRoomPermanent, cancelRoomPermanent, clearQueue, shuffleQueue, createMusicAccountQr, checkMusicAccountQr, bindMusicAccount, listMusicAccounts, setMusicAccountShared, unbindMusicAccount, skipSong, togglePlay } = useSocket();
   const {
     favoriteIds,
     toggleFavorite,
@@ -570,6 +572,9 @@ export default function Room() {
   const [playlistImportOpen, setPlaylistImportOpen] = useState(false);
   const [recommendDrawerOpen, setRecommendDrawerOpen] = useState(false);
   const [djRadioDrawerOpen, setDjRadioDrawerOpen] = useState(false);
+  const [accountLibraryOpen, setAccountLibraryOpen] = useState(false);
+  const [accountLibraryInitialPlatform, setAccountLibraryInitialPlatform] = useState<MusicAccountPlatform | null>(null);
+  const [personalMusicAccounts, setPersonalMusicAccounts] = useState<RoomMusicAccounts>(EMPTY_MUSIC_ACCOUNTS);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [roomSwitcherOpen, setRoomSwitcherOpen] = useState(false);
   const [roomSwitcherLoading, setRoomSwitcherLoading] = useState(false);
@@ -692,12 +697,100 @@ export default function Room() {
   const [lockPassword, setLockPassword] = useState('');
   const [lockSaving, setLockSaving] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'fm' | 'chat' | 'identity' | undefined>(undefined);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'fm' | 'account' | 'chat' | 'identity' | undefined>(undefined);
   const [settingsInitialSection, setSettingsInitialSection] = useState<'desk-pet' | undefined>();
+
+  const personalMusicReqSeqRef = useRef(0);
+  const addingPageRef = useRef(false);
+
+  const refreshPersonalMusicAccounts = useCallback(() => {
+    const reqSeq = ++personalMusicReqSeqRef.current;
+    void fetchMyLibraryAccounts(roomId)
+      .then((accounts) => {
+        if (reqSeq !== personalMusicReqSeqRef.current) return;
+        setPersonalMusicAccounts((prev) => (
+          JSON.stringify(prev) === JSON.stringify(accounts) ? prev : accounts
+        ));
+      })
+      .catch(() => { /* ignore */ });
+  }, [roomId]);
+
+  const ownerMusicAccountsSignature = useMemo(() => {
+    if (!isOwner || !room?.musicAccounts) return '';
+    return (['netease', 'tencent', 'kugou', 'qishui'] as const)
+      .map((plat) => `${plat}:${room.musicAccounts?.[plat]?.cookieId || ''}:${room.musicAccounts?.[plat]?.updatedAt || 0}:${room.musicAccounts?.[plat]?.isValid !== false}`)
+      .join('|');
+  }, [isOwner, room?.musicAccounts]);
+
+  useEffect(() => {
+    personalMusicReqSeqRef.current += 1;
+    setPersonalMusicAccounts(EMPTY_MUSIC_ACCOUNTS);
+  }, [roomId]);
+
+  useEffect(() => {
+    if (!room?.id) return;
+    refreshPersonalMusicAccounts();
+  }, [room?.id, isOwner, ownerMusicAccountsSignature, refreshPersonalMusicAccounts]);
+
+  const effectivePersonalMusicAccounts = useMemo<RoomMusicAccounts>(() => {
+    if (!isOwner) return personalMusicAccounts;
+    const roomAccounts = room?.musicAccounts ?? EMPTY_MUSIC_ACCOUNTS;
+    const pickAccount = (plat: MusicAccountPlatform) => {
+      const roomAcct = roomAccounts[plat];
+      if (roomAcct) return roomAcct.isValid !== false ? roomAcct : null;
+      return personalMusicAccounts[plat];
+    };
+    return {
+      netease: pickAccount('netease'),
+      tencent: pickAccount('tencent'),
+      kugou: pickAccount('kugou'),
+      qishui: pickAccount('qishui'),
+    };
+  }, [isOwner, personalMusicAccounts, room?.musicAccounts]);
+
+  const handleCloseAccountLibrary = useCallback(() => {
+    setAccountLibraryOpen(false);
+  }, []);
+
+  const handleAccountLibraryInvalidated = useCallback(() => {
+    refreshPersonalMusicAccounts();
+    if (isOwner) void listMusicAccounts();
+  }, [isOwner, listMusicAccounts, refreshPersonalMusicAccounts]);
+
+  const boundPersonalMusicCount = useMemo(
+    () => (['netease', 'tencent', 'kugou', 'qishui'] as const).filter(
+      (plat) => Boolean(effectivePersonalMusicAccounts[plat] && effectivePersonalMusicAccounts[plat]?.isValid !== false),
+    ).length,
+    [effectivePersonalMusicAccounts],
+  );
+
+  const showAccountLibraryEntry = boundPersonalMusicCount > 0;
+
+  const openAccountMusicLibrary = useCallback((platform?: MusicAccountPlatform) => {
+    markGuideFeatureUsed('room-search');
+    setAccountLibraryInitialPlatform(platform ?? null);
+    setAccountLibraryOpen(true);
+    refreshPersonalMusicAccounts();
+  }, [refreshPersonalMusicAccounts]);
+
+  const handleOpenBindAccountSettings = useCallback(() => {
+    setSettingsInitialTab('account');
+    setSettingsInitialSection(undefined);
+    setSettingsOpen(true);
+  }, []);
+
+  const handleOpenMusicLibraryFromSettings = useCallback((platform: MusicAccountPlatform) => {
+    setSettingsOpen(false);
+    openAccountMusicLibrary(platform);
+  }, [openAccountMusicLibrary]);
+
+  const warmAccountMusicLibraryModal = useCallback(() => {
+    void loadAccountMusicLibraryDrawer();
+  }, []);
 
   useEffect(() => {
     const onOpenSettingsEvent = (event: Event) => {
-      const detail = (event as CustomEvent<{ tab?: 'fm' | 'chat' | 'identity'; section?: 'desk-pet' }>).detail;
+      const detail = (event as CustomEvent<{ tab?: 'fm' | 'account' | 'chat' | 'identity'; section?: 'desk-pet' }>).detail;
       setSettingsInitialTab(detail?.tab ?? 'chat');
       setSettingsInitialSection(detail?.section);
       setSettingsOpen(true);
@@ -706,7 +799,6 @@ export default function Room() {
     return () => window.removeEventListener('openmusic:open-room-settings', onOpenSettingsEvent);
   }, []);
   const [fmSaving, setFmSaving] = useState(false);
-  const [qishuiProxySaving, setQishuiProxySaving] = useState(false);
   const [transferSaving, setTransferSaving] = useState(false);
   const [destroySaving, setDestroySaving] = useState(false);
   const [permanentSaving, setPermanentSaving] = useState(false);
@@ -2284,7 +2376,7 @@ export default function Room() {
   }, [shareCardSending, shareCardSong, shareSongToChat, showToast]);
 
   const handleAddMany = useCallback(async (songs: SearchResult[]) => {
-    if (addingPage || songs.length === 0) return;
+    if (addingPageRef.current || addingPage || songs.length === 0) return;
     const blockReason = getSongRequestBlockReason(
       useRoomStore.getState().room,
       isOwner,
@@ -2297,6 +2389,7 @@ export default function Room() {
       showToast(blockReason, 'error');
       return;
     }
+    addingPageRef.current = true;
     setAddingPage(true);
     try {
       const result = await addSongsToQueue(songs, {
@@ -2307,6 +2400,7 @@ export default function Room() {
       const toast = formatBulkAddToast(result);
       showToast(toast.message, toast.type);
     } finally {
+      addingPageRef.current = false;
       setAddingPage(false);
     }
   }, [addingPage, addSong, addSongs, showToast, isOwner, isAdmin]);
@@ -2322,26 +2416,6 @@ export default function Room() {
       showToast(res.error || '漫游模式设置失败', 'error');
     }
   }, [fmSaving, setRoomFmMode, showToast]);
-
-  const handleSaveQishuiProxy = useCallback(async (enabled: boolean, percent = Number(room?.qishuiProxyPercent ?? -30)) => {
-    if (qishuiProxySaving) return;
-    const prevEnabled = Boolean(room?.qishuiProxyEnabled);
-    setQishuiProxySaving(true);
-    const res = await setRoomQishuiProxy(enabled, percent);
-    setQishuiProxySaving(false);
-    if (res.success) {
-      if (enabled !== prevEnabled) {
-        showToast(enabled ? '汽水同源代理已开启' : '汽水同源代理已关闭', 'success');
-        if (room?.current?.source === 'qishui') {
-          useAudioStore.getState().requestTrackReload();
-        }
-      } else {
-        showToast(`汽水音量基准已调整为 ${percent > 0 ? `+${percent}` : percent}%`, 'success');
-      }
-    } else {
-      showToast(res.error || '汽水代理设置失败', 'error');
-    }
-  }, [qishuiProxySaving, room?.current?.source, room?.qishuiProxyEnabled, room?.qishuiProxyPercent, setRoomQishuiProxy, showToast]);
 
   const handleSavePlaylistRoaming = useCallback(async (payload: { platform?: 'netease' | 'qq' | 'kugou' | 'qishui'; input?: string; clear?: boolean; playlistId?: string; playlistSource?: FmSource; playlistName?: string; dedupeByName?: boolean; playlistEnabled?: boolean }) => {
     const res = await setRoomPlaylistRoaming(payload);
@@ -3445,7 +3519,7 @@ export default function Room() {
   );
 
   const immersiveSearchExtras = (
-    <div className="flex items-center justify-center gap-1.5 overflow-x-auto">
+    <div className="scrollbar-hide flex items-center justify-start gap-1.5 overflow-x-auto sm:justify-center">
       <button
         type="button"
         onClick={() => {
@@ -3482,6 +3556,17 @@ export default function Room() {
         音乐电台
       </button>
 )}
+      {showAccountLibraryEntry && (
+        <button
+          type="button"
+          onMouseEnter={warmAccountMusicLibraryModal}
+          onFocus={warmAccountMusicLibraryModal}
+          onClick={() => openAccountMusicLibrary()}
+          className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] text-white/75 ${immersiveGlassChip}`}
+        >
+          个人歌单
+        </button>
+      )}
       <button
         type="button"
         onClick={() => {
@@ -3760,9 +3845,6 @@ export default function Room() {
         canModerate={canModerate}
         fmMode={normalizeFmMode(room?.neteaseFmMode)}
         fmSource={activeFmSource}
-        qishuiProxyEnabled={Boolean(room?.qishuiProxyEnabled)}
-        qishuiProxyPercent={Number(room?.qishuiProxyPercent ?? -30)}
-        qishuiProxySaving={qishuiProxySaving}
         enabledFmSources={enabledFmSources}
         enabledMusicAccountPlatforms={enabledFmSources}
         fmModeBeforeOff={room?.fmModeBeforeOff}
@@ -3822,9 +3904,9 @@ export default function Room() {
         onMusicAccountRefresh={listMusicAccounts}
         onMusicAccountSetShared={setMusicAccountShared}
         onMusicAccountUnbind={unbindMusicAccount}
+        onOpenMusicLibrary={handleOpenMusicLibraryFromSettings}
         onClose={handleCloseSettingsModal}
         onSaveFmMode={handleSaveFmMode}
-        onSaveQishuiProxy={handleSaveQishuiProxy}
         onSavePlaylistRoaming={handleSavePlaylistRoaming}
         onOpenMemberModal={handleOpenMemberModalFromSettings}
         onSaveAnnouncement={handleSaveAnnouncement}
@@ -4452,6 +4534,18 @@ export default function Room() {
                 </div>
                 {searchableCount > 0 && (
                   <div className="flex flex-shrink-0 items-center gap-1.5">
+                    {showAccountLibraryEntry && (
+                      <button
+                        type="button"
+                        onMouseEnter={warmAccountMusicLibraryModal}
+                        onFocus={warmAccountMusicLibraryModal}
+                        onClick={() => openAccountMusicLibrary()}
+                        className="om-liquid-pill om-quick-pill group inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] text-white/88 hover:text-white sm:text-xs"
+                      >
+                        <Library className="om-quick-icon h-3.5 w-3.5 text-sky-300/90 group-hover:text-sky-200" aria-hidden="true" />
+                        <span>个人歌单</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -5023,6 +5117,39 @@ export default function Room() {
           document.body,
         )}
 
+      {accountLibraryOpen &&
+        createPortal(
+          <Suspense fallback={null}>
+            <AccountMusicLibraryDrawer
+              open={accountLibraryOpen}
+              immersive={immersiveMode}
+              roomId={roomId}
+              isOwner={isOwner}
+              accounts={effectivePersonalMusicAccounts}
+              enabledPlatforms={enabledFmSources}
+              initialPlatform={accountLibraryInitialPlatform}
+              addingId={addingId}
+              addingPage={addingPage}
+              queueKeys={queueKeys}
+              cancelableQueueKeys={cancelableQueueKeys}
+              currentSongKey={currentSongKey}
+              playedKeys={playedKeys}
+              favoriteKeys={favoriteIds}
+              onClose={handleCloseAccountLibrary}
+              onOpenBindSettings={isOwner ? handleOpenBindAccountSettings : undefined}
+              onAccountsInvalidated={handleAccountLibraryInvalidated}
+              onAdd={handleAdd}
+              onRemove={handleRemoveFromSearch}
+              onAddNext={canControlPlayback || room?.memberJumpEnabled ? handleAddNext : undefined}
+              onBulkAddSongs={handleAddMany}
+              onShare={handleShareSongToChat}
+              onArtistClick={handleArtistClick}
+              onToggleFavorite={toggleFavorite}
+            />
+          </Suspense>,
+          document.body,
+        )}
+
       {downloadModalOpen &&
         createPortal(
           <Suspense fallback={null}>
@@ -5382,6 +5509,7 @@ export default function Room() {
             || playlistImportOpen
             || recommendDrawerOpen
             || djRadioDrawerOpen
+            || accountLibraryOpen
             || favoritesOpen
             || songHistoryOpen
             || Boolean(immersiveTransition)

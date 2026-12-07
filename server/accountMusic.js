@@ -40,9 +40,13 @@ function normalizeMetadata(raw, fallbackPlatform = '') {
   if (!plat) return null;
   const cookieId = String(raw.cookieId || raw.id || '').trim();
   if (!cookieId) return null;
+  const kugouPlatform = plat === 'kugou' && (raw.kugouPlatform === 'lite' || raw.kugouPlatform === 'standard')
+    ? raw.kugouPlatform
+    : undefined;
   return {
     cookieId,
     platform: plat,
+    ...(kugouPlatform ? { kugouPlatform } : {}),
     shared: Boolean(raw.shared),
     hasVip: Boolean(raw.hasVip),
     hasSvip: Boolean(raw.hasVip && raw.hasSvip),
@@ -144,6 +148,14 @@ export function createAccountMusicService({
     return result;
   }
 
+  async function getCredential(rawAccountId, rawPlatform) {
+    const id = requireAccount(rawAccountId);
+    const plat = requirePlatform(rawPlatform);
+    const record = await readRecord(requireStore(getStore), id, plat);
+    if (!record?.cookie) return null;
+    return { metadata: publicMetadata(record.metadata), cookie: record.cookie };
+  }
+
   async function save(rawAccountId, rawPlatform, rawMetadata, cookie) {
     const id = requireAccount(rawAccountId);
     const plat = requirePlatform(rawPlatform);
@@ -153,8 +165,35 @@ export function createAccountMusicService({
     const encrypted = encryptSensitiveValue(secret, `account-music:${id}:${plat}`);
     if (!encrypted) throw fail('MUSIC_CREDENTIAL_ENCRYPTION_UNAVAILABLE', '服务端未配置凭证加密密钥', 503);
     const store = requireStore(getStore);
-    await writeRecord(store, id, plat, { metadata: { ...metadata, shared: false }, cookie: encrypted });
-    return publicMetadata({ ...metadata, shared: false });
+    const existing = await readRecord(store, id, plat);
+    const sameUid = Boolean(
+      existing?.metadata?.shared
+      && (!metadata.userId || !existing.metadata.userId || metadata.userId === existing.metadata.userId),
+    );
+    const nextMetadata = sameUid
+      ? { ...metadata, shared: true, revokeToken: existing.metadata.revokeToken || '' }
+      : { ...metadata, shared: false, revokeToken: '' };
+    await writeRecord(store, id, plat, { metadata: nextMetadata, cookie: encrypted });
+    return publicMetadata(nextMetadata);
+  }
+
+  async function markInvalid(rawAccountId, rawPlatform, expectedCookie = '') {
+    const id = requireAccount(rawAccountId);
+    const plat = requirePlatform(rawPlatform);
+    const store = requireStore(getStore);
+    const current = await readRecord(store, id, plat);
+    if (!current || current.metadata.isValid === false) return false;
+    const expected = String(expectedCookie || '').trim();
+    if (expected && current.cookie && current.cookie !== expected) return false;
+    const encrypted = current.cookie
+      ? encryptSensitiveValue(current.cookie, `account-music:${id}:${plat}`)
+      : '';
+    if (!encrypted) return false;
+    await writeRecord(store, id, plat, {
+      metadata: { ...current.metadata, isValid: false, updatedAt: Date.now() },
+      cookie: encrypted,
+    });
+    return true;
   }
 
   async function remove(rawAccountId, rawPlatform) {
@@ -273,7 +312,7 @@ export function createAccountMusicService({
     }
   }
 
-  return { list, save, remove, setShared, rememberRoom, restoreRoom, migrateAnonymous };
+  return { list, getCredential, save, markInvalid, remove, setShared, rememberRoom, restoreRoom, migrateAnonymous };
 }
 
 export { accountId, platform, roomId };

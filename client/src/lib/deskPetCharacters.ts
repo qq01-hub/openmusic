@@ -59,6 +59,12 @@ export function getDeskPetPlayableActions(character: DeskPetCharacterId) {
 function pick(pool: readonly string[], random: () => number) {
   return pool[Math.min(pool.length - 1, Math.max(0, Math.floor(random() * pool.length)))];
 }
+// 侧身奔跑/行走类原版视频默认面朝左侧，左移时保持原方向、右移时再水平镜像
+const NATIVE_FACING_LEFT_VIDEOS: ReadonlySet<string> = new Set([
+  '原地左转奔跑',
+  '螃蟹走路',
+]);
+
 export function resolveDeskPetAction(character: DeskPetCharacterId, animation: string, options: {
   random?: () => number; baseIdle?: boolean; facingLeft?: boolean;
 } = {}) {
@@ -84,8 +90,7 @@ export function resolveDeskPetAction(character: DeskPetCharacterId, animation: s
   const safeName = (UPSTREAM_VIDEO_NAMES as readonly string[]).includes(name) ? name : UPSTREAM_ANIM.idle[0];
   // 发布路径仅用 ASCII，避免服务器解压工具误读中文文件名
   const fileName = Array.from(safeName, char => char.codePointAt(0)!.toString(16)).join('-');
-  // 左转奔跑素材原本朝左，镜像时需与默认朝右的其他视频反向判断
-  const nativeFacingLeft = safeName === '原地左转奔跑';
+  const nativeFacingLeft = NATIVE_FACING_LEFT_VIDEOS.has(safeName);
   return { name: safeName, kind: config.kind, pose: '', src: `/desk-pet/anims/anim-${fileName}.webm`, sprite: 'idle',
     mirror: !(UPSTREAM_NO_MIRROR as readonly string[]).includes(safeName)
       && Boolean(options.facingLeft) !== nativeFacingLeft };

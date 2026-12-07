@@ -39,6 +39,10 @@ import {
   fetchRoomMusicAccounts,
   fetchRoomMusicAccountCredentials,
   fetchMusicContributions,
+  fetchMetingUserProfile,
+  fetchMetingUserPlaylists,
+  fetchMetingUserPlaylistTracks,
+  normalizePersonalLibraryProfile,
   getMetingQualityCapabilities,
   hasMetingVipAccount,
   setRoomMusicAccountShared,
@@ -137,7 +141,6 @@ import {
   shouldMuteJoinAnnouncements,
   wasKnownRoomUser,
   setRoomFmMode,
-  setQishuiProxyEnabled,
   setRoomPlayMode,
   setRoomArtistShuffle,
   setRoomMusicAccountsCache,
@@ -347,7 +350,13 @@ const accountMusic = createAccountMusicService({
   getStore: getRedisClient,
   getConfig: getRuntimeConfig,
   share: async ({ platform, cookie, metadata }) => {
-    const result = await contributeMusicAccount(platform, cookie, metadata.providerName || '', metadata.revokeToken || '');
+    const result = await contributeMusicAccount(
+      platform,
+      cookie,
+      metadata.providerName || '',
+      metadata.revokeToken || '',
+      metadata.kugouPlatform || '',
+    );
     return result.ok ? { ...result, data: { ...(result.data || {}), ...metadata }, revokeToken: result.revokeToken } : result;
   },
   unshare: async (_accountId, _platform, _cookie, metadata) => {
@@ -828,7 +837,9 @@ const limitProxyRequest = createRateLimiter({ windowMs: 60_000, max: 120 });
 const limitMusicSuggestions = createRateLimiter({ windowMs: 60_000, max: 30 });
 const limitSocketAction = createRateLimiter({ windowMs: 60_000, max: 90 });
 const limitContributionQr = createRateLimiter({ windowMs: 60_000, max: 45 });
+const limitContributionList = createRateLimiter({ windowMs: 60_000, max: 30 });
 const limitContributionBind = createRateLimiter({ windowMs: 10 * 60_000, max: 8 });
+const limitMyLibraryRequest = createRateLimiter({ windowMs: 60_000, max: 30 });
 const limitSocketChat = createRateLimiter({ windowMs: 60_000, max: 30 });
 const limitOwnerDestroyRoom = createRateLimiter({ windowMs: 60_000, max: 3 });
 const limitErrorReport = createRateLimiter({ windowMs: 10 * 60_000, max: 5 });
@@ -1010,10 +1021,13 @@ function normalizeMetingSongIds(data) {
 }
 
 function normalizeMetingLoudness(raw) {
-  if (!raw || typeof raw !== 'object') return undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const result = {};
   for (const key of ['gain', 'peak', 'lra']) {
-    const value = Number(raw[key]);
+    const rawVal = raw[key];
+    if (rawVal === null || rawVal === undefined || typeof rawVal === 'boolean' || Array.isArray(rawVal)) continue;
+    if (typeof rawVal === 'string' && !rawVal.trim()) continue;
+    const value = Number(rawVal);
     if (Number.isFinite(value)) result[key] = value;
   }
   return Object.keys(result).length > 0 ? result : undefined;
@@ -1567,10 +1581,14 @@ app.post('/api/music-account-contribution/qr/create', async (req, res) => {
   }
   const platform = ['netease', 'tencent', 'kugou', 'qishui'].includes(req.body?.platform) ? req.body.platform : '';
   if (!platform) return res.status(400).json({ success: false, error: '请选择音乐平台' });
+  const kugouPlatform = platform === 'kugou'
+    ? limitText(req.body?.kugouPlatform || req.body?.edition, 16)
+    : '';
   const result = await createManagedMusicQrSession({
     ownerId: identity.userId,
     platform,
     purpose: 'contribution',
+    kugouPlatform,
   });
   if (!result.ok) return res.status(result.status || 502).json({ success: false, code: result.code, error: result.error || '二维码生成失败' });
   return res.json({ success: true, data: result.data });
@@ -1663,12 +1681,19 @@ app.post('/api/music-account-contribution/bind', async (req, res) => {
     credential.cookie,
     limitText(req.body?.providerName || req.body?.provider, 40),
     revokeToken,
+    credential.kugouPlatform || '',
   );
   if (!result.ok) {
-    await releaseManagedMusicQrCredential(context);
+    if (result.alreadyShared) {
+      await finalizeManagedMusicQrCredential(context);
+    } else {
+      await releaseManagedMusicQrCredential(context);
+    }
     return res.status(result.status || 400).json({
       success: false,
       code: result.code,
+      alreadyShared: Boolean(result.alreadyShared),
+      existingSource: result.existingSource || undefined,
       error: result.error || '会员能力验证失败，请重新扫码',
     });
   }
@@ -1696,10 +1721,14 @@ app.post('/api/music-account-contribution/revoke', async (req, res) => {
 app.get('/api/music-account-contribution/shared', async (req, res) => {
   const identity = requireSessionIdentity(req, res);
   if (!identity) return;
+  if (!limitContributionList(proxyLimitKey('contribution-shared', req))) {
+    return res.status(429).json({ success: false, error: '请求过于频繁，请稍后再试' });
+  }
   if (!getRuntimeConfig().sharedMembershipEnabled) {
     return res.json({ success: true, data: [] });
   }
-  const result = await fetchMusicContributions(Math.min(Number(req.query.limit) || 20, 50));
+  const requestedLimit = Math.floor(Number(req.query.limit) || 200);
+  const result = await fetchMusicContributions(Math.min(Math.max(1, requestedLimit), 500));
   if (!result.ok) return res.status(result.status || 502).json({ success: false, code: result.code, error: result.error || '共享记录暂时不可用' });
   return res.json({ success: true, data: result.data });
 });
@@ -1863,17 +1892,19 @@ app.get('/api/music/quality-capabilities', async (req, res) => {
         qishuiVip = Boolean(metingCapabilities.qishuiVip);
         qishuiSvip = Boolean(metingCapabilities.qishuiSvip);
     }
-    const contributions = await fetchMusicContributions(100);
-    if (contributions.ok) {
-      contributions.data.forEach((item) => {
-        const platform = item?.platform || item?.account?.platform;
-        const hasSvip = item?.tier === 'svip' || item?.account?.hasSvip === true;
-        const hasVip = hasSvip || item?.account?.hasVip === true || item?.tier === 'vip';
-        if (platform === 'netease' && hasSvip) neteaseSvip = true;
-        if (platform === 'tencent' && hasSvip) tencentSvip = true;
-        if (platform === 'qishui' && hasVip) qishuiVip = true;
-        if (platform === 'qishui' && hasSvip) qishuiSvip = true;
-      });
+    if (!metingCapabilities.ok) {
+      const contributions = await fetchMusicContributions(200);
+      if (contributions.ok) {
+        contributions.data.forEach((item) => {
+          const platform = item?.platform || item?.account?.platform;
+          const hasSvip = item?.tier === 'svip' || item?.account?.hasSvip === true;
+          const hasVip = hasSvip || item?.account?.hasVip === true || item?.tier === 'vip';
+          if (platform === 'netease' && hasSvip) neteaseSvip = true;
+          if (platform === 'tencent' && hasSvip) tencentSvip = true;
+          if (platform === 'qishui' && hasVip) qishuiVip = true;
+          if (platform === 'qishui' && hasSvip) qishuiSvip = true;
+        });
+      }
     }
     sharedSvip = neteaseSvip || tencentSvip;
     // 能力探测只反映上游会员状态，是否对前端开放由后台按平台开关决定。
@@ -2064,11 +2095,6 @@ app.get('/api/qishui-source', async (req, res) => {
 
   try {
     const { sourceUrl, auth } = await resolveQishuiPlaybackSource(rawUrl);
-    const presence = findUserRoomPresence(identity.userId);
-    const room = presence?.roomId ? getRoomInternal(presence.roomId) : null;
-    if (room?.qishuiProxyEnabled) {
-      warmSharedUpstreamMedia(sourceUrl);
-    }
     res.set('Cache-Control', 'no-store, private');
     return res.json({ url: sourceUrl, auth });
   } catch (error) {
@@ -2262,6 +2288,270 @@ app.post('/api/music/playlist/import', async (req, res) => {
     console.error('Playlist import error:', err.message);
     res.status(400).json({ error: err.message || '歌单导入失败' });
   }
+});
+
+/** 仅解析当前调用者本人绑定的音乐账号凭证：房主可读本房账号，任意用户可读自身账户保存的音乐账号，绝不跨用户透出他人凭证。 */
+async function resolveCallerMusicLibraryEntries(req, identity, requestedRoomId = '') {
+  const enabledSources = getRuntimeConfig().musicSourcesEnabled;
+  const presence = findUserRoomPresence(identity.userId);
+  const candidateRoomId = limitText(requestedRoomId, 64).toUpperCase() || presence?.roomId || '';
+  const room = candidateRoomId ? getRoomInternal(candidateRoomId) : null;
+  const isRoomOwner = Boolean(room && room.creatorId === identity.userId);
+
+  let callerAccount = req.account || req.riskAccount || null;
+  if (!callerAccount?.id) {
+    try {
+      callerAccount = await resolveAccountFromRequest(req) || await resolveAnonymousAccount(req);
+    } catch {
+      callerAccount = null;
+    }
+  }
+
+  const entries = {};
+  for (const plat of ['netease', 'tencent', 'kugou', 'qishui']) {
+    if (!isMusicSourceEnabled(plat, enabledSources)) {
+      entries[plat] = null;
+      continue;
+    }
+    if (isRoomOwner) {
+      const roomAccount = room.musicAccounts?.[plat] || null;
+      const roomCookie = String(room.musicAccountSecrets?.[plat] || '').trim();
+      if (roomAccount && roomCookie && roomAccount.isValid !== false) {
+        entries[plat] = {
+          source: 'room',
+          roomId: room.id,
+          accountId: callerAccount?.id || '',
+          account: roomAccount,
+          cookie: roomCookie,
+        };
+        continue;
+      }
+    }
+    if (callerAccount?.id) {
+      try {
+        const saved = await accountMusic.getCredential(callerAccount.id, plat);
+        if (saved?.cookie && saved.metadata && saved.metadata.isValid !== false) {
+          entries[plat] = {
+            source: 'account',
+            roomId: '',
+            accountId: callerAccount.id,
+            account: saved.metadata,
+            cookie: saved.cookie,
+          };
+          continue;
+        }
+      } catch {
+        // Redis 暂不可用时降级跳过账户层兜底
+      }
+    }
+    entries[plat] = null;
+  }
+  return entries;
+}
+
+async function handlePersonalLibraryInvalidation(entry, platform) {
+  if (!entry) return;
+  if (entry.source === 'room' && entry.roomId) {
+    const liveRoom = getRoomInternal(entry.roomId);
+    const current = liveRoom?.musicAccounts?.[platform];
+    const currentCookie = String(liveRoom?.musicAccountSecrets?.[platform] || '').trim();
+    // 仅当当前仍是触发 422 的同一份凭证时才失效，防止并发换绑被旧请求误清
+    if (current && currentCookie && currentCookie === String(entry.cookie || '').trim()) {
+      patchRoomMusicAccountCache(entry.roomId, platform, { ...current, isValid: false }, { localCookie: null });
+      broadcastRoomUpdate(entry.roomId);
+    }
+  }
+  if (entry.accountId) {
+    try {
+      await accountMusic.markInvalid(entry.accountId, platform, entry.cookie);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function attachRequestAbortSignal(req, res) {
+  const controller = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) controller.abort();
+  };
+  res.on('close', onClose);
+  return {
+    signal: controller.signal,
+    cleanup: () => res.off('close', onClose),
+  };
+}
+
+app.get('/api/music/my-library/accounts', async (req, res) => {
+  const identity = requireSessionIdentity(req, res);
+  if (!identity) return;
+  if (!limitProxyRequest(proxyLimitKey('my-library-accounts', req))) {
+    return res.status(429).json({ success: false, error: '请求过于频繁，请稍后再试' });
+  }
+  const entries = await resolveCallerMusicLibraryEntries(req, identity, req.query.roomId);
+  const accounts = {
+    netease: entries.netease?.account || null,
+    tencent: entries.tencent?.account || null,
+    kugou: entries.kugou?.account || null,
+    qishui: entries.qishui?.account || null,
+  };
+  return res.json({ success: true, accounts });
+});
+
+app.get('/api/music/my-library/overview', async (req, res) => {
+  const identity = requireSessionIdentity(req, res);
+  if (!identity) return;
+  if (!limitMyLibraryRequest(proxyLimitKey('my-library-overview', req))) {
+    return res.status(429).json({ success: false, error: '请求过于频繁，请稍后再试' });
+  }
+  const platform = String(req.query.platform || '').trim().toLowerCase();
+  if (!['netease', 'tencent', 'kugou', 'qishui'].includes(platform)) {
+    return res.status(400).json({ success: false, code: 'INVALID_MUSIC_PLATFORM', error: '不支持的音源平台' });
+  }
+  if (!isMusicSourceEnabled(platform, getRuntimeConfig().musicSourcesEnabled)) {
+    return res.status(503).json({ success: false, code: 'MUSIC_SOURCE_DISABLED', error: '该音源当前已关闭' });
+  }
+  const entries = await resolveCallerMusicLibraryEntries(req, identity, req.query.roomId);
+  const entry = entries[platform];
+  if (!entry?.cookie) {
+    return res.status(404).json({
+      success: false,
+      code: 'MUSIC_ACCOUNT_NOT_BOUND',
+      error: '尚未绑定该平台的音乐账号',
+    });
+  }
+  const rawFilter = String(req.query.filter || 'all').trim().toLowerCase();
+  const filter = ['all', 'liked', 'created', 'collected'].includes(rawFilter) ? rawFilter : 'all';
+
+  const presence = findUserRoomPresence(identity.userId);
+  const { signal, cleanup } = attachRequestAbortSignal(req, res);
+  let profileRes;
+  let playlistsRes;
+  try {
+    [profileRes, playlistsRes] = await runWithMetingRequestContext(
+      {
+        userId: identity.userId,
+        userNickname: presence?.userNickname || '',
+        clientIp: getRequestIp(req),
+        roomId: entry.roomId || presence?.roomId || '',
+        roomName: presence?.roomName || '',
+      },
+      () => Promise.all([
+        fetchMetingUserProfile(platform, entry.cookie, { kugouPlatform: entry.account?.kugouPlatform || '', signal }),
+        fetchMetingUserPlaylists(platform, entry.cookie, filter, { kugouPlatform: entry.account?.kugouPlatform || '', signal }),
+      ]),
+    );
+  } finally {
+    cleanup();
+  }
+  if (signal.aborted || res.writableEnded) return;
+
+  if (!playlistsRes.ok) {
+    if (playlistsRes.code === 'MUSIC_ACCOUNT_INVALID') {
+      await handlePersonalLibraryInvalidation(entry, platform);
+    }
+    return res.status(playlistsRes.status || 502).json({
+      success: false,
+      code: playlistsRes.code,
+      error: playlistsRes.error || '个人歌单加载失败',
+    });
+  }
+  if (!profileRes.ok && profileRes.code === 'MUSIC_ACCOUNT_INVALID') {
+    await handlePersonalLibraryInvalidation(entry, platform);
+    return res.status(422).json({
+      success: false,
+      code: 'MUSIC_ACCOUNT_INVALID',
+      error: profileRes.error || '该平台登录态已失效，请重新扫码绑定',
+    });
+  }
+
+  const profile = normalizePersonalLibraryProfile(
+    profileRes.ok ? profileRes.data : null,
+    platform,
+    entry.account,
+  );
+  return res.json({
+    success: true,
+    data: {
+      platform,
+      account: entry.account,
+      profile,
+      playlists: playlistsRes.data || [],
+    },
+  });
+});
+
+app.get('/api/music/my-library/playlist', async (req, res) => {
+  const identity = requireSessionIdentity(req, res);
+  if (!identity) return;
+  if (!limitMyLibraryRequest(proxyLimitKey('my-library-playlist', req))) {
+    return res.status(429).json({ success: false, error: '请求过于频繁，请稍后再试' });
+  }
+  const platform = String(req.query.platform || '').trim().toLowerCase();
+  const rawPlaylistId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+  if (!['netease', 'tencent', 'kugou', 'qishui'].includes(platform)) {
+    return res.status(400).json({ success: false, code: 'INVALID_MUSIC_PLATFORM', error: '不支持的音源平台' });
+  }
+  if (!rawPlaylistId || rawPlaylistId.length > 256 || /[\s?&#\r\n\u0000-\u001f\u007f]/.test(rawPlaylistId)) {
+    return res.status(400).json({ success: false, code: 'INVALID_PLAYLIST_ID', error: '歌单 ID 无效' });
+  }
+  const playlistId = rawPlaylistId;
+  if (!isMusicSourceEnabled(platform, getRuntimeConfig().musicSourcesEnabled)) {
+    return res.status(503).json({ success: false, code: 'MUSIC_SOURCE_DISABLED', error: '该音源当前已关闭' });
+  }
+  const entries = await resolveCallerMusicLibraryEntries(req, identity, req.query.roomId);
+  const entry = entries[platform];
+  if (!entry?.cookie) {
+    return res.status(404).json({
+      success: false,
+      code: 'MUSIC_ACCOUNT_NOT_BOUND',
+      error: '尚未绑定该平台的音乐账号',
+    });
+  }
+
+  const presence = findUserRoomPresence(identity.userId);
+  const { signal, cleanup } = attachRequestAbortSignal(req, res);
+  let tracksRes;
+  try {
+    tracksRes = await runWithMetingRequestContext(
+      {
+        userId: identity.userId,
+        userNickname: presence?.userNickname || '',
+        clientIp: getRequestIp(req),
+        roomId: entry.roomId || presence?.roomId || '',
+        roomName: presence?.roomName || '',
+      },
+      () => fetchMetingUserPlaylistTracks(platform, entry.cookie, playlistId, { kugouPlatform: entry.account?.kugouPlatform || '', signal }),
+    );
+  } finally {
+    cleanup();
+  }
+  if (signal.aborted || res.writableEnded) return;
+
+  if (!tracksRes.ok) {
+    if (tracksRes.code === 'MUSIC_ACCOUNT_INVALID') {
+      await handlePersonalLibraryInvalidation(entry, platform);
+    }
+    return res.status(tracksRes.status || 502).json({
+      success: false,
+      code: tracksRes.code,
+      error: tracksRes.error || '歌单曲目加载失败',
+    });
+  }
+
+  const songs = filterSongPayloadByArtist(
+    tracksRes.data || [],
+    getRuntimeConfig().blockedArtistKeywords,
+  );
+  return res.json({
+    success: true,
+    data: {
+      platform,
+      playlistId,
+      songs,
+      total: songs.length,
+    },
+  });
 });
 
 /** 酷狗音乐详情兼容接口：默认走 Meting，自定义接口由 Meting 上游层兜底。 */
@@ -5176,10 +5466,19 @@ function getMusicAccountProviderName(room, ownerId) {
   return (onlineNickname || savedNickname || '房主').slice(0, 40);
 }
 
+function sanitizeMusicNoteSegment(raw, maxLen) {
+  return String(raw || '')
+    .replace(/提供人[：:]/gu, '')
+    .replace(/[（）()/\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
 function buildMusicAccountNote(room, ownerId) {
   const roomId = String(room?.id || '').trim().toUpperCase();
-  const roomName = String(room?.name || '').trim().slice(0, 60) || roomId;
-  const provider = getMusicAccountProviderName(room, ownerId);
+  const roomName = sanitizeMusicNoteSegment(room?.name, 60) || roomId;
+  const provider = sanitizeMusicNoteSegment(getMusicAccountProviderName(room, ownerId), 40) || '房主';
   return `房间：${roomName}（${roomId}） / 提供人：${provider}`;
 }
 
@@ -6185,25 +6484,14 @@ io.on('connection', (socket) => {
     callback?.({ success: true, room: getViewerRoomPayload(socket, roomId) });
   });
 
-  socket.on('set_room_qishui_proxy', ({ enabled, percent } = {}, callback) => {
+  socket.on('set_room_qishui_proxy', (_payload = {}, callback) => {
     if (rejectReadOnly(socket, callback)) return;
     if (rejectRateLimited(socket, limitSocketAction, 'set_room_qishui_proxy', callback)) return;
-    const roomId = socketToRoom.get(socket.id);
-    if (!roomId) {
-      callback?.({ success: false, error: '未加入房间' });
-      return;
-    }
-    const result = setQishuiProxyEnabled(roomId, getSocketUserId(socket), enabled, socket.id, percent);
-    if (result.error) {
-      callback?.({ success: false, error: result.error });
-      return;
-    }
-    broadcastRoomUpdate(roomId);
-    callback?.({ success: true, room: getViewerRoomPayload(socket, roomId) });
+    callback?.({ success: false, error: '汽水同源代理开关已下线，请刷新页面' });
   });
 
-  /** 房主：创建网易/QQ 扫码会话（Cookie 最终写入 Meting） */
-  socket.on('music_account_qr_create', async ({ platform } = {}, callback) => {
+  /** 房主：创建网易/QQ/酷狗/汽水 扫码会话（Cookie 最终写入 Meting 或本房私有保存） */
+  socket.on('music_account_qr_create', async ({ platform, kugouPlatform, edition } = {}, callback) => {
     if (rejectReadOnly(socket, callback)) return;
     if (rejectRateLimited(socket, limitSocketAction, 'music_account_qr_create', callback)) return;
     const roomId = socketToRoom.get(socket.id);
@@ -6220,6 +6508,7 @@ io.on('connection', (socket) => {
       ownerId: getSocketUserId(socket),
       roomId,
       platform,
+      kugouPlatform: platform === 'kugou' ? limitText(kugouPlatform || edition, 16) : '',
       purpose: 'room',
     });
     if (!result.ok) {
@@ -6300,6 +6589,7 @@ io.on('connection', (socket) => {
         shared: Boolean(shared),
         note: buildMusicAccountNote(room, ownerId),
         providerName: getMusicAccountProviderName(room, ownerId),
+        kugouPlatform: credential.kugouPlatform || '',
       });
       if (!result.ok) {
         await releaseManagedMusicQrCredential(context);
@@ -6344,6 +6634,8 @@ io.on('connection', (socket) => {
       callback?.({
         success: true,
         account: result.data,
+        shareIntercepted: Boolean(result.shareIntercepted),
+        code: result.code,
         message: socket.data.anonymous
           ? [result.message, '已按设备 Cookie 身份加密保存，同一身份新建房间可恢复，清除 Cookie 或换设备后不能自动找回'].filter(Boolean).join('；')
           : result.message,
@@ -6455,9 +6747,15 @@ io.on('connection', (socket) => {
       credential || '',
       buildMusicAccountNote(room, getSocketUserId(socket)),
       getMusicAccountProviderName(room, getSocketUserId(socket)),
+      current?.kugouPlatform || '',
     );
     if (!result.ok) {
-      callback?.({ success: false, error: result.error, code: result.code });
+      callback?.({
+        success: false,
+        error: result.error,
+        code: result.code,
+        alreadyShared: Boolean(result.alreadyShared),
+      });
       return;
     }
     const nextAccount = shared
