@@ -90,6 +90,7 @@ const EXTRA_POLICIES = new Map([
   ['preview_favorite_share', { windowMs: 60_000, max: 60 }],
   ['ack_error_report_solution', { windowMs: 60_000, max: 60 }],
   ['ack_room_permanent_decision', { windowMs: 60_000, max: 60 }],
+  ['client_ping', { windowMs: 60_000, max: 60 }],
 ]);
 
 export function getSocketEventRatePolicy(event) {

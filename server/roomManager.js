@@ -1614,6 +1614,9 @@ function createEmptyRoom(roomId, name, passwordHash = null) {
     lastJoinedAt: Date.now(),
     /** 变为空房的时间；有人在时为 null。用于空房 TTL 兜底清扫 */
     emptySince: Date.now(),
+    /** 被动断线导致空房冻结后的短窗自动续播截止时间（主动离房/踢出清零） */
+    emptyDisconnectResumeUntil: 0,
+    emptyDisconnectFrozenByUserId: null,
     destroyTimer: null,
     destroyAt: 0,
   };
@@ -2400,6 +2403,8 @@ function normalizeConnectionIds(existing, connectionId) {
   if (connectionId) ids.add(connectionId);
   return ids;
 }
+
+const EMPTY_DISCONNECT_RESUME_WINDOW_MS = 10 * 60_000;
 
 function freezePlayback(room) {
   if (!room?.current || !room.isPlaying) return;
@@ -3236,6 +3241,8 @@ export function addUser(roomId, userId, nickname, options = {}) {
   }
 
   const connectionIds = normalizeConnectionIds(existing, options.connectionId || null);
+  const wasEmpty = room.users.size === 0;
+  const wasKnownBeforeJoin = wasKnownRoomUser(room, userId);
   if (!room.knownUserIds) room.knownUserIds = new Set();
   room.knownUserIds.add(userId);
 
@@ -3282,6 +3289,22 @@ export function addUser(roomId, userId, nickname, options = {}) {
   refreshRoomOwner(room, { preferCreator: room.creatorId === userId });
   if (room.creatorId === userId) {
     refreshOwnerConnection(room);
+  }
+  if (!readOnly && wasEmpty) {
+    const canAutoResume = Boolean(
+      options.rejoin
+      && room.current
+      && !room.isPlaying
+      && Number(room.emptyDisconnectResumeUntil) > Date.now()
+      && (room.emptyDisconnectFrozenByUserId === userId || wasKnownBeforeJoin),
+    );
+    room.emptyDisconnectResumeUntil = 0;
+    room.emptyDisconnectFrozenByUserId = null;
+    if (canAutoResume) {
+      room.isPlaying = true;
+      room.startedAt = Date.now() - ((room.currentTime || 0) / normalizePlaybackRate(room.playbackRate)) * 1000;
+      bumpPlaybackState(room);
+    }
   }
   if (room.isPlaying && room.current && !room.startedAt) {
     room.startedAt = Date.now() - ((room.currentTime || 0) / normalizePlaybackRate(room.playbackRate)) * 1000;
@@ -4606,7 +4629,9 @@ export async function kickUser(roomId, actorId, targetUserId, connectionId = nul
 
   if (room.users.size === 0) {
     clearAllPendingLeaveClears(room);
-    // 最后一人被踢出：暂停播放（断线宽限期内刷新不会走到空房）
+    // 最后一人被踢出：暂停播放并清空被动断线自动续播标记
+    room.emptyDisconnectResumeUntil = 0;
+    room.emptyDisconnectFrozenByUserId = null;
     freezePlayback(room);
     room.ownerId = null;
     room.ownerConnectionId = null;
@@ -4804,7 +4829,7 @@ export function recoverRoomOwner(roomId, recoveredUserId, recoveryDeviceId = nul
   const systemMessage = appendSystemChatMessage(room, `${previousOwnerLabel} 找回了房主身份，${targetLabel} 成为新房主`);
   return { ok: true, changed: true, room: serializeRoom(room), systemMessage, previousOwnerId };
 }
-export function removeUser(roomId, userId, connectionId = null) {
+export function removeUser(roomId, userId, connectionId = null, options = {}) {
   const room = rooms.get(roomId);
   if (!room) return null;
 
@@ -4838,6 +4863,14 @@ export function removeUser(roomId, userId, connectionId = null) {
 
   if (room.users.size === 0) {
     clearAllPendingLeaveClears(room);
+    // 被动断线导致空房时记录短窗：移动端挂后台短暂断联后自动 rejoin 可恢复播放；主动退房则不恢复
+    if (options?.reason === "disconnect" && room.current && room.isPlaying) {
+      room.emptyDisconnectResumeUntil = Date.now() + EMPTY_DISCONNECT_RESUME_WINDOW_MS;
+      room.emptyDisconnectFrozenByUserId = userId;
+    } else {
+      room.emptyDisconnectResumeUntil = 0;
+      room.emptyDisconnectFrozenByUserId = null;
+    }
     // 最后一人退出：暂停播放并冻结进度。刷新有断线宽限期，不会误触空房。
     freezePlayback(room);
     room.ownerId = null;
@@ -6366,6 +6399,8 @@ export function setPlaying(roomId, socketId, isPlaying, connectionId = null) {
   const now = Date.now();
   room.currentTime = calculatePlaybackTime(room, now);
   room.isPlaying = isPlaying;
+  room.emptyDisconnectResumeUntil = 0;
+  room.emptyDisconnectFrozenByUserId = null;
   room.startedAt = isPlaying
     ? now - (room.currentTime / normalizePlaybackRate(room.playbackRate)) * 1000
     : null;

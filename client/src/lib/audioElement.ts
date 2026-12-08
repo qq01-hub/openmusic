@@ -95,6 +95,9 @@ export function cancelAudioFade(restore = true): void {
 
 export function applyAudioVolume(volume: number): void {
   cancelAudioFade(false);
+  if (isIOS() && volume < 0.999) {
+    audioRoutingEnabled = true;
+  }
   writeSharedEffectiveVolume(volume);
 }
 
@@ -233,6 +236,19 @@ export function resetIndependentAudioLoudness(audio: HTMLAudioElement): void {
   trackedIndependentAudios.delete(audio);
 }
 
+export function hasSharedAudioOutput(): boolean {
+  return Boolean(output);
+}
+
+/**
+ * iOS 默认音量（100%）且非频谱着色器背景时直接走原生 <audio> 输出，
+ * 避免后台锁屏 AudioContext interrupted 无声及跨直链/代理切歌时重建 <audio> 丢失手势授权。
+ */
+export function shouldUseIosSharedWebAudioRouting(volume: number, visualProxy: boolean): boolean {
+  if (!isIOS()) return false;
+  return visualProxy || volume < 0.999;
+}
+
 /** 音量与频谱共用唯一媒体源，防止重复接管 audio */
 export function getSharedAudioOutput(): typeof output {
   if (output) return output;
@@ -267,6 +283,8 @@ export function setSharedAudioRouting(
 ): boolean {
   audioRoutingEnabled = enabled;
   if (enabled || !output || preserveCurrentOutput) return false;
+  // iOS 后台严禁销毁重建 <audio> 元素，否则新元素丢失用户手势授权导致后续曲目 NotAllowedError
+  if (isIOS() && typeof document !== 'undefined' && document.hidden) return false;
   resetSharedAudioElement({ preserveQueue });
   return true;
 }

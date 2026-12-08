@@ -1,0 +1,214 @@
+import { configureInlineAudio, isAudioSessionUnlocked, isMobileDevice } from './audioUnlock';
+import { debugLine, debugLog } from './debugTools';
+
+/** 后台切歌/断联空窗保活最长兜底时长（防异常常驻耗电） */
+const MAX_BRIDGE_HOLD_MS = 90_000;
+
+let cachedSilentWavUrl: string | null = null;
+let bridgeAudio: HTMLAudioElement | null = null;
+let bridgePrimed = false;
+let bridgeEngaged = false;
+let holdTimeoutTimer: number | null = null;
+let onReleaseListeners = new Set<() => void>();
+
+function writeAscii(view: DataView, offset: number, text: string): void {
+  for (let i = 0; i < text.length; i += 1) {
+    view.setUint8(offset + i, text.charCodeAt(i));
+  }
+}
+
+function encodeBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+/**
+ * 构造标准 16-bit 单声道 PCM 全零静音 WAV Data URL：
+ * - 非 muted（避免被 iOS/Android 判定为无声忽略会话）
+ * - 采样值全为 0x0000（绝对数字静音，无电流底噪）
+ * - 内联零网络请求，永不过期
+ */
+export function buildSilentWavDataUrl(durationSec = 1, sampleRate = 8000): string {
+  const safeDuration = Math.max(0.25, Math.min(5, Number(durationSec) || 1));
+  const safeRate = Math.max(8000, Math.min(48000, Math.round(Number(sampleRate) || 8000)));
+  const numSamples = Math.round(safeRate * safeDuration);
+  const dataBytes = numSamples * 2; // 16-bit mono
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+
+  writeAscii(view, 0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeAscii(view, 8, 'WAVE');
+  writeAscii(view, 12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM fmt chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, safeRate, true);
+  view.setUint32(28, safeRate * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeAscii(view, 36, 'data');
+  view.setUint32(40, dataBytes, true);
+  // 剩余 dataBytes 默认全 0（16-bit PCM 数字静音）
+
+  return `data:audio/wav;base64,${encodeBase64(new Uint8Array(buffer))}`;
+}
+
+function getSilentWavUrl(): string {
+  if (!cachedSilentWavUrl) {
+    cachedSilentWavUrl = buildSilentWavDataUrl(1, 8000);
+  }
+  return cachedSilentWavUrl;
+}
+
+function getOrCreateBridgeAudio(): HTMLAudioElement | null {
+  if (typeof Audio === 'undefined') return null;
+  if (!bridgeAudio) {
+    const audio = new Audio();
+    configureInlineAudio(audio);
+    audio.loop = true;
+    audio.muted = false;
+    audio.volume = 0.01;
+    audio.src = getSilentWavUrl();
+    bridgeAudio = audio;
+  }
+  return bridgeAudio;
+}
+
+function clearHoldTimer(): void {
+  if (holdTimeoutTimer !== null) {
+    window.clearTimeout(holdTimeoutTimer);
+    holdTimeoutTimer = null;
+  }
+}
+
+/**
+ * 趁用户首次点播/解锁手势窗口静默预解锁保活轨，
+ * 使 iOS Safari / Android Chrome 在后台切歌空窗期允许其接棒托住 AudioSession。
+ */
+export function primeBackgroundAudioBridge(): void {
+  if (bridgePrimed || !isMobileDevice()) return;
+  const audio = getOrCreateBridgeAudio();
+  if (!audio) return;
+
+  try {
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      void playPromise.then(() => {
+        bridgePrimed = true;
+        if (!bridgeEngaged) {
+          audio.pause();
+          try { audio.currentTime = 0; } catch { /* ignore */ }
+        }
+      }).catch(() => {
+        // 尚无手势授权时静默忽略，待下一次手势再试
+      });
+    } else {
+      bridgePrimed = true;
+      if (!bridgeEngaged) audio.pause();
+    }
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * 仅在移动端后台切歌取链、曲末等服务端推进、或后台断联重连空窗期接棒托底，
+ * 避免系统收回 AVAudioSession / MediaService 导致灵动岛消失或标签页冻结。
+ */
+export function engageBackgroundAudioBridge(
+  reason = 'background_gap',
+  options?: { force?: boolean },
+): boolean {
+  if (!options?.force) {
+    if (!isMobileDevice()) return false;
+    if (!isAudioSessionUnlocked()) return false;
+    if (typeof document !== 'undefined' && !document.hidden) return false;
+  }
+
+  const audio = getOrCreateBridgeAudio();
+  if (!audio) return false;
+
+  const wasEngaged = bridgeEngaged;
+  bridgeEngaged = true;
+
+  clearHoldTimer();
+  if (typeof window !== 'undefined') {
+    holdTimeoutTimer = window.setTimeout(() => {
+      holdTimeoutTimer = null;
+      releaseBackgroundAudioBridge();
+    }, MAX_BRIDGE_HOLD_MS);
+  }
+
+  if (!wasEngaged) {
+    debugLog('bg_audio_bridge_engage', debugLine({ reason, primed: bridgePrimed }));
+  }
+
+  if (audio.paused) {
+    try {
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        void p.catch(() => {
+          // 后台无权限时自动撤回标记，不伪装在线
+          if (audio.paused) {
+            bridgeEngaged = false;
+            clearHoldTimer();
+          }
+        });
+      }
+    } catch {
+      bridgeEngaged = false;
+      clearHoldTimer();
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 主音轨恢复出声、房间暂停、清空曲目或离房时立即释放，避免占用 MediaSession */
+export function releaseBackgroundAudioBridge(): void {
+  const wasEngaged = bridgeEngaged;
+  bridgeEngaged = false;
+  clearHoldTimer();
+  if (bridgeAudio && !bridgeAudio.paused) {
+    try {
+      bridgeAudio.pause();
+      bridgeAudio.currentTime = 0;
+    } catch {
+      // ignore
+    }
+  }
+  if (wasEngaged) {
+    debugLog('bg_audio_bridge_release', '');
+    onReleaseListeners.forEach((listener) => {
+      try { listener(); } catch { /* ignore */ }
+    });
+  }
+}
+
+export function isBackgroundAudioBridgeEngaged(): boolean {
+  return bridgeEngaged;
+}
+
+export function subscribeBackgroundAudioBridgeRelease(listener: () => void): () => void {
+  onReleaseListeners.add(listener);
+  return () => {
+    onReleaseListeners.delete(listener);
+  };
+}
+
+export function resetBackgroundAudioBridgeForTests(): void {
+  releaseBackgroundAudioBridge();
+  bridgeAudio = null;
+  bridgePrimed = false;
+  cachedSilentWavUrl = null;
+  onReleaseListeners = new Set();
+}

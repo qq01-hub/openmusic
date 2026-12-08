@@ -6670,6 +6670,7 @@ io.on('connection', (socket) => {
     socket.data.joinSeq = myJoinSeq;
     const joinedRoom = addUser(id, userId, accountNickname || nickname, {
       readOnly: Boolean(readOnly),
+      rejoin: Boolean(rejoin),
       connectionId: socket.id,
       location,
       // 只读会话不绑定设备，避免后续路径误用本机 deviceId 恢复/改写房主
@@ -8014,12 +8015,37 @@ io.on('connection', (socket) => {
     const userId = getSocketUserId(socket);
     socketToUserId.delete(socket.id);
     if (userId) {
-      const result = removeUser(roomId, userId, socket.id);
+      const result = removeUser(roomId, userId, socket.id, { reason: 'leave' });
       if (result?.userRemoved && !result.empty) {
         broadcastRoomPresence(roomId);
       }
     }
     callback?.({ success: true });
+  });
+
+  // 移动端前后台切换 / 后台播放期间轻量探活，识别半开僵尸 WebSocket 与状态滞后
+  socket.on('client_ping', (payload, callback) => {
+    if (typeof callback !== 'function') return;
+    const rawRoomId = typeof payload?.roomId === 'string'
+      ? payload.roomId.trim().toUpperCase().slice(0, 32)
+      : '';
+    const activeRoomId = socketToRoom.get(socket.id) || null;
+    const userId = getSocketUserId(socket);
+    const internal = activeRoomId ? getRoomInternal(activeRoomId) : null;
+    const inRoom = Boolean(
+      activeRoomId
+      && (!rawRoomId || activeRoomId === rawRoomId)
+      && userId
+      && internal?.users?.has(userId),
+    );
+    callback({
+      ok: true,
+      serverNowMs: Date.now(),
+      inRoom,
+      trackId: inRoom ? (internal?.current?.queueId || null) : null,
+      isPlaying: inRoom ? Boolean(internal?.isPlaying) : false,
+      playbackVersion: inRoom ? Number(internal?.playbackVersion || 0) : 0,
+    });
   });
 
   socket.on('add_songs', async (payload, callback) => {
@@ -9131,7 +9157,7 @@ io.on('connection', (socket) => {
     if (!userId) return;
 
     setTimeout(() => {
-      const result = removeUser(roomId, userId, socket.id);
+      const result = removeUser(roomId, userId, socket.id, { reason: 'disconnect' });
       // 多端同用户仍在线、或房间已空：不必全房推送
       if (!result?.userRemoved || result.empty) return;
       broadcastRoomPresence(roomId);

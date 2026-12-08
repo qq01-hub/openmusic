@@ -4,6 +4,7 @@ import { Volume2 } from 'lucide-react';
 import { useAudioStore } from '../stores/audioStore';
 import { useRoomStore } from '../stores/roomStore';
 import { isWeChatBrowser, markAudioSessionUnlocked, shouldShowUnlockOverlay, isMobileDevice } from '../lib/audioUnlock';
+import { primeBackgroundAudioBridge } from '../lib/backgroundAudioBridge';
 
 interface Props {
   tvMode?: boolean;
@@ -26,6 +27,7 @@ export default function AudioUnlockOverlay({ tvMode = false }: Props) {
     if (handlingRef.current) return;
     handlingRef.current = true;
     markAudioSessionUnlocked();
+    primeBackgroundAudioBridge();
     useAudioStore.getState().setNeedsAudioUnlock(false);
     retryPlayback?.(true);
     if (unlockTimerRef.current !== null) window.clearTimeout(unlockTimerRef.current);

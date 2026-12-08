@@ -54,6 +54,15 @@ import {
   consumePendingRoomConfigApply,
   readCachedOwnerRoomConfig,
 } from '../lib/roomConfigCache';
+import { createWorkerInterval } from '../lib/workerTimer';
+import {
+  decideSocketHealthAction,
+  doesPingIndicateRoomDesync,
+  SOCKET_PING_TIMEOUT_MS,
+  SOCKET_WATCHDOG_INTERVAL_MS,
+  type ClientPingReply,
+  type SocketHealthTrigger,
+} from '../lib/socketLifecycle';
 
 
 
@@ -97,6 +106,168 @@ let socketRefreshInFlight: Promise<void> | null = null;
 let socketRefreshQueued = false;
 let lastTokenRefreshSocketAt = 0;
 const TOKEN_REFRESH_SOCKET_COOLDOWN_MS = 5_000;
+let lastSocketInboundAt = 0;
+let lastSocketProbeAt = 0;
+let socketHealthProbeInFlight: Promise<boolean> | null = null;
+let socketLifecycleListenersBound = false;
+let stopSocketWatchdog: (() => void) | null = null;
+let enginePacketDetach: (() => void) | null = null;
+
+function markSocketInbound(): void {
+  lastSocketInboundAt = Date.now();
+}
+
+function attachEnginePacketTracker(s: Socket): void {
+  enginePacketDetach?.();
+  enginePacketDetach = null;
+  const engine = s.io?.engine as { on?: (event: string, fn: () => void) => void; off?: (event: string, fn: () => void) => void } | undefined;
+  if (!engine?.on) return;
+  const onPacket = () => { markSocketInbound(); };
+  engine.on('packet', onPacket);
+  enginePacketDetach = () => {
+    try { engine.off?.('packet', onPacket); } catch { /* ignore */ }
+  };
+}
+
+function setSocketWatchdogActive(active: boolean): void {
+  if (!active) {
+    stopSocketWatchdog?.();
+    stopSocketWatchdog = null;
+    return;
+  }
+  if (stopSocketWatchdog || typeof window === 'undefined') return;
+  stopSocketWatchdog = createWorkerInterval(() => {
+    void ensureRoomSocketAlive('background_tick');
+  }, SOCKET_WATCHDOG_INTERVAL_MS);
+}
+
+function bindSocketLifecycleListeners(): void {
+  if (socketLifecycleListenersBound || typeof window === 'undefined' || typeof document === 'undefined') return;
+  socketLifecycleListenersBound = true;
+  const onForeground = () => {
+    if (document.hidden) return;
+    void ensureRoomSocketAlive('foreground');
+  };
+  document.addEventListener('visibilitychange', onForeground);
+  window.addEventListener('pageshow', onForeground);
+  window.addEventListener('focus', onForeground);
+  window.addEventListener('online', () => {
+    void ensureRoomSocketAlive('online');
+  });
+  document.addEventListener('resume', () => {
+    void ensureRoomSocketAlive('foreground');
+  });
+}
+
+/**
+ * 切回前台、网络恢复、后台巡检或锁屏按键前校验 Socket 活性：
+ * - 已断线：清空旧退避并立刻重连进房
+ * - 表面 connected 但长时间无入站包：发 client_ping 识别半开僵尸连接或状态滞后
+ */
+export async function ensureRoomSocketAlive(trigger: SocketHealthTrigger): Promise<boolean> {
+  if (humanChallengeRequired || !shouldMaintainRoomSession()) return false;
+  if (rejoinInFlight || socketRefreshInFlight || accountSessionRecovery) return false;
+  if (socketHealthProbeInFlight) return socketHealthProbeInFlight;
+
+  const s = getSocket();
+  const now = Date.now();
+  const action = decideSocketHealthAction({
+    connected: s.connected,
+    lastInboundAt: lastSocketInboundAt,
+    lastProbeAt: lastSocketProbeAt,
+    now,
+    trigger,
+  });
+
+  if (action === 'none') return true;
+
+  if (action === 'reconnect_now') {
+    clearReconnectSchedule();
+    if (trigger !== 'background_tick') {
+      reconnectAttempt = 0;
+    }
+    debugLog('socket_lifecycle_reconnect', debugLine({ trigger, active: s.active, connected: s.connected }));
+    void attemptRoomRejoin(trigger);
+    return false;
+  }
+
+  const roomAtProbe = useRoomStore.getState().room;
+  if (!roomAtProbe) return false;
+
+  lastSocketProbeAt = now;
+  const probePromise = new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (alive: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(alive);
+    };
+
+    s.timeout(SOCKET_PING_TIMEOUT_MS).emit(
+      'client_ping',
+      { roomId: roomAtProbe.id },
+      (err: Error | null, reply: ClientPingReply | undefined) => {
+        if (err || !reply?.ok) {
+          debugLog('socket_probe_zombie', debugLine({
+            trigger,
+            roomId: roomAtProbe.id,
+            error: err?.message || 'no_ack',
+          }));
+          if (shouldMaintainRoomSession() && !humanChallengeRequired) {
+            clearReconnectSchedule();
+            reconnectAttempt = 0;
+            try {
+              if (s.connected || s.active) s.disconnect();
+            } catch {
+              // ignore
+            }
+            void attemptRoomRejoin(`${trigger}_zombie`);
+          }
+          finish(false);
+          return;
+        }
+
+        markSocketInbound();
+        const latestRoom = useRoomStore.getState().room;
+        if (!latestRoom || latestRoom.id !== roomAtProbe.id) {
+          finish(true);
+          return;
+        }
+        const desynced = doesPingIndicateRoomDesync(reply, {
+          trackId: latestRoom.current?.queueId ?? null,
+          isPlaying: Boolean(latestRoom.isPlaying),
+          playbackVersion: useAudioStore.getState().playbackVersion,
+        });
+        if (desynced && shouldMaintainRoomSession() && !humanChallengeRequired) {
+          debugLog('socket_probe_desync', debugLine({
+            trigger,
+            roomId: latestRoom.id,
+            inRoom: reply.inRoom,
+            serverTrack: reply.trackId ?? null,
+            localTrack: latestRoom.current?.queueId ?? null,
+            serverPlaying: reply.isPlaying,
+            localPlaying: latestRoom.isPlaying,
+            serverVersion: reply.playbackVersion ?? 0,
+            localVersion: useAudioStore.getState().playbackVersion,
+          }));
+          clearReconnectSchedule();
+          reconnectAttempt = 0;
+          void attemptRoomRejoin(`${trigger}_desync`);
+          finish(false);
+          return;
+        }
+        finish(true);
+      },
+    );
+  }).finally(() => {
+    if (socketHealthProbeInFlight === probePromise) {
+      socketHealthProbeInFlight = null;
+    }
+  });
+
+  socketHealthProbeInFlight = probePromise;
+  return probePromise;
+}
 
 function bindAccountSessionStorageListener() {
   if (accountSessionStorageListenerBound || typeof window === 'undefined') return;
@@ -136,6 +307,7 @@ function bindAccountSessionStorageListener() {
 function getSocket(): Socket {
 
   bindAccountSessionStorageListener();
+  bindSocketLifecycleListeners();
 
   if (!socket) {
 
@@ -431,6 +603,7 @@ function resetClientPlaybackAndSyncState() {
 
 function cleanupRoomRuntimeSession() {
   joinGeneration += 1;
+  setSocketWatchdogActive(false);
   lastJoinSession = null;
   lastTvJoinSession = null;
   activeJoinMode = null;
@@ -532,6 +705,11 @@ function applyJoinResponse(session: JoinSession, res: JoinAckResponse) {
   clearReconnectSchedule();
   reconnectAttempt = 0;
   useRoomStore.getState().setReconnecting(false);
+  markSocketInbound();
+  setSocketWatchdogActive(true);
+  if (!isCrossRoom && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('openmusic:room-rejoined', { detail: { roomId: room.id } }));
+  }
 }
 
 function applyRoomSnapshot(room: RoomState, force = false) {
@@ -760,6 +938,10 @@ async function attemptRoomRejoin(trigger: string) {
       return;
     }
 
+    // 连接表面在线但 join_room 超时失败：先断开僵尸连接，确保下一轮建立全新通道
+    if (s.connected) {
+      try { s.disconnect(); } catch { /* ignore */ }
+    }
     scheduleRoomRejoin('join_failed');
   } catch (err) {
     if (generation !== joinGeneration) return;
@@ -1187,7 +1369,13 @@ export function useSocket() {
     };
     s.on('socket_operation_error', onSocketOperationError);
 
+    s.onAny(() => {
+      markSocketInbound();
+    });
+
     s.on('connect', () => {
+      markSocketInbound();
+      attachEnginePacketTracker(s);
       debugLog('socket_connect', debugLine({
         id: s.id,
         transport: s.io.engine?.transport?.name,
