@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Play, Radio, Search, X } from 'lucide-react';
 import type { DjRadioItem } from '../api/music/djRadio';
-import { useVirtualListWindow } from '../hooks/useVirtualListWindow';
+import { useProgressiveRenderCount, useVirtualListWindow } from '../hooks/useVirtualListWindow';
 import {
   getDjRadiosByMode,
   peekDjRadiosByMode,
@@ -20,9 +20,11 @@ interface Props {
 const RadioCover = memo(function RadioCover({
   radio,
   isLoading,
+  lazy = false,
 }: {
   radio: DjRadioItem;
   isLoading: boolean;
+  lazy?: boolean;
 }) {
   return (
     <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-netease-card">
@@ -32,7 +34,7 @@ const RadioCover = memo(function RadioCover({
           alt=""
           width={160}
           height={160}
-          loading="eager"
+          loading={lazy ? 'lazy' : 'eager'}
           decoding="async"
           referrerPolicy="no-referrer"
           className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.06]"
@@ -70,12 +72,14 @@ const RadioCard = memo(function RadioCard({
   isLoading,
   disabled,
   immersive,
+  lazy = false,
   onSelect,
 }: {
   radio: DjRadioItem;
   isLoading: boolean;
   disabled: boolean;
   immersive: boolean;
+  lazy?: boolean;
   onSelect: (radio: DjRadioItem) => void;
 }) {
   return (
@@ -89,7 +93,7 @@ const RadioCard = memo(function RadioCard({
           : 'rounded-2xl p-1 hover:bg-netease-card/60'
       }`}
     >
-      <RadioCover radio={radio} isLoading={isLoading} />
+      <RadioCover radio={radio} isLoading={isLoading} lazy={lazy} />
       <p className="mt-1 line-clamp-2 min-h-[2.5em] w-full px-0.5 text-center text-[10px] font-medium leading-tight text-white/90">
         {radio.name}
       </p>
@@ -206,19 +210,23 @@ export default memo(function DjRadioPanel({
 
   const list = searchResults ?? (tab === 'hot' ? hot : recommend);
   const loading = searchResults === null && (tab === 'hot' ? hotLoading && hot.length === 0 : recommendLoading && recommend.length === 0);
-  const rowCount = Math.ceil(list.length / GRID_COLUMNS);
+  const radioResetKey = searchResults ? `search:${searchResults.length}` : tab;
+  const progressiveItemCount = useProgressiveRenderCount(loading || searching ? 0 : list.length, radioResetKey, 20, 24);
+  const rowCount = Math.ceil(progressiveItemCount / GRID_COLUMNS);
   const { startIndex, endIndex, topSpacerPx, bottomSpacerPx } = useVirtualListWindow(scrollBodyRef, {
     count: loading || searching ? 0 : rowCount,
     itemSize: GRID_ROW_ESTIMATE_PX,
     overscan: 3,
-    minVirtualCount: 6,
+    minVirtualCount: 60,
     defaultViewportHeight: 540,
-    resetKey: searchResults ? `search:${searchResults.length}` : tab,
+    resetKey: radioResetKey,
   });
   const visibleList = useMemo(() => {
-    if (startIndex === 0 && endIndex >= rowCount) return list;
-    return list.slice(startIndex * GRID_COLUMNS, endIndex * GRID_COLUMNS);
-  }, [endIndex, list, rowCount, startIndex]);
+    const startItem = startIndex * GRID_COLUMNS;
+    const endItem = Math.min(progressiveItemCount, endIndex * GRID_COLUMNS);
+    if (startItem === 0 && endItem >= list.length) return list;
+    return list.slice(startItem, endItem);
+  }, [endIndex, list, progressiveItemCount, startIndex]);
   const anyLoading = Boolean(loadingKey);
 
   return (
@@ -243,18 +251,20 @@ export default memo(function DjRadioPanel({
               className={`w-full rounded-xl border border-white/10 bg-white/5 py-2 pl-3 text-xs text-white outline-none placeholder:text-white/35 focus:border-white/25 ${searchInput ? 'pr-7' : 'pr-3'}`}
             />
             {searchInput && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchInput('');
-                  setSearchResults(null);
-                  setError('');
-                }}
-                aria-label="清空电台搜索"
-                className="om-press om-check-morph-in absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white/60 hover:bg-white/20 hover:text-white"
-              >
-                <X className="h-3 w-3" />
-              </button>
+              <span className="pointer-events-none absolute inset-y-0 right-1.5 flex items-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchInput('');
+                    setSearchResults(null);
+                    setError('');
+                  }}
+                  aria-label="清空电台搜索"
+                  className="pointer-events-auto om-press om-check-morph-in flex h-5 w-5 items-center justify-center rounded-full bg-white/10 text-white/60 hover:bg-white/20 hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
             )}
           </div>
           <button
@@ -327,13 +337,14 @@ export default memo(function DjRadioPanel({
                 ? { paddingTop: topSpacerPx, paddingBottom: bottomSpacerPx }
                 : undefined}
             >
-              {visibleList.map((radio) => (
+              {visibleList.map((radio, idx) => (
                 <RadioCard
                   key={radio.id}
                   radio={radio}
                   isLoading={loadingKey === radio.id}
                   disabled={anyLoading}
                   immersive={immersive}
+                  lazy={startIndex * GRID_COLUMNS + idx >= 12}
                   onSelect={handleSelect}
                 />
               ))}

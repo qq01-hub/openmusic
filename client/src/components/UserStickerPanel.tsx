@@ -176,9 +176,9 @@ export default function UserStickerPanel({ disabled = false, onSendSticker }: Pr
             暂无表情。可微信导入或文件导入添加。
           </div>
         ) : (
-          <div className="grid min-h-0 flex-1 grid-cols-4 gap-1 overflow-y-auto overscroll-contain px-0.5 sm:grid-cols-5">
+          <div className="room-modal-scroll grid min-h-0 flex-1 grid-cols-4 gap-1 overflow-y-auto overscroll-contain px-0.5 sm:grid-cols-5">
             {stickers.map((sticker) => (
-              <div key={sticker.id} className="group relative">
+              <div key={sticker.id} className="modal-card-grid-item group relative">
                 <button
                   type="button"
                   disabled={disabled || loading || sendingId === sticker.id}
@@ -189,6 +189,8 @@ export default function UserStickerPanel({ disabled = false, onSendSticker }: Pr
                     <img
                       src={thumbUrls[sticker.id]}
                       alt={sticker.name}
+                      loading="lazy"
+                      decoding="async"
                       className="max-h-14 max-w-full object-contain"
                       onError={() => {
                         setBrokenIds((prev) => new Set(prev).add(sticker.id));

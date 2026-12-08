@@ -22,6 +22,7 @@ import {
   resolveMemberWelcomeSettings,
 } from '../lib/memberTierPresets';
 import { VariableSizeList, type ListChildComponentProps, type ListOnScrollProps } from 'react-window';
+import { markListScrollActive } from '../lib/coverBorderTrim';
 
 const ROW_GAP_PX = 8;
 const ESTIMATED_ROW_HEIGHT = 72;
@@ -168,7 +169,7 @@ function VirtualChatRow({ index, style, data }: ListChildComponentProps<VirtualR
   if (!msg) return null;
 
   return (
-    <div style={style} className="overflow-hidden" data-chat-message-row={msg.id}>
+    <div style={style} className="overflow-hidden [contain:layout_style_paint]" data-chat-message-row={msg.id}>
       <div ref={rowRef} className="flow-root px-3">
         <ChatMessageRow
           msg={msg}
@@ -591,6 +592,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
   }, [chatScrollRoot, roomMeta.id, hasMoreOlder, loadChatHistory]);
 
   const onVirtualScroll = useCallback((props: ListOnScrollProps) => {
+    markListScrollActive(320);
     if (committedMessagesRef.current !== messages) return;
     if (!initialScrollDoneRef.current && stickToBottomRef.current) return;
     if (!props.scrollUpdateWasRequested) handleScroll();
@@ -754,7 +756,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
               itemSize={getItemSize}
               itemData={virtualRowData}
               itemKey={(index, data) => data.messages[index]?.id ?? index}
-              overscanCount={2}
+              overscanCount={4}
               onScroll={onVirtualScroll}
             >
               {VirtualChatRow}

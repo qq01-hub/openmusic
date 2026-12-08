@@ -1,5 +1,5 @@
+import { useId } from 'react';
 import { useLoadingQuote } from '../lib/loadingQuote';
-import BrandMark from './BrandMark';
 import './MusicLoading.css';
 
 interface Props {
@@ -9,16 +9,41 @@ interface Props {
   className?: string;
 }
 
+const WAVE_BARS: ReadonlyArray<{ height: number; duration: number; delay: number; tier: 'edge' | 'mid' | 'peak' }> = [
+  { height: 7, duration: 1.42, delay: -0.18, tier: 'edge' },
+  { height: 11, duration: 1.28, delay: -0.74, tier: 'edge' },
+  { height: 16, duration: 1.36, delay: -0.42, tier: 'mid' },
+  { height: 13, duration: 1.20, delay: -1.06, tier: 'mid' },
+  { height: 22, duration: 1.34, delay: -0.28, tier: 'mid' },
+  { height: 28, duration: 1.18, delay: -0.88, tier: 'peak' },
+  { height: 21, duration: 1.40, delay: -0.52, tier: 'mid' },
+  { height: 32, duration: 1.26, delay: -0.96, tier: 'peak' },
+  { height: 22, duration: 1.38, delay: -0.34, tier: 'mid' },
+  { height: 27, duration: 1.22, delay: -0.82, tier: 'peak' },
+  { height: 20, duration: 1.32, delay: -0.60, tier: 'mid' },
+  { height: 14, duration: 1.16, delay: -1.12, tier: 'mid' },
+  { height: 16, duration: 1.36, delay: -0.46, tier: 'mid' },
+  { height: 10, duration: 1.24, delay: -0.90, tier: 'edge' },
+  { height: 7, duration: 1.44, delay: -0.22, tier: 'edge' },
+];
+
+const COMPACT_WAVE_BARS = WAVE_BARS.slice(3, 12);
+
 let initialFullscreenDone = false;
 
 /** Shared by route loading and room connection; no simulated progress or audio. */
 export default function MusicLoading({ label = '正在连接音乐空间', compact = false, inline = false, className = '' }: Props) {
   const quote = useLoadingQuote();
+  const uid = useId().replace(/:/g, '');
+  const labelGradId = `om-vinyl-label-${uid}`;
+  const labelGlossId = `om-vinyl-gloss-${uid}`;
   const fullscreen = !compact && !inline;
   const skipEntranceAnimation = fullscreen && initialFullscreenDone;
   if (fullscreen && !initialFullscreenDone) {
     initialFullscreenDone = true;
   }
+  const bars = compact ? COMPACT_WAVE_BARS : WAVE_BARS;
+
   return (
     <div
       className={`om-music-loading${compact ? ' om-music-loading--compact' : fullscreen ? ' om-music-loading--fullscreen' : ''}${className ? ` ${className}` : ''}`}
@@ -26,10 +51,83 @@ export default function MusicLoading({ label = '正在连接音乐空间', compa
       aria-live="polite"
       aria-label={label}
     >
+      {!compact && (
+        <div className="om-music-loading__backdrop" aria-hidden="true">
+          <span className="om-music-loading__halo om-music-loading__halo--warm" />
+          <span className="om-music-loading__halo om-music-loading__halo--cool" />
+          <span className="om-music-loading__orbit-ring om-music-loading__orbit-ring--inner" />
+          <span className="om-music-loading__orbit-ring om-music-loading__orbit-ring--outer" />
+        </div>
+      )}
+
       <div className={`om-music-loading__content${skipEntranceAnimation ? ' om-music-loading__content--instant' : ''}`}>
-        <div className="om-music-loading__record" aria-hidden="true"><i /><BrandMark className="om-music-loading__mark" /></div>
-        <div className="om-music-loading__wave" aria-hidden="true">{[0, 1, 2, 3, 4, 5, 6].map((i) => <i key={i} style={{ animationDelay: `${i * -0.13}s` }} />)}</div>
-        <p className="om-music-loading__label">{label}</p>
+        <div className="om-music-loading__stage" aria-hidden="true">
+          {!compact && (
+            <>
+              <span className="om-music-loading__ripple om-music-loading__ripple--a" />
+              <span className="om-music-loading__ripple om-music-loading__ripple--b" />
+            </>
+          )}
+          {/* 烟熏玻璃唱盘托圈 */}
+          <div className="om-music-loading__plinth">
+            <div className="om-music-loading__disc">
+              <span className="om-music-loading__grooves" />
+              <span className="om-music-loading__bands" />
+              <span className="om-music-loading__sheen" />
+              <svg className="om-music-loading__center" viewBox="0 0 72 72" fill="none">
+                <defs>
+                  <linearGradient id={labelGradId} x1="12" y1="8" x2="60" y2="64" gradientUnits="userSpaceOnUse">
+                    <stop stopColor="#FF8678" />
+                    <stop offset="0.46" stopColor="#F04455" />
+                    <stop offset="1" stopColor="#B81D42" />
+                  </linearGradient>
+                  <linearGradient id={labelGlossId} x1="14" y1="10" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+                    <stop stopColor="white" stopOpacity="0.34" />
+                    <stop offset="0.55" stopColor="white" stopOpacity="0" />
+                  </linearGradient>
+                </defs>
+                {/* 唱盘中心哑光留白暗槽 */}
+                <circle cx="36" cy="36" r="34.5" fill="#100f15" stroke="white" strokeOpacity="0.1" strokeWidth="1" />
+                <circle cx="36" cy="36" r="30.5" stroke="white" strokeOpacity="0.06" strokeWidth="0.8" />
+                {/* 圆形珊瑚红唱片标 */}
+                <circle cx="36" cy="36" r="27" fill={`url(#${labelGradId})`} />
+                <circle cx="36" cy="36" r="27" fill={`url(#${labelGlossId})`} />
+                <circle cx="36" cy="36" r="26.4" stroke="white" strokeOpacity="0.28" strokeWidth="0.9" />
+                <circle cx="36" cy="36" r="22" stroke="white" strokeOpacity="0.18" strokeWidth="0.65" strokeDasharray="2.5 3.5" />
+                {/* OpenMusic 品牌声波折线 */}
+                <path
+                  d="M17.5 36H23.8L28 27.6L33.2 44.2L38.9 23.2L44 40.4L47.7 34H54.5"
+                  stroke="white"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                {/* 拉丝金属唱片中心轴孔 */}
+                <circle cx="36" cy="36" r="4.8" fill="#141319" stroke="white" strokeOpacity="0.38" strokeWidth="1" />
+                <circle cx="36" cy="36" r="1.7" fill="white" fillOpacity="0.9" />
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        <div className="om-music-loading__wave" aria-hidden="true">
+          {bars.map((bar, i) => (
+            <i
+              key={i}
+              className={`om-music-loading__bar om-music-loading__bar--${bar.tier}`}
+              style={{
+                height: compact ? `${Math.max(5, Math.round(bar.height * 0.56))}px` : `${bar.height}px`,
+                animationDuration: `${bar.duration}s`,
+                animationDelay: `${bar.delay}s`,
+              }}
+            />
+          ))}
+        </div>
+
+        <p className="om-music-loading__label">
+          {!compact && <span className="om-music-loading__dot" aria-hidden="true" />}
+          <span>{label}</span>
+        </p>
         <p className="om-music-loading__quote">{quote}</p>
         <span className="om-music-loading__brand" aria-hidden="true">OPENMUSIC · 此刻同频</span>
       </div>

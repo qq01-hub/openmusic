@@ -29,10 +29,12 @@ const PlaylistCover = memo(function PlaylistCover({
   playlist,
   isLoading,
   compact = false,
+  lazy = false,
 }: {
   playlist: PlaylistSearchItem;
   isLoading: boolean;
   compact?: boolean;
+  lazy?: boolean;
 }) {
   const px = compact ? 80 : 160;
   return (
@@ -47,7 +49,7 @@ const PlaylistCover = memo(function PlaylistCover({
           alt=""
           width={px}
           height={px}
-          loading={compact ? 'lazy' : 'eager'}
+          loading={compact || lazy ? 'lazy' : 'eager'}
           decoding="async"
           referrerPolicy="no-referrer"
           className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.06]"
@@ -122,6 +124,7 @@ const PlaylistCard = memo(function PlaylistCard({
   disabled,
   compact,
   immersive = false,
+  lazy = false,
   onSelect,
 }: {
   playlist: PlaylistSearchItem;
@@ -129,6 +132,7 @@ const PlaylistCard = memo(function PlaylistCard({
   disabled: boolean;
   compact: boolean;
   immersive?: boolean;
+  lazy?: boolean;
   onSelect: (playlist: PlaylistSearchItem) => void;
 }) {
   return (
@@ -144,7 +148,7 @@ const PlaylistCard = memo(function PlaylistCard({
             : 'h-full w-full items-center rounded-2xl p-1 text-center hover:bg-netease-card/60'
       }`}
     >
-      <PlaylistCover playlist={playlist} isLoading={isLoading} compact={compact} />
+      <PlaylistCover playlist={playlist} isLoading={isLoading} compact={compact} lazy={lazy} />
       <p
         className={`line-clamp-2 w-full min-h-[2.5em] font-medium leading-tight text-white/90 ${
           compact ? 'mt-1 text-center text-[10px] text-white/85' : 'mt-1 px-0.5 text-center text-[10px]'
@@ -246,7 +250,7 @@ export default memo(function RecommendedPlaylistsPanel({
     const neteaseExtras = neteasePlaylists.slice(CURATED_COUNT);
     const anyLoading = Boolean(loadingKey);
 
-    const renderCard = (playlist: PlaylistSearchItem) => (
+    const renderCard = (playlist: PlaylistSearchItem, lazy = false) => (
       <PlaylistCard
         key={playlistKey(playlist)}
         playlist={playlist}
@@ -254,6 +258,7 @@ export default memo(function RecommendedPlaylistsPanel({
         disabled={anyLoading}
         compact={false}
         immersive={immersive}
+        lazy={lazy}
         onSelect={handleSelect}
       />
     );
@@ -261,19 +266,19 @@ export default memo(function RecommendedPlaylistsPanel({
     return (
       <div className="space-y-3">
         <div className={GRID_COLS_CLASS}>
-          {curated.map(renderCard)}
+          {curated.map((playlist) => renderCard(playlist, false))}
         </div>
         {loading && neteaseExtras.length === 0 && qqPlaylists.length === 0 && (
           <PlaylistSkeleton count={8} />
         )}
         {neteaseExtras.length > 0 && (
           <div className={GRID_COLS_CLASS}>
-            {neteaseExtras.map(renderCard)}
+            {neteaseExtras.map((playlist, idx) => renderCard(playlist, curated.length + idx >= 12))}
           </div>
         )}
         {qqPlaylists.length > 0 ? (
           <div className={GRID_COLS_CLASS}>
-            {qqPlaylists.map(renderCard)}
+            {qqPlaylists.map((playlist) => renderCard(playlist, true))}
           </div>
         ) : !loading ? (
           <p className="py-2 text-center text-[10px] text-netease-muted">暂无 QQ 推荐</p>

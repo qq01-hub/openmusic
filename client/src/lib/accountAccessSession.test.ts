@@ -15,7 +15,8 @@ import {
 } from './accountAccessSession';
 import { ACCOUNT_TOKEN_REVISION_KEY } from './accountSessionSignal';
 import { createAccountSessionSupersededError, isAccountSessionSupersededError, isExplicitAccountDenial } from './accountSessionRecovery';
-import { fetchAccountSession } from './accountAuth';
+import { fetchAccountSession, requestAccountEmailCode } from './accountAuth';
+import { shouldPreserveAccountAccessViewOnAuthRequired } from './accountAccessNavigation';
 import { fetchWithTimeout } from '../api/http';
 
 const SESSION_ID = 'abcdefghijklmnopqrstuvwx';
@@ -729,6 +730,43 @@ test('fetchAccountSession 临期预刷新遇临时网络错误保留有效会话
     const recovered = await fetchAccountSession();
     assert.equal(recovered?.id, 'acct_keep_1');
     assert.ok(sessionReads >= 3);
+  } finally {
+    env.restore();
+  }
+});
+
+test('登录/注册表单进行中收到鉴权广播不重置回欢迎页，且发码 429 透传剩余冷却秒数', async () => {
+  for (const view of ['methods', 'email-login', 'email-register', 'email-reset', 'email-bind', 'wechat-login', 'wechat-bind']) {
+    assert.equal(shouldPreserveAccountAccessViewOnAuthRequired(view), true);
+  }
+  for (const view of ['welcome', 'manage', 'delete']) {
+    assert.equal(shouldPreserveAccountAccessViewOnAuthRequired(view), false);
+  }
+
+  const env = await setupBrowserEnv();
+  try {
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      error: '验证码发送过于频繁，请 45 秒后重试',
+      code: 'EMAIL_CODE_RATE_LIMITED',
+      retryAfterSec: 45,
+    }), { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '45' } })) as typeof fetch;
+
+    await assert.rejects(
+      () => requestAccountEmailCode('123456@qq.com', 'tok', 'register'),
+      (err: unknown) => {
+        const e = err as { code?: string; status?: number; retryAfterSec?: number; message?: string };
+        return e?.code === 'EMAIL_CODE_RATE_LIMITED' && e?.status === 429 && e?.retryAfterSec === 45;
+      },
+    );
+
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      ok: true,
+      resendAfterSec: 60,
+      expiresInSec: 600,
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+
+    const ok = await requestAccountEmailCode('123456@qq.com', 'tok', 'register');
+    assert.deepEqual(ok, { resendAfterSec: 60, expiresInSec: 600 });
   } finally {
     env.restore();
   }

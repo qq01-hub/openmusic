@@ -92,7 +92,7 @@ export function useVirtualListWindow(
     count,
     itemSize,
     overscan = 6,
-    minVirtualCount = 120,
+    minVirtualCount = 250,
     defaultViewportHeight = 520,
     resetKey,
     jellyScroll = true,
@@ -123,30 +123,13 @@ export function useVirtualListWindow(
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || !hasItems) return;
-    let endTimer: ReturnType<typeof setTimeout> | null = null;
-    const clearScrolling = () => {
-      if (endTimer !== null) {
-        clearTimeout(endTimer);
-        endTimer = null;
-      }
-      if (el.dataset.scrolling) {
-        delete el.dataset.scrolling;
-      }
-    };
-    const markScrolling = () => {
+    // 仅更新纯内存滚动活跃时间戳以延迟封面黑边检测，避免在滚层根节点频繁改属性触发全子树 Style Recalc
+    const onScrollActive = () => {
       markListScrollActive(320);
-      if (!el.dataset.scrolling) {
-        el.dataset.scrolling = '1';
-      }
-      if (endTimer !== null) clearTimeout(endTimer);
-      endTimer = setTimeout(clearScrolling, 240);
     };
-    el.addEventListener('scroll', markScrolling, { passive: true });
-    el.addEventListener('pointerdown', clearScrolling, { passive: true, capture: true });
+    el.addEventListener('scroll', onScrollActive, { passive: true });
     return () => {
-      el.removeEventListener('scroll', markScrolling);
-      el.removeEventListener('pointerdown', clearScrolling, true);
-      clearScrolling();
+      el.removeEventListener('scroll', onScrollActive);
     };
   }, [hasItems, scrollRef]);
 

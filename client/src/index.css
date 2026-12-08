@@ -97,24 +97,24 @@
   --room-glow-secondary-rgb: 76 76 82;
   --room-surface-tint-rgb: 18 18 22;
   --room-panel-bg:
-    linear-gradient(168deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.018) 100%),
-    linear-gradient(168deg, rgb(var(--room-surface-tint-rgb) / 0.20) 0%, rgba(16, 16, 20, 0.16) 100%);
+    linear-gradient(168deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.016) 100%),
+    linear-gradient(168deg, rgb(var(--room-surface-tint-rgb) / 0.26) 0%, rgba(14, 15, 20, 0.24) 100%);
   --room-panel-bg-focal:
-    radial-gradient(115% 68% at 50% 0%, rgb(var(--room-glow-primary-rgb) / 0.14), transparent 60%),
-    linear-gradient(168deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 100%),
-    linear-gradient(168deg, rgb(var(--room-surface-tint-rgb) / 0.22) 0%, rgba(16, 16, 20, 0.17) 100%);
+    radial-gradient(115% 68% at 50% 0%, rgb(var(--room-glow-primary-rgb) / 0.11), transparent 60%),
+    linear-gradient(168deg, rgba(255, 255, 255, 0.075) 0%, rgba(255, 255, 255, 0.018) 100%),
+    linear-gradient(168deg, rgb(var(--room-surface-tint-rgb) / 0.28) 0%, rgba(14, 15, 20, 0.25) 100%);
   --room-panel-bg-wing:
-    linear-gradient(170deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.015) 100%),
-    linear-gradient(170deg, rgb(var(--room-surface-tint-rgb) / 0.16) 0%, rgba(14, 14, 18, 0.12) 100%);
+    linear-gradient(170deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.014) 100%),
+    linear-gradient(170deg, rgb(var(--room-surface-tint-rgb) / 0.22) 0%, rgba(12, 13, 18, 0.20) 100%);
   --room-panel-shadow: var(--lg-glass-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --room-panel-filter: blur(20px) saturate(1.48) brightness(1.03);
-  --room-panel-wing-filter: blur(18px) saturate(1.40) brightness(1.02);
+  --room-panel-filter: blur(20px) saturate(1.16) brightness(0.97);
+  --room-panel-wing-filter: blur(18px) saturate(1.12) brightness(0.96);
   --room-panel-divider: rgba(255, 255, 255, 0.065);
   --room-chrome-bg:
     linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.01)),
-    linear-gradient(180deg, rgba(16, 16, 20, 0.18), rgba(12, 12, 16, 0.08));
+    linear-gradient(180deg, rgba(14, 15, 20, 0.24), rgba(10, 11, 16, 0.14));
   --room-chrome-border: rgba(255, 255, 255, 0.075);
-  --room-chrome-filter: blur(16px) saturate(1.42) brightness(1.02);
+  --room-chrome-filter: blur(16px) saturate(1.14) brightness(0.97);
 }
 
 .nav-link-underline {
@@ -492,6 +492,14 @@ body {
 .vinyl-disc--playing {
   animation-play-state: running;
   will-change: transform;
+}
+
+/* 歌词手动浏览态：单类名统控非当前句提亮，避免触发全列表 React 重渲染 */
+.om-lyrics-browsing .om-lyric-row:not(.om-lyric-row--active) {
+  opacity: 0.62;
+}
+.om-lyrics-browsing .om-lyric-row:not(.om-lyric-row--active):hover {
+  opacity: 0.95;
 }
 
 /* 首页按钮：外层保持命中区域稳定，倾斜只作用在内层面，避免 transform 导致 hover 闪烁 */
@@ -2419,6 +2427,7 @@ html:not(.om-glass-reduced) :is(.room-feature-dialog, .om-glass-popover, .accoun
   contain: layout style paint;
   will-change: scroll-position;
   overscroll-behavior: contain;
+  overflow-anchor: none;
   overflow-x: hidden;
 }
 
@@ -2451,20 +2460,23 @@ html:not(.om-glass-reduced) :is(.room-feature-dialog, .om-glass-popover, .accoun
   display: none;
 }
 
-/* 房间设置长表单弹框：移除覆盖滚层的全幅 mask 绕边伪元素并降档背景模糊，避免多层毛玻璃叠加导致滚动掉帧 */
-.room-modal-panel.room-settings-dialog.room-feature-dialog:not(.overflow-y-auto) {
+/* 房间设置及长列表滚动弹框：移除覆盖滚层的全幅 mask 绕边伪元素并适度降档背景模糊，避免多层合成叠加导致滚动掉帧 */
+.room-modal-panel.room-settings-dialog.room-feature-dialog:not(.overflow-y-auto),
+.room-modal-panel.om-scroll-dialog.room-feature-dialog:not(.overflow-y-auto) {
   border-color: color-mix(in srgb, var(--lg-rim-tint) 16%, transparent);
 }
 
-.room-modal-panel.room-settings-dialog.room-feature-dialog:not(.overflow-y-auto)::before {
+.room-modal-panel.room-settings-dialog.room-feature-dialog:not(.overflow-y-auto)::before,
+.room-modal-panel.om-scroll-dialog.room-feature-dialog:not(.overflow-y-auto)::before {
   background:
     linear-gradient(168deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.025) 100%),
     linear-gradient(168deg, rgb(var(--room-surface-tint-rgb) / 0.56) 0%, rgba(15, 16, 22, 0.74) 100%);
-  backdrop-filter: blur(12px) saturate(1.32) !important;
-  -webkit-backdrop-filter: blur(12px) saturate(1.32) !important;
+  backdrop-filter: blur(14px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.18) !important;
 }
 
-.room-modal-panel.room-settings-dialog.room-feature-dialog:not(.overflow-y-auto)::after {
+.room-modal-panel.room-settings-dialog.room-feature-dialog:not(.overflow-y-auto)::after,
+.room-modal-panel.om-scroll-dialog.room-feature-dialog:not(.overflow-y-auto)::after {
   display: none !important;
 }
 
@@ -2487,10 +2499,6 @@ html:not(.om-glass-reduced) :is(.room-feature-dialog, .om-glass-popover, .accoun
 
 .om-hot-row {
   contain: layout style paint;
-}
-
-.room-modal-scroll[data-scrolling='1'] > * {
-  pointer-events: none;
 }
 
 html.om-overlay-open .om-eq-bar,
@@ -4591,12 +4599,13 @@ body.immersive-mode #hand-canvas {
 }
 
 .room-main-panel--queue {
+  border-color: color-mix(in srgb, var(--lg-rim-tint) 15%, transparent);
   box-shadow: none;
 }
 
 .room-main-panel--hot,
 .room-main-panel--chat {
-  border-color: transparent;
+  border-color: color-mix(in srgb, var(--lg-rim-tint) 11%, transparent);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
 }
 
@@ -4618,7 +4627,7 @@ body.immersive-mode #hand-canvas {
 
 .room-main-panel--queue::before {
   background: var(--room-panel-bg-focal);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 .room-main-panel--hot::before,
@@ -4626,13 +4635,10 @@ body.immersive-mode #hand-canvas {
   background: var(--room-panel-bg-wing);
   backdrop-filter: var(--room-panel-wing-filter);
   -webkit-backdrop-filter: var(--room-panel-wing-filter);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
-/* 幽微烟熏液晶绕边发丝高光（静态柔和衰减，零主线程 @property 重绘，无黑边） */
-.room-main-panel--queue::after,
-.room-main-panel--hot::after,
-.room-main-panel--chat::after,
+/* 幽微烟熏液晶绕边发丝高光（仅作用于非长滚动顶栏/胶囊，主内容三栏用 border + inset 高光避免 z-index:25 mask-composite 拖慢滚屏） */
 .om-command-bar::after,
 .om-glass-toolbar-group::after,
 .home-liquid-header::after,
@@ -4652,33 +4658,6 @@ body.immersive-mode #hand-canvas {
   transition: opacity 220ms ease;
 }
 
-.room-main-panel--queue::after {
-  background: conic-gradient(
-    from var(--lg-light-angle, 145deg),
-    color-mix(in srgb, var(--lg-rim-tint) 19%, transparent),
-    color-mix(in srgb, var(--lg-rim-tint) 8%, transparent) 16%,
-    rgba(255, 255, 255, 0.035) 34%,
-    rgba(255, 255, 255, 0.018) 50%,
-    rgba(255, 255, 255, 0.035) 66%,
-    color-mix(in srgb, var(--lg-rim-tint) 8%, transparent) 84%,
-    color-mix(in srgb, var(--lg-rim-tint) 19%, transparent)
-  );
-}
-
-.room-main-panel--hot::after,
-.room-main-panel--chat::after {
-  background: conic-gradient(
-    from var(--lg-light-angle, 145deg),
-    color-mix(in srgb, var(--lg-rim-tint) 13%, transparent),
-    color-mix(in srgb, var(--lg-rim-tint) 5.5%, transparent) 16%,
-    rgba(255, 255, 255, 0.025) 34%,
-    rgba(255, 255, 255, 0.012) 50%,
-    rgba(255, 255, 255, 0.025) 66%,
-    color-mix(in srgb, var(--lg-rim-tint) 5.5%, transparent) 84%,
-    color-mix(in srgb, var(--lg-rim-tint) 13%, transparent)
-  );
-}
-
 .room-feature-dialog:not(.overflow-y-auto)::after {
   background: conic-gradient(
     from var(--lg-light-angle, 145deg),
@@ -4690,37 +4669,6 @@ body.immersive-mode #hand-canvas {
     color-mix(in srgb, var(--lg-rim-tint) 9%, transparent) 84%,
     color-mix(in srgb, var(--lg-rim-tint) 21%, transparent)
   );
-}
-
-.room-main-panel--queue[data-lg-lit='1']::after {
-  background:
-    radial-gradient(220px circle at var(--lg-mx, 50%) var(--lg-my, 0%), rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.09) 40%, transparent 72%),
-    conic-gradient(
-      from var(--lg-light-angle, 145deg),
-      rgba(255, 255, 255, 0.25),
-      rgba(255, 255, 255, 0.095) 16%,
-      rgba(255, 255, 255, 0.04) 34%,
-      rgba(255, 255, 255, 0.022) 50%,
-      rgba(255, 255, 255, 0.04) 66%,
-      rgba(255, 255, 255, 0.095) 84%,
-      rgba(255, 255, 255, 0.25)
-    );
-}
-
-.room-main-panel--hot[data-lg-lit='1']::after,
-.room-main-panel--chat[data-lg-lit='1']::after {
-  background:
-    radial-gradient(200px circle at var(--lg-mx, 50%) var(--lg-my, 0%), rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.06) 40%, transparent 72%),
-    conic-gradient(
-      from var(--lg-light-angle, 145deg),
-      rgba(255, 255, 255, 0.19),
-      rgba(255, 255, 255, 0.07) 16%,
-      rgba(255, 255, 255, 0.03) 34%,
-      rgba(255, 255, 255, 0.015) 50%,
-      rgba(255, 255, 255, 0.03) 66%,
-      rgba(255, 255, 255, 0.07) 84%,
-      rgba(255, 255, 255, 0.19)
-    );
 }
 
 .room-feature-dialog:not(.overflow-y-auto)[data-lg-lit='1']::after {
@@ -5518,6 +5466,7 @@ body.immersive-mode #hand-canvas {
 
 .om-queue-row-slot {
   position: relative;
+  contain: layout style;
 }
 
 .om-queue-row-slot--entering::after {
@@ -5557,6 +5506,7 @@ body.immersive-mode #hand-canvas {
 .om-eq-bar {
   transform-origin: bottom center;
   will-change: transform;
+  contain: layout style paint;
   animation: om-eq-bar 900ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
@@ -5584,7 +5534,10 @@ body.immersive-mode #hand-canvas {
   isolation: isolate;
   transform: translateZ(0);
   backface-visibility: hidden;
+  contain: layout style paint;
+  will-change: scroll-position;
   overscroll-behavior: contain;
+  overflow-anchor: none;
   overflow-x: hidden !important;
 }
 
@@ -5797,7 +5750,8 @@ html.om-glass-reduced .room-modal-panel.room-feature-dialog:not(.overflow-y-auto
   -webkit-backdrop-filter: blur(36px) saturate(1.4) !important;
 }
 
-html.om-glass-reduced .room-modal-panel.room-settings-dialog.room-feature-dialog:not(.overflow-y-auto)::before {
+html.om-glass-reduced .room-modal-panel.room-settings-dialog.room-feature-dialog:not(.overflow-y-auto)::before,
+html.om-glass-reduced .room-modal-panel.om-scroll-dialog.room-feature-dialog:not(.overflow-y-auto)::before {
   background: rgba(18, 18, 22, 0.92) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;

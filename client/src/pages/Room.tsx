@@ -83,7 +83,7 @@ import FavoriteButton from '../components/FavoriteButton';
 import PageSizeSelect from '../components/PageSizeSelect';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useRoomSongKeySets } from '../hooks/useRoomSongKeySets';
-import { useVirtualListWindow } from '../hooks/useVirtualListWindow';
+import { useProgressiveRenderCount, useVirtualListWindow } from '../hooks/useVirtualListWindow';
 import { useSongHistoryStore } from '../stores/songHistoryStore';
 
 import RoomFmModeBadge from '../components/RoomFmModeBadge';
@@ -1266,10 +1266,17 @@ export default function Room() {
     (favoritePage - 1) * favoritePageSize,
     favoritePage * favoritePageSize,
   ), [favoritePage, favoritePageSize, filteredFavorites]);
+  const favoritesResetKey = `${favoritesOpen ? 'open' : 'closed'}:${activeFavoriteCategory}:${deferredFavoriteQuery}:${favoritePage}:${favoritePageSize}:${favoriteDuplicateMode}`;
+  const favoritesProgressiveCount = useProgressiveRenderCount(
+    favoritesOpen ? pagedFavorites.length : 0,
+    favoritesResetKey,
+    20,
+    28,
+  );
   const favoritesVirtual = useVirtualListWindow(favoritesScrollRef, {
-    count: favoritesOpen ? pagedFavorites.length : 0,
+    count: favoritesProgressiveCount,
     itemSize: 80,
-    resetKey: `${activeFavoriteCategory}:${deferredFavoriteQuery}:${favoritePage}:${favoritePageSize}:${favoriteDuplicateMode}`,
+    resetKey: favoritesResetKey,
   });
   const visiblePagedFavorites = useMemo(
     () => (favoritesVirtual.startIndex === 0 && favoritesVirtual.endIndex === pagedFavorites.length
@@ -1277,10 +1284,17 @@ export default function Room() {
       : pagedFavorites.slice(favoritesVirtual.startIndex, favoritesVirtual.endIndex)),
     [favoritesVirtual.endIndex, favoritesVirtual.startIndex, pagedFavorites],
   );
+  const songHistoryResetKey = songHistoryOpen ? songHistoryItems.length : 0;
+  const songHistoryProgressiveCount = useProgressiveRenderCount(
+    songHistoryOpen ? songHistoryItems.length : 0,
+    songHistoryResetKey,
+    20,
+    28,
+  );
   const songHistoryVirtual = useVirtualListWindow(songHistoryScrollRef, {
-    count: songHistoryOpen ? songHistoryItems.length : 0,
+    count: songHistoryProgressiveCount,
     itemSize: 80,
-    resetKey: songHistoryOpen ? songHistoryItems.length : 0,
+    resetKey: songHistoryResetKey,
   });
   const visibleSongHistoryItems = useMemo(
     () => (songHistoryVirtual.startIndex === 0 && songHistoryVirtual.endIndex === songHistoryItems.length
@@ -1731,7 +1745,18 @@ export default function Room() {
 
   useEffect(() => {
     const overlayOpen = Boolean(searchedKeyword || searching || playlistSearchLoading);
-    document.documentElement.classList.toggle('om-overlay-open', (overlayOpen || settingsOpen) && !immersiveMode);
+    const anyModalOverlayOpen = overlayOpen
+      || showPlayer
+      || settingsOpen
+      || favoritesOpen
+      || songHistoryOpen
+      || accountLibraryOpen
+      || recommendDrawerOpen
+      || djRadioDrawerOpen
+      || memberOpen
+      || playlistImportOpen
+      || favoriteShareOpen;
+    document.documentElement.classList.toggle('om-overlay-open', anyModalOverlayOpen && !immersiveMode);
     if (overlayOpen && !prevOverlayOpenRef.current) {
       setOverlaySearchMode(activeSearchMode);
       const fromSearched = searchedKeyword.trim();
@@ -1746,7 +1771,25 @@ export default function Room() {
       setOverlayQuery(keyword);
     }
     prevOverlayOpenRef.current = overlayOpen;
-  }, [activeSearchMode, searchedKeyword, searching, playlistSearchLoading, playlistSearchBackup, query, settingsOpen, immersiveMode]);
+  }, [
+    activeSearchMode,
+    searchedKeyword,
+    searching,
+    playlistSearchLoading,
+    playlistSearchBackup,
+    query,
+    showPlayer,
+    settingsOpen,
+    favoritesOpen,
+    songHistoryOpen,
+    accountLibraryOpen,
+    recommendDrawerOpen,
+    djRadioDrawerOpen,
+    memberOpen,
+    playlistImportOpen,
+    favoriteShareOpen,
+    immersiveMode,
+  ]);
 
   useEffect(() => () => {
     document.documentElement.classList.remove('om-overlay-open');
@@ -4673,7 +4716,7 @@ export default function Room() {
             }`}
           >
             <div
-              className={`room-modal-panel room-feature-dialog pointer-events-auto flex h-[min(85vh,680px)] w-full flex-col overflow-hidden rounded-t-2xl border border-b-0 border-white/10 pb-[env(safe-area-inset-bottom,0px)] shadow-2xl animate-fade-in lg:mx-auto lg:h-[min(76vh,720px)] lg:w-[calc(100%-3rem)] lg:rounded-2xl lg:border-b ${
+              className={`room-modal-panel om-scroll-dialog room-feature-dialog pointer-events-auto flex h-[min(85vh,680px)] w-full flex-col overflow-hidden rounded-t-2xl border border-b-0 border-white/10 pb-[env(safe-area-inset-bottom,0px)] shadow-2xl animate-fade-in lg:mx-auto lg:h-[min(76vh,720px)] lg:w-[calc(100%-3rem)] lg:rounded-2xl lg:border-b ${
                 pureMode ? 'lg:max-w-none' : 'max-w-2xl min-[1360px]:col-start-2 min-[1360px]:max-w-none'
               }`}
               onClick={(e) => e.stopPropagation()}
@@ -4787,7 +4830,7 @@ export default function Room() {
               aria-label="关闭播放历史"
             />
             <div
-              className={`room-modal-panel room-feature-dialog relative z-10 flex max-h-[min(72vh,680px)] w-full max-w-2xl animate-fade-in flex-col overflow-hidden rounded-[22px] shadow-2xl ${
+              className={`room-modal-panel om-scroll-dialog room-feature-dialog relative z-10 flex max-h-[min(72vh,680px)] w-full max-w-2xl animate-fade-in flex-col overflow-hidden rounded-[22px] shadow-2xl ${
                 immersiveMode ? immersiveGlassModal : 'border border-white/10'
               }`}
             >
@@ -4831,11 +4874,11 @@ export default function Room() {
                     return (
                       <div
                         key={`${song.requestedAt}-${key}-${index}`}
-                        className={`group flex items-center gap-2 rounded-xl p-2.5 transition-colors sm:gap-3 sm:p-3 ${
+                        className={`om-result-row group flex items-center gap-2 rounded-xl p-2.5 transition-colors sm:gap-3 sm:p-3 ${
                           immersiveMode ? immersiveGlassListRow : 'hover:bg-netease-card/80'
                         }`}
                       >
-                        <SongCover song={song} className="h-12 w-12 flex-shrink-0 rounded-lg bg-netease-card object-cover" />
+                        <SongCover song={song} lazy={index >= 16} className="h-12 w-12 flex-shrink-0 rounded-lg bg-netease-card object-cover" />
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex min-w-0 items-center gap-2">
                             <p className="truncate text-sm font-medium">{song.name}</p>
@@ -4880,7 +4923,7 @@ export default function Room() {
       {favoriteShareOpen && createPortal(
         <div className="fixed inset-0 z-[100] flex items-start justify-center px-4 pt-24 pb-8">
           <button type="button" className="absolute inset-0 room-feature-scrim" onClick={() => setFavoriteShareOpen(false)} aria-label="关闭收藏分享" />
-          <div className="room-feature-dialog relative z-10 flex max-h-[min(72vh,680px)] w-full max-w-lg animate-fade-in flex-col overflow-hidden rounded-2xl border border-white/10 shadow-2xl">
+          <div className="room-modal-panel om-scroll-dialog room-feature-dialog relative z-10 flex max-h-[min(72vh,680px)] w-full max-w-lg animate-fade-in flex-col overflow-hidden rounded-2xl border border-white/10 shadow-2xl">
             <div className="flex items-center justify-between border-b border-netease-border/50 px-4 py-3"><div><h2 className="text-sm font-medium">收藏分享</h2><p className="mt-0.5 text-xs text-netease-muted">分享出去或导入他人的收藏</p></div><button type="button" onClick={() => setFavoriteShareOpen(false)} className="om-modal-close rounded-lg p-1.5 text-netease-muted hover:bg-white/10 hover:text-white" aria-label="关闭"><X className="h-5 w-5" /></button></div>
             <div className="border-b border-netease-border/50 px-4 py-2.5">
               <div
@@ -4895,7 +4938,7 @@ export default function Room() {
             {favoriteShareMode === 'create' ? (
               <div className="p-5"><p className="text-sm text-netease-muted">当前收藏 {favorites.length} 首。分享码会固定本次收藏快照并自动失效；撤销后将立即无法访问。</p><button type="button" onClick={() => void createShareCode()} className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg bg-netease-red py-2.5 text-sm disabled:opacity-50"><Share2 className="h-4 w-4" />创建收藏分享码</button>{favoriteShareCode && <div className="mt-4 rounded-lg border border-netease-border bg-netease-dark p-3 text-center"><p className="text-xs text-netease-muted">分享码（已自动复制，可手动复制）</p><p className="mt-1 select-all break-all text-sm font-semibold">{favoriteShareCode}</p><button type="button" onClick={() => void revokeShareCode()} className="mt-3 text-xs text-red-300 hover:text-red-200">撤销此分享码</button></div>}</div>
             ) : (
-              <div className="flex min-h-0 flex-1 flex-col p-5"><div className="flex gap-2"><input value={favoriteShareCode} onChange={e => setFavoriteShareCode(e.target.value.trim())} placeholder="输入 8 位收藏分享码" maxLength={43} className="min-w-0 flex-1 rounded-lg border border-netease-border bg-netease-dark px-3 py-2 text-sm" /><button type="button" onClick={() => void previewShareCode()} disabled={favoriteShareLoading || !isFavoriteShareCode(favoriteShareCode)} className="rounded-lg bg-netease-red px-3 text-sm disabled:opacity-50">预览</button></div>{favoriteShareSongs.length > 0 && (() => { const totalPages = Math.max(1, Math.ceil(favoriteShareSongs.length / favoriteSharePageSize)); const pageSongs = favoriteShareSongs.slice((favoriteSharePage - 1) * favoriteSharePageSize, favoriteSharePage * favoriteSharePageSize); const pageKeys = pageSongs.map(songKey); const pageAll = pageKeys.every(key => favoriteShareSelected.has(key)); return <><div className="mt-4 flex items-center justify-between text-xs text-netease-muted"><span>已选 {favoriteShareSelected.size} / {favoriteShareSongs.length} 首</span><button type="button" onClick={() => setFavoriteShareSelected(prev => { const next = new Set(prev); pageKeys.forEach(key => pageAll ? next.delete(key) : next.add(key)); return next; })} className="text-netease-red">{pageAll ? '取消本页全选' : '全选本页'}</button></div><div className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto">{pageSongs.map(song => { const key = songKey(song); return <label key={key} className="flex items-center gap-2 rounded-lg p-2 hover:bg-white/5"><input type="checkbox" checked={favoriteShareSelected.has(key)} onChange={() => setFavoriteShareSelected(prev => { const next = new Set(prev); next.has(key) ? next.delete(key) : next.add(key); return next; })} /><span className="truncate text-sm">{song.name}<span className="text-xs text-netease-muted"> · {song.artist}</span></span></label>; })}</div><div className="mt-3 flex items-center justify-between"><button type="button" disabled={favoriteSharePage <= 1} onClick={() => setFavoriteSharePage(page => page - 1)} className="rounded px-2 py-1 text-xs text-netease-muted disabled:opacity-40">上一页</button><span className="text-xs text-netease-muted">第 {favoriteSharePage} / {totalPages} 页</span><button type="button" disabled={favoriteSharePage >= totalPages} onClick={() => setFavoriteSharePage(page => page + 1)} className="rounded px-2 py-1 text-xs text-netease-muted disabled:opacity-40">下一页</button></div><button type="button" onClick={() => void importShareFavorites()} disabled={!favoriteShareSelected.size} className="mt-3 w-full rounded-lg bg-netease-red py-2 text-sm disabled:opacity-50">导入选中收藏</button></> })()}</div>
+              <div className="flex min-h-0 flex-1 flex-col p-5"><div className="flex gap-2"><input value={favoriteShareCode} onChange={e => setFavoriteShareCode(e.target.value.trim())} placeholder="输入 8 位收藏分享码" maxLength={43} className="min-w-0 flex-1 rounded-lg border border-netease-border bg-netease-dark px-3 py-2 text-sm" /><button type="button" onClick={() => void previewShareCode()} disabled={favoriteShareLoading || !isFavoriteShareCode(favoriteShareCode)} className="rounded-lg bg-netease-red px-3 text-sm disabled:opacity-50">预览</button></div>{favoriteShareSongs.length > 0 && (() => { const totalPages = Math.max(1, Math.ceil(favoriteShareSongs.length / favoriteSharePageSize)); const pageSongs = favoriteShareSongs.slice((favoriteSharePage - 1) * favoriteSharePageSize, favoriteSharePage * favoriteSharePageSize); const pageKeys = pageSongs.map(songKey); const pageAll = pageKeys.every(key => favoriteShareSelected.has(key)); return <><div className="mt-4 flex items-center justify-between text-xs text-netease-muted"><span>已选 {favoriteShareSelected.size} / {favoriteShareSongs.length} 首</span><button type="button" onClick={() => setFavoriteShareSelected(prev => { const next = new Set(prev); pageKeys.forEach(key => pageAll ? next.delete(key) : next.add(key)); return next; })} className="text-netease-red">{pageAll ? '取消本页全选' : '全选本页'}</button></div><div className="room-modal-scroll mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto">{pageSongs.map(song => { const key = songKey(song); return <label key={key} className="om-result-row flex items-center gap-2 rounded-lg p-2 hover:bg-white/5"><input type="checkbox" checked={favoriteShareSelected.has(key)} onChange={() => setFavoriteShareSelected(prev => { const next = new Set(prev); next.has(key) ? next.delete(key) : next.add(key); return next; })} /><span className="truncate text-sm">{song.name}<span className="text-xs text-netease-muted"> · {song.artist}</span></span></label>; })}</div><div className="mt-3 flex items-center justify-between"><button type="button" disabled={favoriteSharePage <= 1} onClick={() => setFavoriteSharePage(page => page - 1)} className="rounded px-2 py-1 text-xs text-netease-muted disabled:opacity-40">上一页</button><span className="text-xs text-netease-muted">第 {favoriteSharePage} / {totalPages} 页</span><button type="button" disabled={favoriteSharePage >= totalPages} onClick={() => setFavoriteSharePage(page => page + 1)} className="rounded px-2 py-1 text-xs text-netease-muted disabled:opacity-40">下一页</button></div><button type="button" onClick={() => void importShareFavorites()} disabled={!favoriteShareSelected.size} className="mt-3 w-full rounded-lg bg-netease-red py-2 text-sm disabled:opacity-50">导入选中收藏</button></> })()}</div>
             )}
           </div>
         </div>, document.body,
@@ -4911,7 +4954,7 @@ export default function Room() {
             aria-label="关闭收藏"
           />
           <div
-            className={`room-modal-panel room-feature-dialog relative z-10 flex max-h-[calc(100dvh-var(--om-safe-top,env(safe-area-inset-top,0px))-1.25rem)] sm:max-h-[min(78vh,700px)] w-full max-w-2xl animate-fade-in flex-col overflow-hidden rounded-[22px] shadow-2xl ${
+            className={`room-modal-panel om-scroll-dialog room-feature-dialog relative z-10 flex max-h-[calc(100dvh-var(--om-safe-top,env(safe-area-inset-top,0px))-1.25rem)] sm:max-h-[min(78vh,700px)] w-full max-w-2xl animate-fade-in flex-col overflow-hidden rounded-[22px] shadow-2xl ${
               immersiveMode ? immersiveGlassModal : 'border border-white/10'
             }`}
           >
@@ -5048,7 +5091,7 @@ export default function Room() {
                     ? { paddingTop: favoritesVirtual.topSpacerPx, paddingBottom: favoritesVirtual.bottomSpacerPx }
                     : undefined}
                 >
-                  {visiblePagedFavorites.map((song) => {
+                  {visiblePagedFavorites.map((song, idx) => {
                     const key = songKey(song);
                     return <SongResultRow
                       key={key}
@@ -5059,6 +5102,7 @@ export default function Room() {
                       played={playedKeys.has(key)}
                       favorited
                       glassRow={immersiveMode}
+                      lazyCover={favoritesVirtual.startIndex + idx >= 16}
                       previewOwner="favorites"
                       onAdd={handleAdd}
                       onRemove={handleRemoveFromSearch}

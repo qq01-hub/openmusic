@@ -289,16 +289,18 @@ export default function WechatFileHelperCollector({ open, onClose }: Props) {
           {sessionPreviewStickers.length > 0 && (
             <div className="mt-4 w-full text-left">
               <p className="mb-2 text-xs font-medium text-white/90">本次导入预览</p>
-              <div className="grid max-h-40 grid-cols-5 gap-1.5 overflow-y-auto rounded-lg border border-white/10 bg-black/20 p-2 sm:grid-cols-6">
+              <div className="room-modal-scroll grid max-h-40 grid-cols-5 gap-1.5 overflow-y-auto rounded-lg border border-white/10 bg-black/20 p-2 sm:grid-cols-6">
                 {sessionPreviewStickers.map((sticker) => (
                   <div
                     key={sticker.id}
-                    className="flex aspect-square items-center justify-center rounded-md border border-white/5 bg-white/5 p-1"
+                    className="modal-card-grid-item flex aspect-square items-center justify-center rounded-md border border-white/5 bg-white/5 p-1"
                   >
                     {previewUrls[sticker.id] ? (
                       <img
                         src={previewUrls[sticker.id]}
                         alt="本次导入表情"
+                        loading="lazy"
+                        decoding="async"
                         className="max-h-full max-w-full object-contain"
                       />
                     ) : (

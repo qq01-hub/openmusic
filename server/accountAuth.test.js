@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createAccountAuthService } from './accountAuth.js';
+import {
+  createAccountAuthService,
+  createEmailCodeQuotaLimiter,
+  formatEmailCodeRateLimitMessage,
+} from './accountAuth.js';
 
 function createReadStore(entries = []) {
   const values = new Map(entries);
@@ -22,17 +26,24 @@ test('按房间身份反查账户所有者，不能把会话过期的账户身�
 
 function createMemoryAuthStore() {
   const values = new Map();
+  const ttls = new Map();
   return {
     get: async (key) => values.get(key) ?? null,
     set: async (key, value, options = {}) => {
       if (options?.NX && values.has(key)) return null;
       values.set(key, String(value));
+      if (Number.isFinite(Number(options?.EX)) && Number(options.EX) > 0) {
+        ttls.set(key, Math.ceil(Number(options.EX)));
+      }
       return 'OK';
     },
+    ttl: async (key) => (values.has(key) ? (ttls.get(key) ?? -1) : -2),
+    setTtl: (key, sec) => { ttls.set(key, sec); },
     del: async (key) => {
       const keys = Array.isArray(key) ? key : [key];
       let removed = 0;
       for (const item of keys) {
+        ttls.delete(item);
         if (values.delete(item)) removed += 1;
       }
       return removed;
@@ -155,4 +166,88 @@ test('第三方登录创建的账户可后补绑定邮箱与密码，并支持�
     () => service.requestPasswordResetCode({ email: 'not_registered@qq.com' }),
     (err) => err?.code === 'EMAIL_NOT_REGISTERED' && err?.message === '该邮箱未注册' && err?.status === 404,
   );
+});
+
+test('发码配额器：预检不消耗配额、按用途隔离且 429 返回精确剩余秒数', () => {
+  let clock = 1_000_000;
+  const limiter = createEmailCodeQuotaLimiter({
+    windowMs: 10 * 60_000,
+    max: 3,
+    now: () => clock,
+  });
+  const registerKey = 'account-email-code:register:123456@qq.com';
+  const resetKey = 'account-email-code:password-reset:123456@qq.com';
+
+  // 1) check 只读不扣配额
+  assert.deepEqual(limiter.check(registerKey), { allowed: true, retryAfterSec: 0 });
+  assert.deepEqual(limiter.check(registerKey), { allowed: true, retryAfterSec: 0 });
+  assert.deepEqual(limiter.check(registerKey), { allowed: true, retryAfterSec: 0 });
+  assert.deepEqual(limiter.check(registerKey), { allowed: true, retryAfterSec: 0 });
+
+  // 2) 注册发码消耗 1 次，找回密码失败未 consume 或在独立桶均不得挤占注册配额
+  assert.deepEqual(limiter.consume(registerKey), { allowed: true, retryAfterSec: 0 });
+  assert.deepEqual(limiter.consume(resetKey), { allowed: true, retryAfterSec: 0 });
+  assert.deepEqual(limiter.consume(resetKey), { allowed: true, retryAfterSec: 0 });
+  assert.deepEqual(limiter.consume(resetKey), { allowed: true, retryAfterSec: 0 });
+  assert.equal(limiter.check(resetKey).allowed, false);
+  assert.equal(limiter.check(registerKey).allowed, true);
+
+  // 3) 注册再消费 2 次达到上限 3/3，随后 check 与 consume 均拒绝并返回精确剩余秒数
+  clock += 30_000;
+  assert.equal(limiter.consume(registerKey).allowed, true);
+  assert.equal(limiter.consume(registerKey).allowed, true);
+  const blocked = limiter.check(registerKey);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.retryAfterSec, 570);
+  assert.equal(formatEmailCodeRateLimitMessage(blocked.retryAfterSec), '验证码发送过于频繁，请约 10 分钟后重试');
+  assert.equal(formatEmailCodeRateLimitMessage(42), '验证码发送过于频繁，请 42 秒后重试');
+
+  // 4) 10 分钟窗口结束后自动重置
+  clock += 570_000;
+  assert.deepEqual(limiter.check(registerKey), { allowed: true, retryAfterSec: 0 });
+  assert.deepEqual(limiter.consume(registerKey), { allowed: true, retryAfterSec: 0 });
+});
+
+test('邮箱注册发码冷却返回剩余等待秒数，且完整注册-登录链路不受找回密码 404 干扰', async () => {
+  const store = createMemoryAuthStore();
+  const sent = [];
+  let seq = 0;
+  const service = createAccountAuthService({
+    getStore: () => store,
+    isStoreReady: () => true,
+    sendCode: async (payload) => { sent.push(payload); },
+    randomId: () => `reg_user_${String(++seq).padStart(12, '0')}`,
+    randomInt: () => 654321,
+  });
+
+  // 首次发送注册验证码成功
+  const res = await service.requestEmailRegistrationCode({ email: '123456@qq.com' });
+  assert.equal(res.resendAfterSec, 60);
+  assert.equal(sent.length, 1);
+
+  // 未注册邮箱反复尝试找回密码仅返回 404，不影响原有注册验证码有效性
+  await assert.rejects(
+    () => service.requestPasswordResetCode({ email: '123456@qq.com' }),
+    (err) => err?.code === 'EMAIL_NOT_REGISTERED' && err?.status === 404,
+  );
+
+  // 冷却期内再次请求注册发码返回 429 并透传 Redis 剩余秒数
+  await assert.rejects(
+    () => service.requestEmailRegistrationCode({ email: '123456@qq.com' }),
+    (err) => err?.code === 'EMAIL_CODE_RATE_LIMITED' && err?.status === 429 && err?.retryAfterSec === 60,
+  );
+
+  // 使用之前发出的注册验证码依然可以顺利完成注册并登录
+  const created = await service.registerWithEmail({
+    email: '123456@qq.com',
+    password: 'Password123!',
+    code: '654321',
+  });
+  assert.equal(created.email, '123456@qq.com');
+
+  const loggedIn = await service.loginWithEmail({
+    email: '123456@qq.com',
+    password: 'Password123!',
+  });
+  assert.equal(loggedIn.id, created.id);
 });

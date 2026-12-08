@@ -268,7 +268,7 @@ export default function RoomMemberModal({
         aria-label="关闭"
       />
       <div
-        className="room-feature-dialog relative flex h-[min(86vh,680px)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-netease-border/60 shadow-2xl"
+        className="room-modal-panel om-scroll-dialog room-feature-dialog relative flex h-[min(86vh,680px)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-netease-border/60 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <header className="flex flex-shrink-0 items-start justify-between gap-3 px-4 pt-3.5 pb-3 sm:px-5">
@@ -324,7 +324,7 @@ export default function RoomMemberModal({
               </div>
             </div>
 
-            <div ref={memberListScrollRef} className="min-h-0 max-h-[150px] flex-1 overflow-y-auto overflow-x-hidden px-2 pb-2 lg:max-h-none">
+            <div ref={memberListScrollRef} className="room-modal-scroll min-h-0 max-h-[150px] flex-1 overflow-y-auto overflow-x-hidden px-2 pb-2 lg:max-h-none">
               {assignableUsers.length === 0 ? (
                 <p className="px-2 py-8 text-center text-xs text-netease-muted">暂无可设置的成员</p>
               ) : selectableUsers.length === 0 ? (
@@ -341,7 +341,7 @@ export default function RoomMemberModal({
                         key={user.id}
                         type="button"
                         onClick={() => selectUser(user.id)}
-                        className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                        className={`om-result-row flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
                           active
                             ? 'bg-amber-400/12 text-white'
                             : 'text-white/90 hover:bg-netease-hover'
@@ -376,7 +376,7 @@ export default function RoomMemberModal({
               </div>
             ) : (
               <>
-                <div ref={memberConfigScrollRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-3 py-3 sm:px-4">
+                <div ref={memberConfigScrollRef} className="room-modal-scroll min-h-0 flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-3 py-3 sm:px-4">
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-2">
                       <MemberTierBadge tier={draft} />

@@ -7,6 +7,8 @@ export type CoverBackdropTuning = {
   vignetteMiddle: number;
   vignetteBottom: number;
   imgBrightness: number;
+  imgSaturate?: number;
+  glowOpacity?: number;
   accentHex: string;
   primaryGlowRgb: string;
   secondaryGlowRgb: string;
@@ -19,11 +21,13 @@ const DEFAULT_SURFACE_TINT_RGB = '20 20 23';
 const DEFAULT_COVER_ACCENT_HEX = '#ff4d55';
 
 const FALLBACK_TUNING: CoverBackdropTuning = {
-  coverOpacity: 0.72,
-  vignetteTop: 0.3,
-  vignetteMiddle: 0.22,
-  vignetteBottom: 0.46,
-  imgBrightness: 0.9,
+  coverOpacity: 0.66,
+  vignetteTop: 0.34,
+  vignetteMiddle: 0.26,
+  vignetteBottom: 0.48,
+  imgBrightness: 0.84,
+  imgSaturate: 1.08,
+  glowOpacity: 0.72,
   accentHex: DEFAULT_COVER_ACCENT_HEX,
   primaryGlowRgb: DEFAULT_PRIMARY_GLOW_RGB,
   secondaryGlowRgb: DEFAULT_SECONDARY_GLOW_RGB,
@@ -158,6 +162,15 @@ function computeBrightCoverFactor(luminance: number): number {
   return Math.min(1, bright / 0.44);
 }
 
+/**
+ * 评估封面高饱和程度（0=柔和/暗调，1=电光蓝/纯红/霓虹青紫等刺眼高彩度封面）。
+ * Rec.709 亮度中蓝通道权重仅 0.0722，纯蓝/钴蓝封面亮度低却视觉刺眼，必须按 OKLCH 彩度单独收敛。
+ */
+export function computeVividCoverFactor(meanChroma: number, p80Chroma: number): number {
+  const effectiveChroma = meanChroma * 0.55 + p80Chroma * 0.45;
+  return clamp((effectiveChroma - 0.10) / 0.12, 0, 1);
+}
+
 /** 融合整体均值、高分位亮度与上半区均值，避免白底+局部暗主体（如大面积留白封面）被均值低估 */
 export function computeEffectiveCoverLuminance(
   meanLuminance: number,
@@ -168,19 +181,155 @@ export function computeEffectiveCoverLuminance(
   return clamp(Math.max(meanLuminance, weighted), 0, 1);
 }
 
-/** 根据封面亮度计算背景遮罩与压暗参数（供无像素调色板时兜底） */
-export function tuneCoverBackdrop(luminance: number | null): CoverBackdropTuning {
+/** 根据封面亮度与彩度计算背景遮罩、压暗与去饱和参数 */
+export function tuneCoverBackdrop(luminance: number | null, vividFactor = 0): CoverBackdropTuning {
   if (luminance == null) return FALLBACK_TUNING;
 
-  const factor = computeBrightCoverFactor(luminance);
+  const brightFactor = computeBrightCoverFactor(luminance);
+  const vivid = clamp(vividFactor, 0, 1);
+  const scrimFactor = Math.max(brightFactor, vivid * 0.88);
 
   return {
     ...FALLBACK_TUNING,
-    coverOpacity: Number((0.82 - factor * 0.32).toFixed(3)),
-    vignetteTop: Number((0.2 + factor * 0.26).toFixed(3)),
-    vignetteMiddle: Number((0.1 + factor * 0.28).toFixed(3)),
-    vignetteBottom: Number((0.38 + factor * 0.16).toFixed(3)),
-    imgBrightness: Number((1.08 - factor * 0.5).toFixed(3)),
+    coverOpacity: Number(clamp(0.8 - brightFactor * 0.3 - vivid * 0.24, 0.44, 0.82).toFixed(3)),
+    vignetteTop: Number((0.2 + scrimFactor * 0.28).toFixed(3)),
+    vignetteMiddle: Number((0.12 + scrimFactor * 0.3).toFixed(3)),
+    vignetteBottom: Number((0.38 + scrimFactor * 0.18).toFixed(3)),
+    imgBrightness: Number(clamp(1.04 - brightFactor * 0.46 - vivid * 0.38, 0.5, 1.06).toFixed(3)),
+    imgSaturate: Number(clamp(1.26 - vivid * 0.68 - brightFactor * 0.16, 0.52, 1.28).toFixed(3)),
+    glowOpacity: Number(clamp(1 - vivid * 0.6, 0.35, 1).toFixed(3)),
+  };
+}
+
+/** 纯像素数组版本：便于单测和同源画布共用 OKLCH 氛围光场与高彩度收敛计算 */
+export function extractCoverBackdropTuningFromPixels(
+  data: Uint8ClampedArray,
+  size: number,
+): CoverBackdropTuning | null {
+  const BIN_COUNT = 12;
+  const binWeight = new Float64Array(BIN_COUNT);
+  const binCos = new Float64Array(BIN_COUNT);
+  const binSin = new Float64Array(BIN_COUNT);
+  const binChromaSum = new Float64Array(BIN_COUNT);
+
+  let lumSum = 0;
+  let chromaSum = 0;
+  let topLumSum = 0;
+  let topValidPixels = 0;
+  let validPixels = 0;
+  let colorfulWeightSum = 0;
+  const pixelLuminances: number[] = [];
+  const pixelChromas: number[] = [];
+  const topBandRowLimit = Math.ceil(size * 0.68);
+
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = data[i + 3];
+    if (alpha < 32) continue;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+
+    const pixelLum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    lumSum += pixelLum;
+    validPixels += 1;
+    pixelLuminances.push(pixelLum);
+    const row = Math.floor((i / 4) / size);
+    if (row < topBandRowLimit) {
+      topLumSum += pixelLum;
+      topValidPixels += 1;
+    }
+
+    const { l, c, h } = rgbToOklch(r, g, b);
+    chromaSum += c;
+    pixelChromas.push(c);
+    if (l < 0.15 || l > 0.94 || c < 0.026) continue;
+
+    const midtoneBoost = 1 - Math.min(0.65, Math.abs(l - 0.58) * 1.15);
+    const weight = (c ** 1.25) * midtoneBoost;
+    const bin = Math.floor(((h % 360) / 360) * BIN_COUNT) % BIN_COUNT;
+    const rad = (h * Math.PI) / 180;
+
+    binWeight[bin] += weight;
+    binCos[bin] += Math.cos(rad) * weight;
+    binSin[bin] += Math.sin(rad) * weight;
+    binChromaSum[bin] += c * weight;
+    colorfulWeightSum += weight;
+  }
+
+  if (!validPixels) return null;
+  pixelLuminances.sort((a, b) => a - b);
+  pixelChromas.sort((a, b) => a - b);
+  const meanLuminance = lumSum / validPixels;
+  const topMeanLuminance = topValidPixels > 0 ? topLumSum / topValidPixels : meanLuminance;
+  const p80Luminance = pixelLuminances[Math.min(pixelLuminances.length - 1, Math.floor(pixelLuminances.length * 0.8))] ?? meanLuminance;
+  const meanChroma = chromaSum / validPixels;
+  const p80Chroma = pixelChromas[Math.min(pixelChromas.length - 1, Math.floor(pixelChromas.length * 0.8))] ?? meanChroma;
+  const effectiveLuminance = computeEffectiveCoverLuminance(meanLuminance, p80Luminance, topMeanLuminance);
+  const brightFactor = computeBrightCoverFactor(effectiveLuminance);
+  const vividFactor = computeVividCoverFactor(meanChroma, p80Chroma);
+  const base = tuneCoverBackdrop(effectiveLuminance, vividFactor);
+
+  let primaryBin = -1;
+  let primaryMax = 0;
+  for (let b = 0; b < BIN_COUNT; b += 1) {
+    if (binWeight[b] > primaryMax) {
+      primaryMax = binWeight[b];
+      primaryBin = b;
+    }
+  }
+
+  const isAchromatic = primaryBin < 0 || colorfulWeightSum / validPixels < 0.008;
+  if (isAchromatic) {
+    const glowPrimary = oklchToSafeRgb(0.52 - brightFactor * 0.24, 0.004, 240);
+    const glowSecondary = oklchToSafeRgb(0.42 - brightFactor * 0.2, 0.004, 240);
+    const surfaceTint = oklchToSafeRgb(0.195 - brightFactor * 0.025, 0.004, 240);
+    return {
+      ...base,
+      accentHex: DEFAULT_COVER_ACCENT_HEX,
+      primaryGlowRgb: formatRgbTriplet(glowPrimary),
+      secondaryGlowRgb: formatRgbTriplet(glowSecondary),
+      surfaceTintRgb: formatRgbTriplet(surfaceTint),
+    };
+  }
+
+  const primaryHue = ((Math.atan2(binSin[primaryBin], binCos[primaryBin]) * 180) / Math.PI + 360) % 360;
+  const avgChroma = binChromaSum[primaryBin] / Math.max(1e-6, binWeight[primaryBin]);
+
+  let secondaryHue = (primaryHue + 28) % 360;
+  let secondaryBest = 0;
+  for (let b = 0; b < BIN_COUNT; b += 1) {
+    if (b === primaryBin || binWeight[b] < primaryMax * 0.24) continue;
+    const candidateHue = ((Math.atan2(binSin[b], binCos[b]) * 180) / Math.PI + 360) % 360;
+    const hueDist = Math.abs(((candidateHue - primaryHue + 540) % 360) - 180);
+    if (hueDist >= 32 && binWeight[b] > secondaryBest) {
+      secondaryBest = binWeight[b];
+      secondaryHue = candidateHue;
+    }
+  }
+
+  const accentRgb = oklchToSafeRgb(0.67, clamp(avgChroma * 1.18, 0.125, 0.168), primaryHue);
+  const glowPrimary = oklchToSafeRgb(
+    0.54 - brightFactor * 0.16 - vividFactor * 0.15,
+    clamp(avgChroma * (1.2 - vividFactor * 0.68), 0.055, 0.14 - vividFactor * 0.055),
+    primaryHue,
+  );
+  const glowSecondary = oklchToSafeRgb(
+    0.46 - brightFactor * 0.14 - vividFactor * 0.13,
+    clamp(avgChroma * (1.0 - vividFactor * 0.58), 0.045, 0.115 - vividFactor * 0.045),
+    secondaryHue,
+  );
+  const surfaceTint = oklchToSafeRgb(
+    0.195 - brightFactor * 0.025 - vividFactor * 0.032,
+    clamp(avgChroma * (0.36 - vividFactor * 0.2), 0.014, 0.036 - vividFactor * 0.015),
+    primaryHue,
+  );
+
+  return {
+    ...base,
+    accentHex: themeRgbToHex(accentRgb),
+    primaryGlowRgb: formatRgbTriplet(glowPrimary),
+    secondaryGlowRgb: formatRgbTriplet(glowSecondary),
+    surfaceTintRgb: formatRgbTriplet(surfaceTint),
   };
 }
 
@@ -196,112 +345,7 @@ export function extractCoverBackdropTuning(img: HTMLImageElement): CoverBackdrop
 
     ctx.drawImage(img, 0, 0, size, size);
     const { data } = ctx.getImageData(0, 0, size, size);
-
-    const BIN_COUNT = 12;
-    const binWeight = new Float64Array(BIN_COUNT);
-    const binCos = new Float64Array(BIN_COUNT);
-    const binSin = new Float64Array(BIN_COUNT);
-    const binChromaSum = new Float64Array(BIN_COUNT);
-
-    let lumSum = 0;
-    let topLumSum = 0;
-    let topValidPixels = 0;
-    let validPixels = 0;
-    let colorfulWeightSum = 0;
-    const pixelLuminances: number[] = [];
-    const topBandRowLimit = Math.ceil(size * 0.68);
-
-    for (let i = 0; i < data.length; i += 4) {
-      const alpha = data[i + 3];
-      if (alpha < 32) continue;
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-
-      const pixelLum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-      lumSum += pixelLum;
-      validPixels += 1;
-      pixelLuminances.push(pixelLum);
-      const row = Math.floor((i / 4) / size);
-      if (row < topBandRowLimit) {
-        topLumSum += pixelLum;
-        topValidPixels += 1;
-      }
-
-      const { l, c, h } = rgbToOklch(r, g, b);
-      if (l < 0.15 || l > 0.94 || c < 0.026) continue;
-
-      const midtoneBoost = 1 - Math.min(0.65, Math.abs(l - 0.58) * 1.15);
-      const weight = (c ** 1.25) * midtoneBoost;
-      const bin = Math.floor(((h % 360) / 360) * BIN_COUNT) % BIN_COUNT;
-      const rad = (h * Math.PI) / 180;
-
-      binWeight[bin] += weight;
-      binCos[bin] += Math.cos(rad) * weight;
-      binSin[bin] += Math.sin(rad) * weight;
-      binChromaSum[bin] += c * weight;
-      colorfulWeightSum += weight;
-    }
-
-    if (!validPixels) return null;
-    pixelLuminances.sort((a, b) => a - b);
-    const meanLuminance = lumSum / validPixels;
-    const topMeanLuminance = topValidPixels > 0 ? topLumSum / topValidPixels : meanLuminance;
-    const p80Luminance = pixelLuminances[Math.min(pixelLuminances.length - 1, Math.floor(pixelLuminances.length * 0.8))] ?? meanLuminance;
-    const effectiveLuminance = computeEffectiveCoverLuminance(meanLuminance, p80Luminance, topMeanLuminance);
-    const brightFactor = computeBrightCoverFactor(effectiveLuminance);
-    const base = tuneCoverBackdrop(effectiveLuminance);
-
-    let primaryBin = -1;
-    let primaryMax = 0;
-    for (let b = 0; b < BIN_COUNT; b += 1) {
-      if (binWeight[b] > primaryMax) {
-        primaryMax = binWeight[b];
-        primaryBin = b;
-      }
-    }
-
-    const isAchromatic = primaryBin < 0 || colorfulWeightSum / validPixels < 0.008;
-    if (isAchromatic) {
-      const glowPrimary = oklchToSafeRgb(0.52 - brightFactor * 0.24, 0.004, 240);
-      const glowSecondary = oklchToSafeRgb(0.42 - brightFactor * 0.2, 0.004, 240);
-      const surfaceTint = oklchToSafeRgb(0.195 - brightFactor * 0.025, 0.004, 240);
-      return {
-        ...base,
-        accentHex: DEFAULT_COVER_ACCENT_HEX,
-        primaryGlowRgb: formatRgbTriplet(glowPrimary),
-        secondaryGlowRgb: formatRgbTriplet(glowSecondary),
-        surfaceTintRgb: formatRgbTriplet(surfaceTint),
-      };
-    }
-
-    const primaryHue = ((Math.atan2(binSin[primaryBin], binCos[primaryBin]) * 180) / Math.PI + 360) % 360;
-    const avgChroma = binChromaSum[primaryBin] / Math.max(1e-6, binWeight[primaryBin]);
-
-    let secondaryHue = (primaryHue + 28) % 360;
-    let secondaryBest = 0;
-    for (let b = 0; b < BIN_COUNT; b += 1) {
-      if (b === primaryBin || binWeight[b] < primaryMax * 0.24) continue;
-      const candidateHue = ((Math.atan2(binSin[b], binCos[b]) * 180) / Math.PI + 360) % 360;
-      const hueDist = Math.abs(((candidateHue - primaryHue + 540) % 360) - 180);
-      if (hueDist >= 32 && binWeight[b] > secondaryBest) {
-        secondaryBest = binWeight[b];
-        secondaryHue = candidateHue;
-      }
-    }
-
-    const accentRgb = oklchToSafeRgb(0.67, clamp(avgChroma * 1.32, 0.138, 0.178), primaryHue);
-    const glowPrimary = oklchToSafeRgb(0.58 - brightFactor * 0.16, clamp(avgChroma * 1.35, 0.125, 0.185), primaryHue);
-    const glowSecondary = oklchToSafeRgb(0.49 - brightFactor * 0.14, clamp(avgChroma * 1.15, 0.095, 0.155), secondaryHue);
-    const surfaceTint = oklchToSafeRgb(0.205 - brightFactor * 0.025, clamp(avgChroma * 0.42, 0.024, 0.048), primaryHue);
-
-    return {
-      ...base,
-      accentHex: themeRgbToHex(accentRgb),
-      primaryGlowRgb: formatRgbTriplet(glowPrimary),
-      secondaryGlowRgb: formatRgbTriplet(glowSecondary),
-      surfaceTintRgb: formatRgbTriplet(surfaceTint),
-    };
+    return extractCoverBackdropTuningFromPixels(data, size);
   } catch {
     return null;
   }

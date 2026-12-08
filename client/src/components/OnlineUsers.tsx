@@ -444,7 +444,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
             </button>
           </div>
 
-          <div ref={listRef} className="min-h-0 flex-1 max-h-80 space-y-1.5 overflow-y-auto overflow-x-hidden pr-0.5">
+          <div ref={listRef} className="room-modal-scroll min-h-0 flex-1 max-h-80 space-y-1.5 overflow-y-auto overflow-x-hidden pr-0.5">
             {pagedUsers.map((user) => {
               const isMe = user.id === mySocketId;
               const isRoomCreator = Boolean(creatorId && user.id === creatorId);
@@ -455,7 +455,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
               return (
                 <div
                   key={user.id}
-                  className={`rounded-xl border px-2.5 py-2 ${isMe ? "border-netease-red/30 bg-netease-red/10" : "border-white/5 bg-white/[0.03]"}`}
+                  className={`om-result-row rounded-xl border px-2.5 py-2 ${isMe ? "border-netease-red/30 bg-netease-red/10" : "border-white/5 bg-white/[0.03]"}`}
                 >
                   <div className="flex items-center gap-2">
                     {(() => {
@@ -492,7 +492,7 @@ export default memo(function OnlineUsers({ users, creatorId, memberTiers = EMPTY
                           }`}
                         >
                           {avatarUrl ? (
-                            <img src={avatarUrl} alt="" className="w-full h-full rounded-full object-cover" />
+                            <img src={avatarUrl} alt="" loading="lazy" decoding="async" className="w-full h-full rounded-full object-cover" />
                           ) : (
                             getDisplayInitial(user.nickname)
                           )}

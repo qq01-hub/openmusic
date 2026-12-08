@@ -298,21 +298,23 @@ function SearchInputWithSuggestions({
         className={`${className}${clearable && value ? ' pr-7' : ''}`}
       />
       {clearable && value && (
-        <button
-          type="button"
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => {
-            onChange('');
-            setSelectedIndex(-1);
-            setShowSuggestions(false);
-            if (searchHistory.length > 0) setShowHistory(true);
-            inputRef.current?.focus();
-          }}
-          aria-label="清空搜索内容"
-          className="om-press om-check-morph-in absolute right-1 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white/60 transition-colors hover:bg-white/20 hover:text-white"
-        >
-          <X className="h-3 w-3" />
-        </button>
+        <span className="pointer-events-none absolute inset-y-0 right-1 flex items-center">
+          <button
+            type="button"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              onChange('');
+              setSelectedIndex(-1);
+              setShowSuggestions(false);
+              if (searchHistory.length > 0) setShowHistory(true);
+              inputRef.current?.focus();
+            }}
+            aria-label="清空搜索内容"
+            className="pointer-events-auto om-press om-check-morph-in flex h-5 w-5 items-center justify-center rounded-full bg-white/10 text-white/60 transition-colors hover:bg-white/20 hover:text-white"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </span>
       )}
 
       {/* 搜索历史与搜索建议浮层（Portal 到 body，确保层级高于快捷胶囊/队列卡片并保留真实液态玻璃模糊） */}

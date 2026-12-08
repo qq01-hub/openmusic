@@ -1,3 +1,5 @@
+import { markListScrollActive } from './coverBorderTrim';
+
 export const SCROLL_JELLY_CLASS = 'om-scroll-jelly-in';
 export const SCROLL_JELLY_MAX_CONCURRENT = 8;
 export const SCROLL_JELLY_MAX_BATCH = 6;
@@ -254,6 +256,7 @@ export function createVirtualIndexScrollJellyController(
   let pendingTrigger: Array<{ index: number; delayMs: number }> = [];
 
   const onScroll = () => {
+    markListScrollActive(320);
     motion = updateScrollMotionState(motion, scrollEl.scrollTop, performance.now());
   };
   scrollEl.addEventListener('scroll', onScroll, { passive: true });
@@ -364,6 +367,7 @@ export function createBottomScrollJellyObserver(
   let refreshRaf = 0;
 
   const onScroll = () => {
+    markListScrollActive(320);
     motion = updateScrollMotionState(motion, scrollEl.scrollTop, performance.now());
   };
   scrollEl.addEventListener('scroll', onScroll, { passive: true });

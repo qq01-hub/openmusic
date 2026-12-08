@@ -1,25 +1,434 @@
-.om-music-loading { min-height: 50vh; height: 100%; width: 100%; display: grid; place-items: center; padding: 32px 24px; color: var(--om-text); background: radial-gradient(ellipse 230px 170px at 50% 44%, rgb(var(--om-accent-rgb) / .055), transparent); }
-.om-music-loading--fullscreen { position: fixed; inset: 0; z-index: 60; min-height: 100dvh; height: 100dvh; background: radial-gradient(ellipse 230px 170px at 50% 44%, rgb(var(--om-accent-rgb) / .055), transparent), var(--om-canvas); }
-.om-music-loading__content { display: flex; flex-direction: column; align-items: center; text-align: center; width: min(100%, 360px); animation: om-loading-in .28s ease-out both; }
-.om-music-loading__content--instant { animation: none; }
-.om-music-loading__record { position: relative; display: grid; place-items: center; width: 90px; height: 90px; border: 1px solid var(--om-border); border-radius: 50%; background: repeating-radial-gradient(circle, transparent 0 6px, #ffffff04 7px 8px); }
-.om-music-loading__record > i { position: absolute; inset: -1px; border: 1px solid transparent; border-top-color: rgb(var(--om-accent-rgb) / .4); border-radius: 50%; animation: om-loading-orbit 4s linear infinite; }
-.om-music-loading__mark { width: 42px; height: 42px; }
-.om-music-loading__wave { height: 22px; display: flex; align-items: center; gap: 4px; margin-top: 23px; }
-.om-music-loading__wave i { width: 3px; height: 18px; border-radius: 4px; background: var(--om-accent); opacity: .7; animation: om-loading-wave 1.1s ease-in-out infinite alternate; }
-.om-music-loading__wave i:nth-child(2n) { height: 12px; opacity: .4; }
-.om-music-loading__label { margin: 14px 0 0; font-size: 13px; font-weight: 500; letter-spacing: .06em; }
-.om-music-loading__quote { margin: 10px 0 0; font-size: 12px; line-height: 1.9; color: var(--om-text-secondary); text-wrap: pretty; }
-.om-music-loading__brand { margin-top: 32px; color: var(--om-text-muted); font-size: 9px; letter-spacing: .2em; }
-.om-music-loading--compact { min-height: 160px; height: auto; padding: 20px 16px; background: radial-gradient(ellipse 150px 105px at 50% 45%, rgb(var(--om-accent-rgb) / .05), transparent); }
-.om-music-loading--compact .om-music-loading__record { width: 58px; height: 58px; }
-.om-music-loading--compact .om-music-loading__mark { width: 29px; height: 29px; }
-.om-music-loading--compact .om-music-loading__wave { height: 15px; gap: 3px; margin-top: 13px; }
-.om-music-loading--compact .om-music-loading__wave i { width: 2px; height: 12px; }
-.om-music-loading--compact .om-music-loading__wave i:nth-child(2n) { height: 8px; }
-.om-music-loading--compact .om-music-loading__label { margin-top: 9px; font-size: 12px; }
-.om-music-loading--compact .om-music-loading__quote, .om-music-loading--compact .om-music-loading__brand { display: none; }
-@keyframes om-loading-wave { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
-@keyframes om-loading-orbit { to { transform: rotate(360deg); } }
-@keyframes om-loading-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-@media (prefers-reduced-motion: reduce) { .om-music-loading__content, .om-music-loading__record > i, .om-music-loading__wave i { animation: none; } }
+.om-music-loading {
+  position: relative;
+  min-height: 50vh;
+  height: 100%;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 32px 24px;
+  color: var(--om-text);
+  background: radial-gradient(ellipse 460px 320px at 50% 42%, rgb(var(--om-accent-rgb) / 0.11), transparent 74%);
+}
+
+.om-music-loading--fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  min-height: 100dvh;
+  height: 100dvh;
+  background:
+    radial-gradient(ellipse 680px 440px at 50% 42%, rgb(var(--om-accent-rgb) / 0.13), transparent 72%),
+    radial-gradient(ellipse 560px 360px at 62% 28%, rgba(112, 128, 255, 0.085), transparent 74%),
+    radial-gradient(circle 280px at 50% 44%, rgba(255, 255, 255, 0.03), transparent 72%),
+    #0a0a0e;
+}
+
+/* 静态建筑感声场背板：大屏不空旷，纯 CSS 渐变/发丝圆环零滤镜开销 */
+.om-music-loading__backdrop {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  contain: strict;
+}
+
+.om-music-loading__halo {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.om-music-loading__halo--warm {
+  width: min(620px, 92vw);
+  height: min(620px, 92vw);
+  transform: translateY(-6%);
+  background: radial-gradient(
+    circle,
+    rgb(var(--om-accent-rgb) / 0.14) 0%,
+    rgb(var(--om-accent-rgb) / 0.045) 38%,
+    transparent 68%
+  );
+}
+
+.om-music-loading__halo--cool {
+  width: min(520px, 84vw);
+  height: min(520px, 84vw);
+  transform: translate(12%, -16%);
+  background: radial-gradient(
+    circle,
+    rgba(125, 140, 255, 0.09) 0%,
+    rgba(125, 140, 255, 0.025) 42%,
+    transparent 70%
+  );
+}
+
+.om-music-loading__orbit-ring {
+  position: absolute;
+  border-radius: 50%;
+  transform: translateY(-6%);
+  border: 1px solid rgba(255, 255, 255, 0.045);
+  mask-image: radial-gradient(circle, transparent 42%, black 55%, transparent 100%);
+  -webkit-mask-image: radial-gradient(circle, transparent 42%, black 55%, transparent 100%);
+}
+
+.om-music-loading__orbit-ring--inner {
+  width: min(310px, 72vw);
+  height: min(310px, 72vw);
+  border-color: rgb(var(--om-accent-rgb) / 0.11);
+}
+
+.om-music-loading__orbit-ring--outer {
+  width: min(460px, 92vw);
+  height: min(460px, 92vw);
+  border-color: rgba(255, 255, 255, 0.055);
+}
+
+.om-music-loading__content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  width: min(100%, 400px);
+  animation: om-loading-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.om-music-loading__content--instant {
+  animation: none;
+}
+
+.om-music-loading__stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 196px;
+  height: 196px;
+  contain: layout style;
+}
+
+/* 声波同心涟漪（仅 GPU transform + opacity） */
+.om-music-loading__ripple {
+  position: absolute;
+  inset: 12px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+  animation: om-loading-ripple 3.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.om-music-loading__ripple--b {
+  border-color: rgb(var(--om-accent-rgb) / 0.28);
+  animation-delay: -1.9s;
+}
+
+/* 烟熏玻璃唱盘托圈，赋予唱片物理底座立体感 */
+.om-music-loading__plinth {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 172px;
+  height: 172px;
+  border-radius: 50%;
+  padding: 10px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.02) 55%, rgba(0, 0, 0, 0.22) 100%);
+  box-shadow:
+    0 28px 64px rgba(0, 0, 0, 0.66),
+    0 6px 20px rgba(0, 0, 0, 0.42),
+    0 0 42px rgb(var(--om-accent-rgb) / 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* 12 寸 Hi-Fi 黑胶唱片本体 */
+.om-music-loading__disc {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 152px;
+  height: 152px;
+  border-radius: 50%;
+  overflow: hidden;
+  contain: layout style paint;
+  background: radial-gradient(circle at 50% 50%, #201e27 0%, #14131a 52%, #0a090e 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    inset 0 0 0 4px rgba(0, 0, 0, 0.52);
+}
+
+/* 精细同心微唱纹 */
+.om-music-loading__grooves {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: repeating-radial-gradient(
+    circle at center,
+    rgba(255, 255, 255, 0.06) 0 0.85px,
+    transparent 0.85px 3.3px
+  );
+}
+
+/* 真实黑胶音轨分区间隔环（引槽 / 曲目分隔带 / 尾槽） */
+.om-music-loading__bands {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at center,
+    transparent 0 42%,
+    rgba(255, 255, 255, 0.075) 42.5% 43.3%,
+    transparent 43.8% 60%,
+    rgba(0, 0, 0, 0.42) 60.5% 62%,
+    rgba(255, 255, 255, 0.055) 62.2% 62.8%,
+    transparent 63.3% 79%,
+    rgba(0, 0, 0, 0.36) 79.5% 81%,
+    rgba(255, 255, 255, 0.065) 81.2% 81.8%,
+    transparent 82.3% 100%
+  );
+}
+
+/* 经典双对角缎面棱镜反光（冷银白 + 珊瑚玫瑰金，随唱片 10s/圈流畅旋转） */
+.om-music-loading__sheen {
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: conic-gradient(
+    from 24deg,
+    transparent 0deg,
+    rgba(255, 255, 255, 0.22) 22deg,
+    rgba(255, 224, 228, 0.08) 42deg,
+    transparent 68deg,
+    transparent 174deg,
+    rgb(var(--om-accent-rgb) / 0.24) 202deg,
+    rgba(255, 255, 255, 0.18) 224deg,
+    transparent 254deg,
+    transparent 360deg
+  );
+  animation: om-loading-orbit 10.5s linear infinite;
+}
+
+.om-music-loading__center {
+  position: relative;
+  z-index: 1;
+  width: 68px;
+  height: 68px;
+  display: block;
+  filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.55));
+}
+
+/* 15 柱对称立体声律动频谱 */
+.om-music-loading__wave {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 4.5px;
+  margin-top: 24px;
+  padding: 0 8px;
+  contain: layout style paint;
+}
+
+.om-music-loading__bar {
+  display: block;
+  width: 3px;
+  border-radius: 999px;
+  transform-origin: center;
+  animation: om-loading-wave 1.25s ease-in-out infinite alternate;
+}
+
+.om-music-loading__bar--peak {
+  background: linear-gradient(180deg, rgba(255, 245, 245, 0.96) 0%, #ff6b72 56%, var(--om-accent) 100%);
+  opacity: 0.95;
+}
+
+.om-music-loading__bar--mid {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.8) 0%, var(--om-accent) 100%);
+  opacity: 0.68;
+}
+
+.om-music-loading__bar--edge {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgb(var(--om-accent-rgb) / 0.7) 100%);
+  opacity: 0.38;
+}
+
+.om-music-loading__label {
+  margin: 18px 0 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.045);
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.94);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.om-music-loading__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--om-accent);
+  box-shadow: 0 0 10px rgb(var(--om-accent-rgb) / 0.8);
+  animation: om-loading-dot 1.8s ease-in-out infinite;
+}
+
+.om-music-loading__quote {
+  margin: 14px 0 0;
+  max-width: 30ch;
+  font-size: 12.5px;
+  line-height: 1.9;
+  color: rgba(255, 255, 255, 0.56);
+  text-wrap: pretty;
+}
+
+.om-music-loading__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 32px;
+  color: rgba(255, 255, 255, 0.34);
+  font-size: 10px;
+  letter-spacing: 0.24em;
+}
+
+.om-music-loading__brand::before,
+.om-music-loading__brand::after {
+  content: '';
+  width: 24px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+}
+
+/* 弹框内紧凑态：克制、利落、零背景干扰 */
+.om-music-loading--compact {
+  min-height: 168px;
+  height: auto;
+  padding: 20px 16px;
+  background: radial-gradient(ellipse 200px 130px at 50% 44%, rgb(var(--om-accent-rgb) / 0.075), transparent 72%);
+}
+
+.om-music-loading--compact .om-music-loading__stage {
+  width: 82px;
+  height: 82px;
+}
+
+.om-music-loading--compact .om-music-loading__plinth {
+  width: 78px;
+  height: 78px;
+  padding: 5px;
+  box-shadow:
+    0 12px 26px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.om-music-loading--compact .om-music-loading__disc {
+  width: 68px;
+  height: 68px;
+}
+
+.om-music-loading--compact .om-music-loading__grooves {
+  inset: 3px;
+}
+
+.om-music-loading--compact .om-music-loading__center {
+  width: 32px;
+  height: 32px;
+}
+
+.om-music-loading--compact .om-music-loading__wave {
+  height: 20px;
+  gap: 3px;
+  margin-top: 14px;
+}
+
+.om-music-loading--compact .om-music-loading__bar {
+  width: 2.5px;
+}
+
+.om-music-loading--compact .om-music-loading__label {
+  margin-top: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.om-music-loading--compact .om-music-loading__quote,
+.om-music-loading--compact .om-music-loading__brand {
+  display: none;
+}
+
+@keyframes om-loading-wave {
+  from {
+    transform: scaleY(0.24);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes om-loading-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes om-loading-ripple {
+  0% {
+    transform: scale(0.92);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.48;
+  }
+  100% {
+    transform: scale(1.36);
+    opacity: 0;
+  }
+}
+
+@keyframes om-loading-dot {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes om-loading-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .om-music-loading__content,
+  .om-music-loading__ripple,
+  .om-music-loading__sheen,
+  .om-music-loading__dot,
+  .om-music-loading__bar {
+    animation: none;
+  }
+  .om-music-loading__ripple {
+    opacity: 0.14;
+  }
+}

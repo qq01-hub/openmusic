@@ -280,7 +280,7 @@ export async function fetchAccountProviders(): Promise<AccountProviderStatus> {
   };
 }
 
-export async function requestAccountEmailCode(email: string, turnstileToken = '', purpose: 'register' | 'password-reset' | 'bind' = 'register'): Promise<{ resendAfterSec: number }> {
+export async function requestAccountEmailCode(email: string, turnstileToken = '', purpose: 'register' | 'password-reset' | 'bind' = 'register'): Promise<{ resendAfterSec: number; expiresInSec: number }> {
   if (purpose === 'bind' && !await ensureFreshAccountAccess()) {
     throw new Error('请先登录账户');
   }
@@ -294,9 +294,31 @@ export async function requestAccountEmailCode(email: string, turnstileToken = ''
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, turnstileToken }),
   }, 10000);
-  const data = await response.json().catch(() => ({})) as { error?: string; resendAfterSec?: number };
-  if (!response.ok) throw new Error(data.error || '验证码发送失败');
-  return { resendAfterSec: Number(data.resendAfterSec) || 60 };
+  const data = await response.json().catch(() => ({})) as {
+    error?: string;
+    code?: string;
+    resendAfterSec?: number;
+    expiresInSec?: number;
+    retryAfterSec?: number;
+  };
+  if (!response.ok) {
+    const headerRetryAfter = Number(response.headers.get('Retry-After'));
+    const bodyRetryAfter = Number(data.retryAfterSec);
+    const retryAfterSec = Number.isFinite(bodyRetryAfter) && bodyRetryAfter > 0
+      ? Math.ceil(bodyRetryAfter)
+      : Number.isFinite(headerRetryAfter) && headerRetryAfter > 0
+        ? Math.ceil(headerRetryAfter)
+        : undefined;
+    throw Object.assign(new Error(data.error || '验证码发送失败'), {
+      code: data.code,
+      status: response.status,
+      ...(retryAfterSec ? { retryAfterSec } : {}),
+    });
+  }
+  return {
+    resendAfterSec: Number(data.resendAfterSec) || 60,
+    expiresInSec: Number(data.expiresInSec) || 600,
+  };
 }
 
 export async function bindAccountWithEmail(

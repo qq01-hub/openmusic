@@ -22,6 +22,7 @@ interface RowProps {
   playlist: PlaylistSearchItem;
   immersiveGlass: boolean;
   disabled: boolean;
+  lazyCover?: boolean;
   onSelect: (platform: PlaylistPlatform, id: string) => void;
 }
 
@@ -29,6 +30,7 @@ const PlaylistSearchRow = memo(function PlaylistSearchRow({
   playlist,
   immersiveGlass,
   disabled,
+  lazyCover = false,
   onSelect,
 }: RowProps) {
   const coverSrc = (playlist.coverImgUrl ? resizeCoverUrl(playlist.coverImgUrl, 'thumb') : '') || FALLBACK_PLAYLIST_COVER;
@@ -63,7 +65,7 @@ const PlaylistSearchRow = memo(function PlaylistSearchRow({
             alt=""
             width={48}
             height={48}
-            loading="eager"
+            loading={lazyCover ? 'lazy' : 'eager'}
             decoding="async"
             className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.08]"
           />
@@ -153,12 +155,13 @@ function PlaylistSearchList({
             ? { paddingTop: virtual.topSpacerPx, paddingBottom: virtual.bottomSpacerPx }
             : undefined}
         >
-          {visiblePlaylists.map((playlist) => (
+          {visiblePlaylists.map((playlist, idx) => (
             <PlaylistSearchRow
               key={`${playlist.platform}-${playlist.id}`}
               playlist={playlist}
               immersiveGlass={immersiveGlass}
               disabled={rowDisabled}
+              lazyCover={virtual.startIndex + idx >= 12}
               onSelect={onSelect}
             />
           ))}

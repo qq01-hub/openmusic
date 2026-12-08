@@ -1,7 +1,9 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Music2, LocateFixed } from 'lucide-react';
 import { filterDisplayLyrics, formatDuration, LYRIC_SYNC_LEAD_SEC } from '../api/music';
 import { findActiveLyricIndex } from '../lib/lyricActiveIndex';
 import { roomVisualFxLive, subscribeRoomVisualFx } from '../lib/roomVisualFxLive';
+import { markListScrollActive } from '../lib/coverBorderTrim';
 import type { LyricLine } from '../types';
 
 interface Props {
@@ -19,7 +21,21 @@ interface Props {
 }
 
 const SIDE_WINDOW = 5;
-const SCROLL_IDLE_MS = 3000;
+const SCROLL_IDLE_MS = 3200;
+const AUTO_SCROLL_DURATION_MS = 540;
+/** 黄金视觉焦点：略高于中线（42%），方便提前预览后续歌词 */
+const FOCAL_RATIO = 0.42;
+
+function easeOutQuint(t: number): number {
+  const inv = 1 - t;
+  return 1 - inv * inv * inv * inv * inv;
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 function Lyrics({ lines, currentTime, ...props }: Props) {
   const displayLines = useMemo(() => filterDisplayLyrics(lines), [lines]);
@@ -31,6 +47,110 @@ type ContentProps = Omit<Props, 'lines' | 'currentTime'> & {
   displayLines: LyricLine[];
   activeIndex: number;
 };
+
+interface LyricRowProps {
+  line: LyricLine;
+  isActive: boolean;
+  isPast: boolean;
+  distance: number;
+  showTranslation: boolean;
+  isSide: boolean;
+  isLarge: boolean;
+  mobileCentered: boolean;
+  canSeek: boolean;
+  onSeek?: (time: number) => void;
+  activeRef?: React.RefObject<HTMLDivElement>;
+}
+
+const LyricRow = memo(function LyricRow({
+  line,
+  isActive,
+  isPast,
+  distance,
+  showTranslation,
+  isSide,
+  isLarge,
+  mobileCentered,
+  canSeek,
+  onSeek,
+  activeRef,
+}: LyricRowProps) {
+  // 统一固定字号，仅通过 GPU transform + opacity 实现焦点放大与层次衰减，换句零回流零行宽抖动
+  const baseTextCls = isSide
+    ? isLarge
+      ? 'text-[19px] sm:text-[21px] lg:text-[23px] xl:text-[26px] 2xl:text-[32px] 3xl:text-[40px] leading-[1.45] tracking-[-0.01em]'
+      : 'text-[15px] lg:text-[17px] xl:text-[19px] 2xl:text-[22px] leading-[1.48]'
+    : 'text-[17px] sm:text-[19px] 2xl:text-[24px] leading-[1.5]';
+
+  const translationSizeCls = isSide
+    ? isLarge
+      ? 'text-[13px] sm:text-[14px] lg:text-[15px] xl:text-[16px] 2xl:text-[20px] 3xl:text-[24px]'
+      : 'text-xs lg:text-sm 2xl:text-base'
+    : 'text-xs sm:text-sm 2xl:text-base';
+
+  // 基于与当前句距离的焦点纵深衰减（手动浏览时的整体提亮由外层 .om-lyrics-browsing 纯 CSS 接管，零 48 行 React 重渲染）
+  const opacityClass = isActive
+    ? 'om-lyric-row--active opacity-100'
+    : distance === 1
+      ? (isPast ? 'opacity-[0.4] hover:opacity-85' : 'opacity-[0.54] hover:opacity-90')
+      : distance === 2
+        ? (isPast ? 'opacity-[0.27] hover:opacity-80' : 'opacity-[0.36] hover:opacity-85')
+        : (isPast ? 'opacity-[0.19] hover:opacity-75' : 'opacity-[0.24] hover:opacity-80');
+
+  const originCls = isSide
+    ? (mobileCentered ? 'origin-center lg:origin-left' : 'origin-left')
+    : 'origin-center';
+
+  const alignCls = isSide
+    ? (mobileCentered ? 'text-center lg:text-left' : 'text-left')
+    : 'text-center';
+
+  return (
+    <div
+      ref={isActive ? activeRef : undefined}
+      onClick={canSeek && onSeek ? () => onSeek(line.time) : undefined}
+      className={`om-lyric-row group/lyric relative rounded-2xl [contain:layout_style_paint] transition-[transform,opacity] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${originCls} ${alignCls} ${opacityClass} ${
+        canSeek
+          ? 'cursor-pointer px-3.5 py-2 -mx-3.5 hover:bg-white/[0.06] active:bg-white/[0.09]'
+          : 'px-2 py-1.5 -mx-2'
+      } ${isActive ? 'scale-[1.045] font-semibold text-white' : 'scale-100 font-medium text-white'}`}
+      style={isActive ? { textShadow: '0 2px 26px rgba(255, 255, 255, 0.24)' } : undefined}
+    >
+      {/* 桌面侧栏当前句微光定位竖条：零重排纯透明切换 */}
+      {isSide && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute left-0 top-1/2 hidden h-6 w-[3px] -translate-y-1/2 rounded-full bg-gradient-to-b from-white via-white/90 to-netease-red/85 shadow-[0_0_12px_rgba(255,255,255,0.45)] transition-opacity duration-300 lg:block ${
+            isActive ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      )}
+      <div className={canSeek && isSide ? 'flex items-center gap-3' : undefined}>
+        <div className={canSeek && isSide ? 'min-w-0 flex-1' : undefined}>
+          <p className={baseTextCls}>{line.text}</p>
+          {showTranslation && line.translation && (
+            <p
+              className={`mt-1 leading-relaxed ${translationSizeCls} ${
+                isActive ? 'font-normal text-white/78' : 'font-normal text-white/65'
+              }`}
+            >
+              {line.translation}
+            </p>
+          )}
+        </div>
+        {canSeek && isSide && line.time >= 0 && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none hidden flex-shrink-0 items-center gap-1 rounded-full border border-white/15 bg-black/50 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-white/90 opacity-0 group-hover/lyric:opacity-100 sm:inline-flex"
+          >
+            <span>{formatDuration(line.time)}</span>
+            <span className="text-[8px] text-netease-red">▶</span>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+});
 
 function LyricsContent({
   displayLines,
@@ -45,11 +165,12 @@ function LyricsContent({
   const containerRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLDivElement>(null);
   const [manualScroll, setManualScroll] = useState(false);
+  const manualScrollRef = useRef(false);
   const scrollTimer = useRef<ReturnType<typeof setTimeout>>();
   const lastActiveIndexRef = useRef(-1);
   const programmaticScrollRef = useRef(false);
-  const programmaticRafRef = useRef<number | null>(null);
-  const programmaticTimerRef = useRef<number | null>(null);
+  const scrollAnimRafRef = useRef<number | null>(null);
+  const programmaticClearRafRef = useRef<number | null>(null);
   const needsInstantSnapRef = useRef(true);
   const [showTranslation, setShowTranslation] = useState(
     () => roomVisualFxLive.current.lyricShowTranslation !== false,
@@ -79,167 +200,217 @@ function LyricsContent({
       : displayLines.length;
   const visibleLines = displayLines.slice(windowStart, windowEnd);
 
-  const clearProgrammaticTimers = useCallback(() => {
-    if (programmaticRafRef.current !== null) {
-      cancelAnimationFrame(programmaticRafRef.current);
-      programmaticRafRef.current = null;
+  const stopAutoScroll = useCallback(() => {
+    if (scrollAnimRafRef.current !== null) {
+      cancelAnimationFrame(scrollAnimRafRef.current);
+      scrollAnimRafRef.current = null;
     }
-    if (programmaticTimerRef.current !== null) {
-      window.clearTimeout(programmaticTimerRef.current);
-      programmaticTimerRef.current = null;
+    if (programmaticClearRafRef.current !== null) {
+      cancelAnimationFrame(programmaticClearRafRef.current);
+      programmaticClearRafRef.current = null;
     }
+    programmaticScrollRef.current = false;
   }, []);
 
-  const scrollActiveToCenter = useCallback((behavior: ScrollBehavior = 'smooth') => {
+  const computeTargetScrollTop = useCallback((container: HTMLDivElement, active: HTMLDivElement): number => {
+    // 优先用 offsetTop（避免触发 getBoundingClientRect 整树强制回流）
+    let offsetTop = active.offsetTop;
+    let parent = active.offsetParent as HTMLElement | null;
+    while (parent && parent !== container && container.contains(parent)) {
+      offsetTop += parent.offsetTop;
+      parent = parent.offsetParent as HTMLElement | null;
+    }
+    const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+    const ideal = offsetTop - container.clientHeight * FOCAL_RATIO + active.offsetHeight * 0.5;
+    return Math.max(0, Math.min(maxScroll, ideal));
+  }, []);
+
+  const scrollActiveToFocal = useCallback((immediate = false) => {
     const container = containerRef.current;
     const active = activeRef.current;
     if (!container || !active) return;
 
-    const containerRect = container.getBoundingClientRect();
-    const activeRect = active.getBoundingClientRect();
-    const nextTop = container.scrollTop
-      + (activeRect.top - containerRect.top)
-      - container.clientHeight / 2
-      + activeRect.height / 2;
-    const top = Math.max(0, nextTop);
-    if (Math.abs(container.scrollTop - top) < 1) return;
+    const targetTop = computeTargetScrollTop(container, active);
+    const startTop = container.scrollTop;
+    const delta = targetTop - startTop;
+    if (Math.abs(delta) < 1) return;
 
-    clearProgrammaticTimers();
+    stopAutoScroll();
     programmaticScrollRef.current = true;
-    container.scrollTo({ top, behavior });
-    if (behavior === 'instant') {
-      // instant 同步完成，下一帧再放开 scroll 监听
-      programmaticRafRef.current = requestAnimationFrame(() => {
-        programmaticRafRef.current = null;
+
+    if (immediate || instantScroll || prefersReducedMotion()) {
+      container.scrollTop = targetTop;
+      programmaticClearRafRef.current = requestAnimationFrame(() => {
+        programmaticClearRafRef.current = null;
         programmaticScrollRef.current = false;
       });
       return;
     }
-    // smooth 期间忽略 scroll 事件，避免误判为手动滚动
-    programmaticTimerRef.current = window.setTimeout(() => {
-      programmaticTimerRef.current = null;
-      programmaticScrollRef.current = false;
-    }, 450);
-  }, [clearProgrammaticTimers]);
+
+    const startTime = performance.now();
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / AUTO_SCROLL_DURATION_MS);
+      const eased = easeOutQuint(progress);
+      container.scrollTop = startTop + delta * eased;
+      if (progress < 1) {
+        scrollAnimRafRef.current = requestAnimationFrame(step);
+      } else {
+        scrollAnimRafRef.current = null;
+        programmaticClearRafRef.current = requestAnimationFrame(() => {
+          programmaticClearRafRef.current = null;
+          programmaticScrollRef.current = false;
+        });
+      }
+    };
+    scrollAnimRafRef.current = requestAnimationFrame(step);
+  }, [computeTargetScrollTop, instantScroll, stopAutoScroll]);
 
   useEffect(() => {
+    manualScrollRef.current = false;
     setManualScroll(false);
     lastActiveIndexRef.current = -1;
     needsInstantSnapRef.current = true;
-  }, [displayLines]);
+    stopAutoScroll();
+  }, [displayLines, stopAutoScroll]);
 
-  // 首次进入 / 换歌：布局后立刻对齐，避免看到滚动条动画
+  // 首次进入 / 换歌：布局后立刻对齐到视觉焦点，避免看到初始长距飞滚
   useLayoutEffect(() => {
     if (!shouldAutoScroll || activeIndex < 0) return;
     if (!needsInstantSnapRef.current) return;
     needsInstantSnapRef.current = false;
     lastActiveIndexRef.current = activeIndex;
-    scrollActiveToCenter('instant');
-  }, [activeIndex, displayLines, scrollActiveToCenter, shouldAutoScroll]);
+    scrollActiveToFocal(true);
+  }, [activeIndex, displayLines, scrollActiveToFocal, shouldAutoScroll]);
 
   useEffect(() => {
     if (!shouldAutoScroll || manualScroll || activeIndex < 0) return;
     if (activeIndex === lastActiveIndexRef.current) return;
     lastActiveIndexRef.current = activeIndex;
-    scrollActiveToCenter(instantScroll || needsInstantSnapRef.current ? 'instant' : 'smooth');
-  }, [activeIndex, instantScroll, manualScroll, shouldAutoScroll, scrollActiveToCenter]);
+    scrollActiveToFocal(instantScroll || needsInstantSnapRef.current);
+  }, [activeIndex, instantScroll, manualScroll, shouldAutoScroll, scrollActiveToFocal]);
 
-  const handleScroll = () => {
+  const enterManualScroll = useCallback(() => {
     if (!shouldAutoScroll) return;
-    if (programmaticScrollRef.current) return;
-    setManualScroll(true);
+    stopAutoScroll();
+    markListScrollActive(240);
+    if (!manualScrollRef.current) {
+      manualScrollRef.current = true;
+      setManualScroll(true);
+    }
     clearTimeout(scrollTimer.current);
-    scrollTimer.current = setTimeout(() => setManualScroll(false), SCROLL_IDLE_MS);
-  };
+    scrollTimer.current = setTimeout(() => {
+      manualScrollRef.current = false;
+      setManualScroll(false);
+    }, SCROLL_IDLE_MS);
+  }, [shouldAutoScroll, stopAutoScroll]);
+
+  const handleScroll = useCallback(() => {
+    if (!shouldAutoScroll || programmaticScrollRef.current) return;
+    markListScrollActive(240);
+    if (!manualScrollRef.current) {
+      manualScrollRef.current = true;
+      setManualScroll(true);
+    }
+    clearTimeout(scrollTimer.current);
+    scrollTimer.current = setTimeout(() => {
+      manualScrollRef.current = false;
+      setManualScroll(false);
+    }, SCROLL_IDLE_MS);
+  }, [shouldAutoScroll]);
+
+  const handleReturnToActive = useCallback(() => {
+    clearTimeout(scrollTimer.current);
+    manualScrollRef.current = false;
+    setManualScroll(false);
+    lastActiveIndexRef.current = activeIndex;
+    scrollActiveToFocal(false);
+  }, [activeIndex, scrollActiveToFocal]);
 
   useEffect(() => () => {
     clearTimeout(scrollTimer.current);
-    clearProgrammaticTimers();
-  }, [clearProgrammaticTimers]);
+    stopAutoScroll();
+  }, [stopAutoScroll]);
 
   if (displayLines.length === 0) {
     return (
-      <div className="flex-1 flex items-center justify-center text-white/40 text-base 2xl:text-2xl 3xl:text-3xl">
-        暂无歌词
+      <div className="flex flex-1 flex-col items-center justify-center gap-2.5 text-white/40">
+        <span className="flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04]">
+          <Music2 className="h-5 w-5 text-white/45" aria-hidden="true" />
+        </span>
+        <p className="text-sm tracking-wide 2xl:text-xl">暂无歌词 · 静享旋律</p>
       </div>
     );
   }
 
+  const maskStyle = isSide && !fullScroll
+    ? { maskImage: 'linear-gradient(transparent 0%, black 10%, black 90%, transparent 100%)' }
+    : { maskImage: 'linear-gradient(transparent 0%, black 12%, black 86%, transparent 100%)' };
+
   return (
-    <div
-      ref={containerRef}
-      onScroll={handleScroll}
-      className={`flex-1 ${
-        fullScroll
-          ? 'overflow-y-auto overflow-x-hidden px-1 py-2 sm:py-4'
-          : isSide
-            ? 'flex flex-col justify-center overflow-hidden px-1'
-            : 'overflow-y-auto scrollbar-hide px-6 py-8'
-      }`}
-      style={isSide && !fullScroll
-        ? { maskImage: 'linear-gradient(transparent, black 8%, black 92%, transparent)' }
-        : { maskImage: 'linear-gradient(transparent, black 12%, black 88%, transparent)' }}
-    >
-      <div className={fullScroll
-        ? (isLarge ? 'space-y-2 sm:space-y-3 py-[min(38vh,320px)] 2xl:space-y-6' : 'space-y-3 py-[min(38vh,320px)]')
-        : isSide
-          ? (isLarge ? 'space-y-2 sm:space-y-3 py-1 sm:py-2 2xl:space-y-8 2xl:py-4' : 'space-y-3 py-2')
-          : 'space-y-5 py-[40vh] 2xl:space-y-8'}>
-        {visibleLines.map((line, i) => {
-          const realIndex = windowStart + i;
-          const isActive = realIndex === activeIndex;
-          const isPast = activeIndex >= 0 && realIndex < activeIndex;
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      {/* 将边缘渐隐 mask 放在非滚动外层，避免 Chromium 撤销内层滚动容器的 GPU 合成加速 */}
+      <div className="relative flex min-h-0 flex-1 flex-col" style={maskStyle}>
+        <div
+          ref={containerRef}
+          onScroll={handleScroll}
+          onWheel={shouldAutoScroll ? enterManualScroll : undefined}
+          onTouchStart={shouldAutoScroll ? enterManualScroll : undefined}
+          className={`relative flex-1 ${
+            fullScroll
+              ? 'overflow-y-auto overflow-x-hidden overscroll-contain [overflow-anchor:none] [will-change:scroll-position] scrollbar-hide px-3 py-2 sm:py-4'
+              : isSide
+                ? 'flex flex-col justify-center overflow-hidden px-3'
+                : 'overflow-y-auto overscroll-contain [overflow-anchor:none] [will-change:scroll-position] scrollbar-hide px-6 py-8'
+          }`}
+        >
+          <div
+            className={`${manualScroll ? 'om-lyrics-browsing ' : ''}${
+              fullScroll
+                ? (isLarge
+                    ? 'space-y-3 sm:space-y-4 py-[min(14vh,88px)] sm:py-[min(20vh,150px)] lg:py-[min(26vh,210px)] 2xl:space-y-6 2xl:py-[min(28vh,270px)]'
+                    : 'space-y-3 py-[min(16vh,110px)] lg:py-[min(26vh,210px)]')
+                : isSide
+                  ? (isLarge ? 'space-y-2.5 sm:space-y-3.5 py-2 2xl:space-y-6 2xl:py-4' : 'space-y-3 py-2')
+                  : 'space-y-5 py-[32vh] 2xl:space-y-7'
+            }`}
+          >
+            {visibleLines.map((line, i) => {
+              const realIndex = windowStart + i;
+              const isActive = realIndex === activeIndex;
+              const isPast = activeIndex >= 0 && realIndex < activeIndex;
+              const distance = activeIndex >= 0 ? Math.abs(realIndex - activeIndex) : 3;
 
-          const activeSideCls = isLarge
-            ? 'text-white text-xl lg:text-2xl xl:text-3xl 2xl:text-4xl 3xl:text-5xl font-semibold leading-snug'
-            : 'text-white text-base lg:text-lg xl:text-xl 2xl:text-2xl font-semibold leading-snug';
-          const pastSideCls = isLarge
-            ? 'text-white/20 text-base lg:text-lg xl:text-xl 2xl:text-2xl 3xl:text-3xl leading-snug'
-            : 'text-white/20 text-sm lg:text-base xl:text-lg 2xl:text-xl leading-snug';
-          const futureSideCls = isLarge
-            ? 'text-white/35 text-base lg:text-lg xl:text-xl 2xl:text-2xl 3xl:text-3xl leading-snug'
-            : 'text-white/35 text-sm lg:text-base xl:text-lg 2xl:text-xl leading-snug';
-
-          return (
-            <div
-              key={`${line.time}-${realIndex}`}
-              ref={isActive ? activeRef : undefined}
-              onClick={onSeek ? () => onSeek(line.time) : undefined}
-              className={`group/lyric relative rounded-xl transition-[color,opacity,background-color] duration-300 ease-out ${
-                onSeek ? 'cursor-pointer px-2 py-0.5 -mx-2 hover:bg-white/[0.04]' : ''
-              } ${isSide ? (mobileCentered ? 'text-center lg:text-left' : 'text-left') : 'text-center'} ${
-                isActive
-                  ? isSide
-                    ? activeSideCls
-                    : 'text-white text-xl font-bold scale-[1.02]'
-                  : isPast
-                    ? isSide ? `${pastSideCls} hover:text-white/55` : 'text-white/25 text-base hover:text-white/55'
-                    : isSide ? `${futureSideCls} hover:text-white/75` : 'text-white/45 text-base hover:text-white/75'
-              }`}
-            >
-              <div className={onSeek && isSide ? 'flex items-center gap-2' : undefined}>
-                <div className={onSeek && isSide ? 'min-w-0 flex-1' : undefined}>
-                  <p>{line.text}</p>
-                  {showTranslation && line.translation && (
-                    <p className={`mt-0.5 ${isLarge ? 'text-sm lg:text-base 2xl:text-xl 3xl:text-2xl' : 'text-xs 2xl:text-sm'} ${isActive ? 'text-white/60' : 'text-white/15'}`}>
-                      {line.translation}
-                    </p>
-                  )}
-                </div>
-                {onSeek && isSide && line.time >= 0 && (
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none hidden flex-shrink-0 items-center gap-1 rounded-full border border-white/15 bg-black/55 px-2 py-0.5 text-[10px] font-medium tabular-nums text-white/85 opacity-0 transition-opacity duration-150 group-hover/lyric:opacity-100 sm:inline-flex"
-                  >
-                    <span>{formatDuration(line.time)}</span>
-                    <span className="text-[8px] text-netease-red">▶</span>
-                  </span>
-                )}
-              </div>
-            </div>
-          );
-        })}
+              return (
+                <LyricRow
+                  key={`${line.time}-${realIndex}`}
+                  line={line}
+                  isActive={isActive}
+                  isPast={isPast}
+                  distance={distance}
+                  showTranslation={showTranslation}
+                  isSide={isSide}
+                  isLarge={isLarge}
+                  mobileCentered={mobileCentered}
+                  canSeek={Boolean(onSeek)}
+                  onSeek={onSeek}
+                  activeRef={activeRef}
+                />
+              );
+            })}
+          </div>
+        </div>
       </div>
+
+      {fullScroll && manualScroll && activeIndex >= 0 && (
+        <button
+          type="button"
+          onClick={handleReturnToActive}
+          className="om-press om-saved-badge-in absolute bottom-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-3 py-1.5 text-xs font-medium text-white/90 shadow-lg backdrop-blur-md transition-colors hover:bg-black/75 hover:text-white"
+        >
+          <LocateFixed className="h-3.5 w-3.5 text-netease-red" aria-hidden="true" />
+          <span>回到当前</span>
+        </button>
+      )}
     </div>
   );
 }

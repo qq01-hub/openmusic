@@ -45,7 +45,10 @@ import {
   type AccountProviderStatus,
 } from '../lib/accountAuth';
 import { headerPillCls } from '../lib/homeHeaderActions';
-import { getAccountAccessBackView } from '../lib/accountAccessNavigation';
+import {
+  getAccountAccessBackView,
+  shouldPreserveAccountAccessViewOnAuthRequired,
+} from '../lib/accountAccessNavigation';
 import { refreshSocketSession } from '../hooks/useSocket';
 import { announceAccountSessionChanged } from '../lib/accountSessionSignal';
 import { hasAnonymousAccess, hasVerifiedAccountSession } from '../lib/accountAccessSession';
@@ -211,8 +214,11 @@ export default function AccountAccess({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [code, setCode] = useState('');
   const [codeCooldown, setCodeCooldown] = useState(0);
+  const [codeSentHint, setCodeSentHint] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
   const [challengeAttempt, setChallengeAttempt] = useState(0);
+  const viewRef = useRef<View>(view);
+  viewRef.current = view;
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [musicAccounts, setMusicAccounts] = useState<RoomMusicAccounts>({ netease: null, tencent: null, kugou: null, qishui: null });
   const [favoriteSyncPrefs, setFavoriteSyncPrefs] = useState(DEFAULT_FAVORITE_SYNC_PREFS);
@@ -335,10 +341,15 @@ export default function AccountAccess({
       authRecheckPending.current = true;
       const pending = refresh();
       const seq = refreshSeq.current;
-      // 先确认真实账户状态，身份 Cookie 重签或服务重启不直接弹出登录
+      // 先确认真实账户状态，身份 Cookie 重签或服务重启不直接弹出登录；若已在注册/登录表单页，避免切邮箱回切被打断
       void pending.then(current => {
         if (!active || current || hasAnonymousAccess()) return;
-        setAccount(null); setError(''); setView('welcome'); setPanelOpen(true);
+        setAccount(null);
+        if (!shouldPreserveAccountAccessViewOnAuthRequired(viewRef.current)) {
+          setError('');
+          setView('welcome');
+        }
+        setPanelOpen(true);
       }).catch((reason) => {
         if (!active || isAccountSessionSupersededError(reason) || seq !== refreshSeq.current) return;
         setError('服务连接暂不可用，请等待恢复后重试');
@@ -398,6 +409,7 @@ export default function AccountAccess({
   const close = () => {
     if (required && !account) return;
     setError('');
+    setCodeSentHint('');
     setPanelOpen(false);
   };
 
@@ -410,6 +422,7 @@ export default function AccountAccess({
     const verified = await fetchAccountSession().catch(() => null);
     await refreshSocketSession().catch(() => undefined);
     setError('');
+    setCodeSentHint('');
     setAccount(verified || fallbackAccount);
     setView('manage');
     setToast({ message: toastMessage, type: 'success' });
@@ -444,6 +457,7 @@ export default function AccountAccess({
   const switchEmailView = (next: 'email-login' | 'email-register' | 'email-reset' | 'email-bind') => {
     if (submitting) return;
     setError('');
+    setCodeSentHint('');
     setPassword('');
     setConfirmPassword('');
     setCode('');
@@ -501,8 +515,9 @@ export default function AccountAccess({
 
   const sendCode = async () => {
     if (submitting || codeCooldown > 0) return;
-    if (!email.trim()) {
-      setError('请先填写邮箱地址');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(trimmedEmail)) {
+      setError('请先填写有效的邮箱地址');
       return;
     }
     if (providers.turnstile?.enabled && !turnstileToken) { setError('请先完成人机校验'); return; }
@@ -510,11 +525,25 @@ export default function AccountAccess({
     setError('');
     try {
       const purpose = view === 'email-reset' ? 'password-reset' : view === 'email-bind' ? 'bind' : 'register';
-      const result = await requestAccountEmailCode(email, turnstileToken, purpose);
+      const result = await requestAccountEmailCode(trimmedEmail, turnstileToken, purpose);
       setCodeCooldown(result.resendAfterSec);
-      setToast({ message: '验证码已发送', type: 'success' });
+      const validMinutes = Math.max(1, Math.round((result.expiresInSec || 600) / 60));
+      const actionLabel = view === 'email-reset' ? '重置密码' : view === 'email-bind' ? '绑定邮箱与密码' : '创建并登录';
+      const turnstileHint = providers.turnstile?.enabled ? '并完成下方安全校验' : '';
+      setCodeSentHint(`验证码已发送（${validMinutes} 分钟内有效），填入 6 位验证码${turnstileHint}后点击「${actionLabel}」完成操作`);
+      setToast({ message: '验证码已发送，请查收邮件并继续提交', type: 'success' });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '验证码发送失败');
+      const errObj = reason as { message?: string; code?: string; retryAfterSec?: number };
+      const retryAfterSec = Number(errObj?.retryAfterSec);
+      if (Number.isFinite(retryAfterSec) && retryAfterSec > 0) {
+        setCodeCooldown(Math.min(600, Math.ceil(retryAfterSec)));
+      }
+      const baseMsg = reason instanceof Error ? reason.message : '验证码发送失败';
+      if (errObj?.code === 'EMAIL_CODE_RATE_LIMITED' && view === 'email-register') {
+        setError(`${baseMsg}（如刚收到验证码，10 分钟内仍可直接填入并点击「创建并登录」）`);
+      } else {
+        setError(baseMsg);
+      }
     } finally {
       setSubmitting(false);
       setTurnstileToken(''); setChallengeAttempt(value => value + 1);
@@ -753,13 +782,14 @@ export default function AccountAccess({
           <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (view === 'email-reset') void submitPasswordReset(); else if (view === 'email-bind') void submitEmailBind(); else void submitEmail(view === 'email-register'); }}>
             {view === 'email-reset' && <p className="text-sm leading-6 text-netease-muted">使用注册邮箱接收验证码并设置新密码，重置后所有设备需要重新登录</p>}
             {view === 'email-bind' && <p className="text-sm leading-6 text-netease-muted">验证邮箱并设置密码后，可使用邮箱与密码登录当前账户</p>}
-            <label className="block"><span className="mb-2 block pl-1 text-xs font-medium text-netease-muted">邮箱地址</span><input type="email" value={email} disabled={submitting} required maxLength={254} onChange={(event) => setEmail(event.target.value)} autoComplete="email" className="home-modal-input w-full rounded-xl border border-white/10 bg-white/[0.045] px-4 py-3.5 text-sm text-white outline-none transition focus:border-white/28" placeholder={view === 'email-register' || view === 'email-bind' ? 'name@qq.com' : 'name@example.com'} />{view === 'email-register' && <span className="mt-2 block pl-1 text-xs leading-5 text-netease-muted">仅支持 QQ、163、Gmail、Outlook 等常见公共邮箱，不支持自定义域名或企业邮箱<br />已有账户仍可使用原邮箱登录</span>}{view === 'email-bind' && <span className="mt-2 block pl-1 text-xs leading-5 text-netease-muted">仅支持 QQ、163、Gmail、Outlook 等常见公共邮箱，不支持自定义域名或企业邮箱</span>}</label>
+            <label className="block"><span className="mb-2 block pl-1 text-xs font-medium text-netease-muted">邮箱地址</span><input type="email" value={email} disabled={submitting} required maxLength={254} onChange={(event) => { setEmail(event.target.value); if (codeSentHint) setCodeSentHint(''); }} autoComplete="email" className="home-modal-input w-full rounded-xl border border-white/10 bg-white/[0.045] px-4 py-3.5 text-sm text-white outline-none transition focus:border-white/28" placeholder={view === 'email-register' || view === 'email-bind' ? 'name@qq.com' : 'name@example.com'} />{view === 'email-register' && <span className="mt-2 block pl-1 text-xs leading-5 text-netease-muted">仅支持 QQ、163、Gmail、Outlook 等常见公共邮箱，不支持自定义域名或企业邮箱<br />已有账户仍可使用原邮箱登录</span>}{view === 'email-bind' && <span className="mt-2 block pl-1 text-xs leading-5 text-netease-muted">仅支持 QQ、163、Gmail、Outlook 等常见公共邮箱，不支持自定义域名或企业邮箱</span>}</label>
             <label className="block"><span className="mb-2 block pl-1 text-xs font-medium text-netease-muted">{view === 'email-reset' ? '新密码' : view === 'email-bind' ? '设置密码' : '密码'}</span><input type="password" value={password} disabled={submitting} onChange={(event) => setPassword(event.target.value)} autoComplete={view === 'email-login' ? 'current-password' : 'new-password'} minLength={8} maxLength={128} required className="home-modal-input w-full rounded-xl border border-white/10 bg-white/[0.045] px-4 py-3.5 text-sm text-white outline-none transition focus:border-white/28" placeholder="8–128 位" /></label>
             {view === 'email-reset' && <label className="block"><span className="mb-2 block pl-1 text-xs font-medium text-netease-muted">确认新密码</span><input type="password" value={confirmPassword} disabled={submitting} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={8} maxLength={128} required className="home-modal-input w-full rounded-xl border border-white/10 bg-white/[0.045] px-4 py-3.5 text-sm text-white outline-none transition focus:border-white/28" placeholder="再次输入新密码" /></label>}
             {view === 'email-register' || view === 'email-reset' || view === 'email-bind' ? (
               <label className="block"><span className="mb-2 block pl-1 text-xs font-medium text-netease-muted">邮箱验证码</span><span className="flex gap-2"><input inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9]{6}" disabled={submitting} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} className="home-modal-input min-w-0 flex-1 rounded-xl border border-white/10 bg-white/[0.045] px-4 py-3.5 text-sm tracking-[0.2em] text-white outline-none transition focus:border-white/28" placeholder="6 位验证码" /><button type="button" disabled={submitting || codeCooldown > 0} onClick={() => void sendCode()} className="rounded-xl border border-white/10 bg-white/[0.07] px-4 text-xs font-medium text-white disabled:opacity-45">{codeCooldown > 0 ? `${codeCooldown}s` : '发送验证码'}</button></span></label>
             ) : null}
             {providers.turnstile?.enabled && <HumanVerification key={`${view}:${challengeAttempt}`} siteKey={providers.turnstile.siteKey} onToken={setTurnstileToken} />}
+            {codeSentHint && !error && <p role="status" aria-live="polite" className="rounded-2xl border border-emerald-400/20 bg-emerald-400/[0.07] px-4 py-3 text-xs leading-5 text-emerald-100">{codeSentHint}</p>}
             {error && <p key={error} role="alert" className="om-micro-shake rounded-2xl border border-amber-300/15 bg-amber-300/[0.07] px-4 py-3 text-sm text-amber-100">{error}</p>}
             <button type="submit" disabled={submitting} className="account-primary-button flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-semibold text-white transition disabled:opacity-50">{submitting && <Loader2 className="h-4 w-4 animate-spin" />}{view === 'email-reset' ? '重置密码' : view === 'email-bind' ? '绑定邮箱与密码' : view === 'email-register' ? '创建并登录' : '登录'}</button>
             {view === 'email-login' && <button type="button" disabled={submitting} onClick={() => switchEmailView('email-reset')} className="w-full py-2 text-sm text-netease-muted transition hover:text-white disabled:opacity-50">忘记密码？</button>}

@@ -122,21 +122,23 @@ function AmbientCoverLayerPlate({
         className="pointer-events-none absolute inset-0 h-full w-full object-cover"
         style={{
           opacity: tuning.coverOpacity,
-          filter: `blur(44px) brightness(${tuning.imgBrightness}) saturate(1.42)`,
+          filter: `blur(44px) brightness(${tuning.imgBrightness}) saturate(${tuning.imgSaturate ?? 1.08})`,
           transform: 'scale(1.14) translateZ(0)',
           transition: 'opacity 500ms ease, filter 500ms ease',
         }}
       />
 
-      {/* 层 1：双光团动态氛围光场（随封面快照绑定同步淡入，切歌不跳色、不闪灰） */}
+      {/* 层 1：双光团动态氛围光场（随封面快照绑定同步淡入，高彩度封面自动收束避免过饱和色溢） */}
       <div
         className="pointer-events-none absolute inset-0"
         style={{
+          opacity: tuning.glowOpacity ?? 1,
           background: [
-            `radial-gradient(64% 56% at 50% 34%, rgb(${tuning.primaryGlowRgb} / 0.42), transparent 72%)`,
-            `radial-gradient(54% 50% at 16% 74%, rgb(${tuning.secondaryGlowRgb} / 0.28), transparent 70%)`,
-            `radial-gradient(48% 46% at 86% 24%, rgb(${tuning.primaryGlowRgb} / 0.22), transparent 68%)`,
+            `radial-gradient(64% 56% at 50% 34%, rgb(${tuning.primaryGlowRgb} / 0.36), transparent 72%)`,
+            `radial-gradient(54% 50% at 16% 74%, rgb(${tuning.secondaryGlowRgb} / 0.24), transparent 70%)`,
+            `radial-gradient(48% 46% at 86% 24%, rgb(${tuning.primaryGlowRgb} / 0.18), transparent 68%)`,
           ].join(', '),
+          transition: 'opacity 500ms ease',
         }}
       />
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 
@@ -25,7 +25,7 @@ interface Props {
   onChange: (category: string) => void;
 }
 
-export default function FavoriteCategorySelect({
+function FavoriteCategorySelect({
   value,
   categories,
   songName,
@@ -39,7 +39,7 @@ export default function FavoriteCategorySelect({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
-  const options = getFavoriteCategoryOptions(categories, value);
+  const options = useMemo(() => getFavoriteCategoryOptions(categories, value), [categories, value]);
   const selectedLabel = options.find((option) => option.value === value)?.label ?? '未分类';
 
   useEffect(() => {
@@ -147,3 +147,5 @@ export default function FavoriteCategorySelect({
     </div>
   );
 }
+
+export default memo(FavoriteCategorySelect);

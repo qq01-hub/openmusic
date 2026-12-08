@@ -322,6 +322,38 @@ const pendingTrimQueue = new Map<HTMLImageElement, PendingCoverTrimTask>();
 let listScrollBusyUntil = 0;
 let pendingDrainTimer: number | null = null;
 let pendingDrainIdleId: number | null = null;
+const pausedAmbientAnims = new Set<Animation>();
+let resumeAmbientAnimsTimer: number | null = null;
+
+function pauseAmbientRoomAnimationsForScroll(durationMs: number): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  if (pausedAmbientAnims.size === 0) {
+    const nodes = document.querySelectorAll<HTMLElement>('.om-eq-bar, .om-header-playing-pulse');
+    for (const node of nodes) {
+      if (typeof node.getAnimations !== 'function') continue;
+      for (const anim of node.getAnimations()) {
+        if (anim.playState === 'running') {
+          anim.pause();
+          pausedAmbientAnims.add(anim);
+        }
+      }
+    }
+  }
+  if (resumeAmbientAnimsTimer !== null) {
+    window.clearTimeout(resumeAmbientAnimsTimer);
+  }
+  resumeAmbientAnimsTimer = window.setTimeout(() => {
+    resumeAmbientAnimsTimer = null;
+    for (const anim of pausedAmbientAnims) {
+      try {
+        if (anim.playState === 'paused') anim.play();
+      } catch {
+        // ignore detached animations
+      }
+    }
+    pausedAmbientAnims.clear();
+  }, Math.max(120, durationMs));
+}
 
 function nowMs(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -329,10 +361,11 @@ function nowMs(): number {
 
 /**
  * 标记列表正在滚动：短时间内暂缓非命中缓存的封面离屏像素采样与入场淡入动画，
- * 避免快速滚屏期间 drawImage + getImageData 同步回读拖垮主线程帧率。
+ * 并通过 Web Animations API 零回流暂停少量常驻律动微动画，避免主线程每帧 Style Recalc 拖垮滚屏帧率。
  */
 export function markListScrollActive(durationMs = 180): void {
   listScrollBusyUntil = Math.max(listScrollBusyUntil, nowMs() + durationMs);
+  pauseAmbientRoomAnimationsForScroll(durationMs);
 }
 
 export function isListScrollActive(now = nowMs()): boolean {

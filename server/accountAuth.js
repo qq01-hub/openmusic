@@ -60,7 +60,102 @@ export class AccountAuthError extends Error {
     this.name = 'AccountAuthError';
     this.code = code;
     this.status = status;
+    const retryAfterSec = Number(options?.retryAfterSec);
+    if (Number.isFinite(retryAfterSec) && retryAfterSec > 0) {
+      this.retryAfterSec = Math.ceil(retryAfterSec);
+    }
   }
+}
+
+export function formatEmailCodeRateLimitMessage(retryAfterSec = 0) {
+  const sec = Number.isFinite(Number(retryAfterSec)) ? Math.ceil(Number(retryAfterSec)) : 0;
+  if (sec >= 60) {
+    const minutes = Math.ceil(sec / 60);
+    return `验证码发送过于频繁，请约 ${minutes} 分钟后重试`;
+  }
+  if (sec > 0) {
+    return `验证码发送过于频繁，请 ${sec} 秒后重试`;
+  }
+  return '验证码发送过于频繁，请稍后重试';
+}
+
+/**
+ * 支持只读预检（check）与实际扣减（consume）分离的滑窗配额器：
+ * 避免找回密码 404 未注册或人机校验未通过时误烧实际发信配额，同时返回精确剩余等待秒数。
+ */
+export function createEmailCodeQuotaLimiter({
+  windowMs,
+  max,
+  maxBuckets = 10_000,
+  now = () => Date.now(),
+}) {
+  const buckets = new Map();
+  let lastSweepAt = 0;
+
+  function sweep(currentNow) {
+    if (currentNow - lastSweepAt < windowMs) return;
+    lastSweepAt = currentNow;
+    for (const [bucketKey, value] of buckets) {
+      if (value.resetAt <= currentNow) buckets.delete(bucketKey);
+    }
+  }
+
+  function readActiveBucket(key, currentNow) {
+    const bucket = buckets.get(key);
+    if (!bucket || bucket.resetAt <= currentNow) {
+      if (bucket) buckets.delete(key);
+      return null;
+    }
+    return bucket;
+  }
+
+  function check(key) {
+    const currentNow = now();
+    sweep(currentNow);
+    const bucket = readActiveBucket(key, currentNow);
+    if (!bucket || bucket.count < max) {
+      return { allowed: true, retryAfterSec: 0 };
+    }
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - currentNow) / 1000)),
+    };
+  }
+
+  function consume(key) {
+    const currentNow = now();
+    sweep(currentNow);
+    const bucket = readActiveBucket(key, currentNow);
+    if (!bucket) {
+      if (buckets.size >= maxBuckets) {
+        const oldestKey = buckets.keys().next().value;
+        if (oldestKey !== undefined) buckets.delete(oldestKey);
+      }
+      buckets.set(key, { count: 1, resetAt: currentNow + windowMs });
+      return { allowed: true, retryAfterSec: 0 };
+    }
+    if (bucket.count >= max) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - currentNow) / 1000)),
+      };
+    }
+    bucket.count += 1;
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  return { check, consume };
+}
+
+async function readCooldownRetryAfterSec(store, cooldownKey) {
+  if (typeof store?.ttl !== 'function') return EMAIL_CODE_RESEND_INTERVAL_SEC;
+  try {
+    const remaining = Number(await store.ttl(cooldownKey));
+    if (Number.isFinite(remaining) && remaining > 0) return Math.ceil(remaining);
+  } catch {
+    // 读取冷却剩余秒数失败时回退默认间隔
+  }
+  return EMAIL_CODE_RESEND_INTERVAL_SEC;
 }
 
 export function normalizeEmail(value) {
@@ -426,13 +521,20 @@ export function createAccountAuthService({
     const existing = await store.get(emailIndexKey(email));
     if (existing) throw new AccountAuthError('EMAIL_ALREADY_REGISTERED', '该邮箱已注册，请直接登录', 409);
 
+    const cooldownKey = emailCodeCooldownKey(email);
     const cooldown = await store.set(
-      emailCodeCooldownKey(email),
+      cooldownKey,
       '1',
       { NX: true, EX: EMAIL_CODE_RESEND_INTERVAL_SEC },
     );
     if (cooldown !== 'OK') {
-      throw new AccountAuthError('EMAIL_CODE_RATE_LIMITED', '验证码发送过于频繁，请稍后重试', 429);
+      const retryAfterSec = await readCooldownRetryAfterSec(store, cooldownKey);
+      throw new AccountAuthError(
+        'EMAIL_CODE_RATE_LIMITED',
+        formatEmailCodeRateLimitMessage(retryAfterSec),
+        429,
+        { retryAfterSec },
+      );
     }
 
     const code = createCode();
@@ -497,7 +599,13 @@ export function createAccountAuthService({
     const cooldownKey = emailCodeCooldownKey(email, purpose);
     const cooldown = await store.set(cooldownKey, '1', { NX: true, EX: EMAIL_CODE_RESEND_INTERVAL_SEC });
     if (cooldown !== 'OK') {
-      throw new AccountAuthError('EMAIL_CODE_RATE_LIMITED', '验证码发送过于频繁，请稍后重试', 429);
+      const retryAfterSec = await readCooldownRetryAfterSec(store, cooldownKey);
+      throw new AccountAuthError(
+        'EMAIL_CODE_RATE_LIMITED',
+        formatEmailCodeRateLimitMessage(retryAfterSec),
+        429,
+        { retryAfterSec },
+      );
     }
     const result = { expiresInSec: EMAIL_CODE_TTL_SEC, resendAfterSec: EMAIL_CODE_RESEND_INTERVAL_SEC };
     const codeKey = emailCodeKey(email, purpose);
@@ -632,7 +740,13 @@ export function createAccountAuthService({
     const cooldownKey = emailCodeCooldownKey(email, purpose);
     const cooldown = await store.set(cooldownKey, '1', { NX: true, EX: EMAIL_CODE_RESEND_INTERVAL_SEC });
     if (cooldown !== 'OK') {
-      throw new AccountAuthError('EMAIL_CODE_RATE_LIMITED', '验证码发送过于频繁，请稍后重试', 429);
+      const retryAfterSec = await readCooldownRetryAfterSec(store, cooldownKey);
+      throw new AccountAuthError(
+        'EMAIL_CODE_RATE_LIMITED',
+        formatEmailCodeRateLimitMessage(retryAfterSec),
+        429,
+        { retryAfterSec },
+      );
     }
 
     const codeKey = emailCodeKey(email, purpose);

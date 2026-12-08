@@ -57,6 +57,7 @@ interface Props {
   favoriteCategory?: string;
   favoriteCategories?: string[];
   pureMode: boolean;
+  lazyCover?: boolean;
   onToggleFavorite?: (song: Song) => Promise<{ success: boolean; error?: string }>;
   onSelectFavoriteCategory?: (song: QueueRowSong, category: string) => Promise<void>;
 }
@@ -253,6 +254,7 @@ function QueueRow({
   favoriteCategory = '',
   favoriteCategories = EMPTY_CATEGORIES,
   pureMode,
+  lazyCover = false,
   onToggleFavorite,
   onSelectFavoriteCategory,
 }: Props) {
@@ -418,7 +420,7 @@ function QueueRow({
       <SongCover
         song={song}
         size="tiny"
-        lazy={false}
+        lazy={lazyCover}
         className={`h-11 w-11 flex-shrink-0 rounded-lg bg-netease-card object-cover ring-1 ${
           song.isCurrent
             ? 'ring-white/20 shadow-md shadow-black/40'
@@ -768,6 +770,7 @@ export const areQueueRowPropsEqual = (prev: Props, next: Props) => (
   && prev.song.blendLabel === next.song.blendLabel
   && prev.songKey === next.songKey
   && prev.pureMode === next.pureMode
+  && prev.lazyCover === next.lazyCover
   && sameStringArray(prev.song.likedByIds, next.song.likedByIds)
   && sameStringArray(prev.song.currentLikedByIds, next.song.currentLikedByIds)
   && sameStringArray(prev.song.dislikedByIds, next.song.dislikedByIds)

@@ -31,6 +31,7 @@ import {
 import { KUGOU_EDITION_META, normalizeKugouEdition, type MusicAccountPlatform } from '../lib/musicAccountQr';
 import { resizeCoverUrl } from '../lib/coverUrl';
 import { useScrollJelly } from '../hooks/useScrollJelly';
+import { useProgressiveRenderCount } from '../hooks/useVirtualListWindow';
 import {
   immersiveGlassChip,
   immersiveGlassInput,
@@ -641,6 +642,18 @@ export default function AccountMusicLibraryDrawer({
     onArtistClick(artist);
   }, [onArtistClick, onClose]);
 
+  const tracksResetKey = `${selectedPlaylist?.id || ''}:${safeTrackPage}:${trackPageSize}:${deferredTrackKeyword}`;
+  const progressiveTrackCount = useProgressiveRenderCount(
+    open && selectedPlaylist ? pagedTracks.length : 0,
+    tracksResetKey,
+    20,
+    28,
+  );
+  const visiblePagedTracks = useMemo(
+    () => (progressiveTrackCount >= pagedTracks.length ? pagedTracks : pagedTracks.slice(0, progressiveTrackCount)),
+    [pagedTracks, progressiveTrackCount],
+  );
+
   useScrollJelly(overviewScrollRef, {
     enabled: open && !selectedPlaylist,
     resetKey: `${activePlatform}:${categoryFilter}`,
@@ -649,7 +662,7 @@ export default function AccountMusicLibraryDrawer({
 
   useScrollJelly(tracksScrollRef, {
     enabled: open && Boolean(selectedPlaylist),
-    resetKey: `${selectedPlaylist?.id || ''}:${safeTrackPage}:${trackPageSize}`,
+    resetKey: tracksResetKey,
   });
 
   if (!open) return null;
@@ -688,7 +701,7 @@ export default function AccountMusicLibraryDrawer({
         role="dialog"
         aria-modal="true"
         aria-label="个人歌单与我喜欢"
-        className={`room-modal-panel room-feature-dialog relative z-10 flex min-h-0 h-[min(86vh,760px)] w-full max-w-3xl flex-col overflow-hidden shadow-2xl animate-fade-in ${
+        className={`room-modal-panel om-scroll-dialog room-feature-dialog relative z-10 flex min-h-0 h-[min(86vh,760px)] w-full max-w-3xl flex-col overflow-hidden shadow-2xl animate-fade-in ${
           immersive ? immersiveGlassModal : 'rounded-2xl border border-white/10'
         }`}
         onClick={(event) => event.stopPropagation()}
@@ -1115,7 +1128,7 @@ export default function AccountMusicLibraryDrawer({
                           key={playlist.id}
                           type="button"
                           onClick={() => void openPlaylist(playlist)}
-                          className={`group flex items-center gap-3 rounded-xl p-2.5 text-left transition-colors ${
+                          className={`modal-card-grid-item group flex items-center gap-3 rounded-xl p-2.5 text-left transition-colors ${
                             immersive
                               ? `${immersiveGlassInset} hover:bg-white/[0.08]`
                               : 'border border-white/[0.07] bg-white/[0.03] hover:border-white/18 hover:bg-white/[0.06]'
@@ -1259,7 +1272,7 @@ export default function AccountMusicLibraryDrawer({
                 </div>
               ) : (
                 <div className="space-y-1.5">
-                  {pagedTracks.map((song, idx) => {
+                  {visiblePagedTracks.map((song, idx) => {
                     const key = songKey(song);
                     return (
                       <SongResultRow
@@ -1271,6 +1284,7 @@ export default function AccountMusicLibraryDrawer({
                         played={playedKeys.has(key)}
                         favorited={favoriteKeys.has(key)}
                         glassRow={immersive}
+                        lazyCover={idx >= 16}
                         previewOwner="library"
                         onAdd={onAdd}
                         onRemove={onRemove}

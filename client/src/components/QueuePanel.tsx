@@ -15,10 +15,15 @@ import {
   createVirtualIndexScrollJellyController,
   type VirtualScrollJellyController,
 } from '../lib/scrollJelly';
+import { markListScrollActive } from '../lib/coverBorderTrim';
+import { useProgressiveRenderCount } from '../hooks/useVirtualListWindow';
+import { useScrollJelly } from '../hooks/useScrollJelly';
 
 const VISIBLE_ROWS = 3;
 const LIST_HEIGHT = VISIBLE_ROWS * QUEUE_ROW_HEIGHT + (VISIBLE_ROWS - 1) * QUEUE_ROW_GAP;
-const VIRTUAL_OVERSCAN_COUNT = 2;
+/** 常规队列（<=250 首）采用渐进挂载 + 原生 GPU 滚动，杜绝快速滚屏时 react-window 频繁卸载重建导致的掉帧；超长队列自动切回虚拟列表 */
+const QUEUE_NATIVE_MAX_COUNT = 250;
+const VIRTUAL_OVERSCAN_COUNT = 6;
 const QUEUE_FLOW_ANIM_ID = 'om-queue-flow';
 const QUEUE_HERO_ANIM_ID = 'om-queue-hero-flow';
 const QUEUE_ENTER_FLASH_MS = 700;
@@ -228,6 +233,14 @@ export default memo(function QueuePanel({
   );
 
   const hasWaitingSongs = waitingMatches.length > 0;
+  const useVirtualizedQueue = waitingMatches.length > QUEUE_NATIVE_MAX_COUNT;
+  const queueResetKey = `${roomId || ''}:${trimmedKeyword}`;
+  const nativeVisibleCount = useProgressiveRenderCount(
+    useVirtualizedQueue ? 0 : waitingMatches.length,
+    queueResetKey,
+    20,
+    28,
+  );
   const inlineWaitingHeight = currentMatch
     ? Math.min(2, waitingMatches.length) * QUEUE_ITEM_SIZE - QUEUE_ROW_GAP
     : LIST_HEIGHT;
@@ -244,12 +257,22 @@ export default memo(function QueuePanel({
   }, [searchOpen]);
 
   useEffect(() => {
-    listRef.current?.scrollTo(0);
-    scrollJellyRef.current?.reset();
-  }, [trimmedKeyword, roomId]);
+    if (useVirtualizedQueue) {
+      listRef.current?.scrollTo(0);
+      scrollJellyRef.current?.reset();
+    } else if (scrollRootRef.current) {
+      scrollRootRef.current.scrollTop = 0;
+    }
+  }, [trimmedKeyword, roomId, useVirtualizedQueue]);
+
+  useScrollJelly(scrollRootRef, {
+    enabled: hasWaitingSongs && !useVirtualizedQueue,
+    resetKey: queueResetKey,
+    itemSelector: '[data-queue-row-slot]',
+  });
 
   useEffect(() => {
-    if (!hasWaitingSongs || pureMode) {
+    if (!hasWaitingSongs || pureMode || !useVirtualizedQueue) {
       scrollJellyRef.current?.destroy();
       scrollJellyRef.current = null;
       return;
@@ -269,7 +292,11 @@ export default memo(function QueuePanel({
         scrollJellyRef.current = null;
       }
     };
-  }, [hasWaitingSongs, pureMode]);
+  }, [hasWaitingSongs, pureMode, useVirtualizedQueue]);
+
+  const handleQueueScrollActive = useCallback(() => {
+    markListScrollActive(320);
+  }, []);
 
   const handleItemsRendered = useCallback(
     ({ visibleStartIndex, visibleStopIndex }: { visibleStartIndex: number; visibleStopIndex: number }) => {
@@ -279,7 +306,7 @@ export default memo(function QueuePanel({
   );
 
   useLayoutEffect(() => {
-    if (!fillHeight || !hasRoom || !hasWaitingSongs) return;
+    if (!fillHeight || !hasRoom || !hasWaitingSongs || !useVirtualizedQueue) return;
     const container = listContainerRef.current;
     if (!container) return;
     const h = Math.floor(container.clientHeight);
@@ -290,7 +317,7 @@ export default memo(function QueuePanel({
     });
     ro.observe(container);
     return () => ro.disconnect();
-  }, [fillHeight, hasRoom, hasWaitingSongs, Boolean(currentMatch), searchOpen]);
+  }, [fillHeight, hasRoom, hasWaitingSongs, useVirtualizedQueue, Boolean(currentMatch), searchOpen]);
 
   const handleSearchKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Escape') return;
@@ -784,21 +811,55 @@ export default memo(function QueuePanel({
               style={fillHeight ? undefined : { height: inlineWaitingHeight }}
               onDragOver={handleContainerDragOver}
             >
-              <FixedSizeList
-                className="queue-scroll-viewport"
-                ref={listRef}
-                outerRef={scrollRootRef}
-                height={fillHeight ? virtualListHeight : inlineWaitingHeight}
-                width="100%"
-                itemCount={waitingMatches.length}
-                itemSize={QUEUE_ITEM_SIZE}
-                itemData={rowData}
-                itemKey={(index, data) => data.matches[index]?.song.queueId ?? index}
-                overscanCount={VIRTUAL_OVERSCAN_COUNT}
-                onItemsRendered={handleItemsRendered}
-              >
-                {VirtualQueueRow}
-              </FixedSizeList>
+              {useVirtualizedQueue ? (
+                <FixedSizeList
+                  className="queue-scroll-viewport"
+                  ref={listRef}
+                  outerRef={scrollRootRef}
+                  height={fillHeight ? virtualListHeight : inlineWaitingHeight}
+                  width="100%"
+                  itemCount={waitingMatches.length}
+                  itemSize={QUEUE_ITEM_SIZE}
+                  itemData={rowData}
+                  itemKey={(index, data) => data.matches[index]?.song.queueId ?? index}
+                  overscanCount={VIRTUAL_OVERSCAN_COUNT}
+                  onScroll={handleQueueScrollActive}
+                  onItemsRendered={handleItemsRendered}
+                >
+                  {VirtualQueueRow}
+                </FixedSizeList>
+              ) : (
+                <div
+                  ref={scrollRootRef}
+                  onScroll={handleQueueScrollActive}
+                  className="queue-scroll-viewport h-full overflow-y-auto"
+                >
+                  <div>
+                    {(nativeVisibleCount >= waitingMatches.length
+                      ? waitingMatches
+                      : waitingMatches.slice(0, nativeVisibleCount)
+                    ).map((_, idx) => {
+                      const rowProps = getQueueRowProps(rowData, idx);
+                      if (!rowProps) return null;
+                      return (
+                        <div
+                          key={rowProps.song.queueId ?? idx}
+                          data-queue-row={rowProps.song.queueId}
+                          data-queue-visual-index={idx}
+                        >
+                          <div
+                            data-queue-row-slot
+                            className="om-queue-row-slot"
+                            style={{ height: QUEUE_ITEM_SIZE, paddingBottom: QUEUE_ROW_GAP, paddingInline: 6 }}
+                          >
+                            <QueueRow {...rowProps} lazyCover={idx >= 16} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           ) : fillHeight ? (
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4 text-center">

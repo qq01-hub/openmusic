@@ -185,7 +185,7 @@ const RoomCard = memo(function RoomCard({
     setCoverFailed(false);
   }, [coverUrl]);
 
-  const cardClassName = `group relative w-full text-left rounded-[24px] border overflow-hidden
+  const cardClassName = `group relative w-full text-left rounded-[24px] border overflow-hidden [contain:layout_style]
     ${hardLocked
       ? 'border-white/5 bg-black/40 opacity-60 cursor-not-allowed'
       : 'border-white/10 bg-gradient-to-br from-white/[0.09] to-white/[0.02] shadow-xl shadow-black/40 hover:border-white/25 hover:from-white/[0.14] hover:to-white/[0.04] hover:shadow-2xl hover:shadow-black/70'
@@ -1029,7 +1029,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
       </header>
 
       {/* 滚动内容区 */}
-      <main ref={mainScrollRef} className="relative z-10 flex-1 overflow-y-auto pb-20 custom-scrollbar">
+      <main ref={mainScrollRef} className="relative z-10 flex-1 overflow-y-auto [overflow-anchor:none] pb-20 custom-scrollbar">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-12 sm:pt-16">
           
           {/* 精简居中版 Hero Section */}
@@ -1165,13 +1165,15 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                           className={`w-full h-12 sm:h-14 bg-transparent pl-14 text-white caret-netease-red placeholder:text-white/30 outline-none rounded-full text-[15px] transition-colors focus:bg-white/[0.04] ${nicknameSaved ? 'pr-24' : 'pr-6'}`}
                         />
                         {nicknameSaved && (
-                          <span
-                            role="status"
-                            aria-live="polite"
-                            className="om-saved-badge-in pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-400/14 px-2 py-0.5 text-[11px] font-medium text-emerald-300"
-                          >
-                            <Check className="h-3 w-3" strokeWidth={2.8} />
-                            <span>已保存</span>
+                          <span className="pointer-events-none absolute inset-y-0 right-3.5 flex items-center">
+                            <span
+                              role="status"
+                              aria-live="polite"
+                              className="om-saved-badge-in inline-flex items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-400/14 px-2 py-0.5 text-[11px] font-medium text-emerald-300"
+                            >
+                              <Check className="h-3 w-3" strokeWidth={2.8} />
+                              <span>已保存</span>
+                            </span>
                           </span>
                         )}
                       </div>

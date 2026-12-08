@@ -334,6 +334,8 @@ import {
   revokeAccountSession,
   publicAccount,
   AccountAuthError,
+  createEmailCodeQuotaLimiter,
+  formatEmailCodeRateLimitMessage,
   normalizeEmail,
   verifyPassword,
 } from './accountAuth.js';
@@ -877,8 +879,9 @@ const limitOwnerDestroyRoom = createRateLimiter({ windowMs: 60_000, max: 3 });
 const limitErrorReport = createRateLimiter({ windowMs: 10 * 60_000, max: 5 });
 const limitSessionBootstrap = createRateLimiter({ windowMs: 60_000, max: 90 });
 const limitNewSessionBootstrap = createRateLimiter({ windowMs: 60_000, max: 45 });
-const limitAccountEmailCodeIp = createRateLimiter({ windowMs: 10 * 60_000, max: 5 });
-const limitAccountEmailCodeEmail = createRateLimiter({ windowMs: 10 * 60_000, max: 3 });
+const limitAccountEmailCodeIp = createEmailCodeQuotaLimiter({ windowMs: 10 * 60_000, max: 12 });
+const limitAccountEmailCodeEmail = createEmailCodeQuotaLimiter({ windowMs: 10 * 60_000, max: 3 });
+const limitPasswordResetProbe = createEmailCodeQuotaLimiter({ windowMs: 10 * 60_000, max: 6 });
 const limitAccountLogin = createRateLimiter({ windowMs: 60_000, max: 10 });
 const limitAccountDeletion = createRateLimiter({ windowMs: 60_000, max: 5 });
 const limitAccountLoginEmail = createRateLimiter({ windowMs: 15 * 60_000, max: 12 });
@@ -3496,7 +3499,12 @@ function sendAccountAuthError(res, error) {
   }
   if (error instanceof RiskControlError) return res.status(error.status).json({ error: error.message, code: error.code });
   if (error instanceof AccountAuthError) {
-    return res.status(error.status).json({ error: error.message, code: error.code });
+    if (error.retryAfterSec) res.setHeader('Retry-After', String(error.retryAfterSec));
+    return res.status(error.status).json({
+      error: error.message,
+      code: error.code,
+      ...(error.retryAfterSec ? { retryAfterSec: error.retryAfterSec } : {}),
+    });
   }
   console.error('账户认证请求失败:', error?.message || error);
   return res.status(500).json({ error: '账户服务暂不可用，请稍后重试', code: 'ACCOUNT_SERVICE_ERROR' });
@@ -3814,22 +3822,40 @@ async function verifyAccountChallenge(req, res) {
   }
 }
 
+function sendEmailCodeRateLimitError(res, retryAfterSec = 0) {
+  const sec = Number.isFinite(Number(retryAfterSec)) && Number(retryAfterSec) > 0
+    ? Math.ceil(Number(retryAfterSec))
+    : 0;
+  if (sec > 0) res.setHeader('Retry-After', String(sec));
+  return res.status(429).json({
+    error: formatEmailCodeRateLimitMessage(sec),
+    code: 'EMAIL_CODE_RATE_LIMITED',
+    ...(sec > 0 ? { retryAfterSec: sec } : {}),
+  });
+}
+
 app.post('/api/auth/email/code', async (req, res) => {
   const ip = getRequestIp(req);
   const ipBucket = getIpRateBucket(ip);
   const email = normalizeEmail(req.body?.email);
-  if (!limitAccountEmailCodeIp(`account-email-code:${ipBucket}`)) {
+  const ipQuota = limitAccountEmailCodeIp.consume(`account-email-code:ip:${ipBucket}`);
+  if (!ipQuota.allowed) {
     recordAccountAuthMetric('email_code', 'rate_limited');
-    return res.status(429).json({ error: '验证码发送过于频繁，请稍后重试', code: 'EMAIL_CODE_RATE_LIMITED' });
+    return sendEmailCodeRateLimitError(res, ipQuota.retryAfterSec);
   }
-  if (email && !limitAccountEmailCodeEmail(`account-email-code:${email}`)) {
-    recordAccountAuthMetric('email_code', 'rate_limited');
-    return res.status(429).json({ error: '验证码发送过于频繁，请稍后重试', code: 'EMAIL_CODE_RATE_LIMITED' });
+  const emailQuotaKey = email ? `account-email-code:register:${email}` : '';
+  if (emailQuotaKey) {
+    const emailQuota = limitAccountEmailCodeEmail.check(emailQuotaKey);
+    if (!emailQuota.allowed) {
+      recordAccountAuthMetric('email_code', 'rate_limited');
+      return sendEmailCodeRateLimitError(res, emailQuota.retryAfterSec);
+    }
   }
 
   try {
     if (!await verifyAccountChallenge(req, res)) return;
     const result = await requestEmailRegistrationCode({ email: req.body?.email });
+    if (emailQuotaKey) limitAccountEmailCodeEmail.consume(emailQuotaKey);
     appendAdminAudit('account_email_code_request', {
       outcome: 'accepted',
       emailHash: email ? createHash('sha256').update(email).digest('hex').slice(0, 16) : '',
@@ -3843,9 +3869,10 @@ app.post('/api/auth/email/code', async (req, res) => {
       emailHash: email ? createHash('sha256').update(email).digest('hex').slice(0, 16) : '',
     }, ip);
     recordAccountAuthMetric('email_code', outcome);
-    // 已注册账户不发送验证码，但返回与正常受理相同的结构，避免泄露邮箱状态。
+    // 已注册账户不发送验证码，但保持一致配额计数与受理响应结构，避免泄露邮箱状态。
     if (error instanceof AccountAuthError && error.code === 'EMAIL_ALREADY_REGISTERED') {
-      return res.json({ ok: true, expiresInSec: 10 * 60, resendAfterSec: 60 });
+      if (emailQuotaKey) limitAccountEmailCodeEmail.consume(emailQuotaKey);
+      return res.json({ ok: true, expiresInSec: EMAIL_CODE_TTL_SEC, resendAfterSec: EMAIL_CODE_RESEND_INTERVAL_SEC });
     }
     return sendAccountAuthError(res, error);
   }
@@ -3883,14 +3910,30 @@ app.post('/api/auth/email/password-reset/code', async (req, res) => {
   const ip = getRequestIp(req);
   const ipBucket = getIpRateBucket(ip);
   const email = normalizeEmail(req.body?.email);
-  if (!limitAccountEmailCodeIp(`account-email-code:${ipBucket}`)
-    || (email && !limitAccountEmailCodeEmail(`account-email-code:${email}`))) {
+  const ipQuota = limitAccountEmailCodeIp.consume(`account-email-code:ip:${ipBucket}`);
+  if (!ipQuota.allowed) {
     recordAccountAuthMetric('password_reset_code', 'rate_limited');
-    return res.status(429).json({ error: '验证码发送过于频繁，请稍后重试', code: 'EMAIL_CODE_RATE_LIMITED' });
+    return sendEmailCodeRateLimitError(res, ipQuota.retryAfterSec);
+  }
+  if (email) {
+    const probeQuota = limitPasswordResetProbe.consume(`account-email-code:reset-probe:${ipBucket}:${email}`);
+    if (!probeQuota.allowed) {
+      recordAccountAuthMetric('password_reset_code', 'rate_limited');
+      return sendEmailCodeRateLimitError(res, probeQuota.retryAfterSec);
+    }
+  }
+  const emailQuotaKey = email ? `account-email-code:password-reset:${email}` : '';
+  if (emailQuotaKey) {
+    const emailQuota = limitAccountEmailCodeEmail.check(emailQuotaKey);
+    if (!emailQuota.allowed) {
+      recordAccountAuthMetric('password_reset_code', 'rate_limited');
+      return sendEmailCodeRateLimitError(res, emailQuota.retryAfterSec);
+    }
   }
   try {
     if (!await verifyAccountChallenge(req, res)) return;
     const result = await requestPasswordResetCode({ email: req.body?.email });
+    if (emailQuotaKey) limitAccountEmailCodeEmail.consume(emailQuotaKey);
     appendAdminAudit('account_password_reset_code_request', {
       outcome: result.deliveryOutcome,
       ...(result.deliveryReason ? { reason: result.deliveryReason } : {}),
@@ -3994,13 +4037,22 @@ app.post('/api/auth/email/bind/code', async (req, res) => {
   try {
     const account = await requireAccountSession(req, res);
     if (!account) return;
-    if (!limitAccountEmailCodeIp(`account-email-code:${ipBucket}`)
-      || (email && !limitAccountEmailCodeEmail(`account-email-code:${email}`))) {
+    const ipQuota = limitAccountEmailCodeIp.consume(`account-email-code:ip:${ipBucket}`);
+    if (!ipQuota.allowed) {
       recordAccountAuthMetric('email_bind_code', 'rate_limited');
-      return res.status(429).json({ error: '验证码发送过于频繁，请稍后重试', code: 'EMAIL_CODE_RATE_LIMITED' });
+      return sendEmailCodeRateLimitError(res, ipQuota.retryAfterSec);
+    }
+    const emailQuotaKey = email ? `account-email-code:bind:${email}` : '';
+    if (emailQuotaKey) {
+      const emailQuota = limitAccountEmailCodeEmail.check(emailQuotaKey);
+      if (!emailQuota.allowed) {
+        recordAccountAuthMetric('email_bind_code', 'rate_limited');
+        return sendEmailCodeRateLimitError(res, emailQuota.retryAfterSec);
+      }
     }
     if (!await verifyAccountChallenge(req, res)) return;
     const result = await requestEmailBindCode(account.id, { email: req.body?.email });
+    if (emailQuotaKey) limitAccountEmailCodeEmail.consume(emailQuotaKey);
     appendAdminAudit('account_email_bind_code_request', {
       outcome: 'accepted',
       accountId: account.id,

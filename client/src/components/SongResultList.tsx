@@ -170,7 +170,7 @@ function SongResultList({
               {pagination?.loading ? '正在加载歌曲' : '本页暂无可显示的歌曲，可尝试翻页'}
             </p>
           )}
-          {visiblePageResults.map((song) => {
+          {visiblePageResults.map((song, idx) => {
             const key = songKey(song);
             return (
               <SongResultRow
@@ -182,6 +182,7 @@ function SongResultList({
                 played={playedKeys.has(key)}
                 favorited={favoriteIds.has(key)}
                 glassRow={immersiveGlass}
+                lazyCover={startIndex + idx >= 16}
                 onAdd={handleRowAdd}
                 onRemove={onRemove}
                 cancelDisabledReason={queueKeys.has(key) && !cancelableKeys.has(key)

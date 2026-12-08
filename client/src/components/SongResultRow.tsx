@@ -21,6 +21,7 @@ interface Props {
   played: boolean;
   favorited: boolean;
   glassRow?: boolean;
+  lazyCover?: boolean;
   previewOwner?: SongPreviewOwner;
   onAdd: (song: SearchResult) => void;
   onRemove?: (song: SearchResult) => void;
@@ -48,6 +49,7 @@ function SongResultRow({
   played,
   favorited,
   glassRow = false,
+  lazyCover = false,
   previewOwner = 'search',
   onAdd,
   onRemove,
@@ -139,7 +141,7 @@ function SongResultRow({
       <div className={`relative flex-shrink-0 ${hasFavoriteCategory ? 'h-10 w-10 sm:h-11 sm:w-11' : 'h-11 w-11'}`}>
         <SongCover
           song={song}
-          lazy={false}
+          lazy={lazyCover}
           className={`${hasFavoriteCategory ? 'h-10 w-10 sm:h-11 sm:w-11' : 'h-11 w-11'} rounded-lg bg-white/[0.06] object-cover ring-1 ${previewPlaying ? 'ring-netease-red/60' : 'ring-white/[0.08]'}`}
         />
         {previewPlaying && (
@@ -349,6 +351,7 @@ export default memo(SongResultRow, (prev, next) => {
     && prev.played === next.played
     && prev.favorited === next.favorited
     && prev.glassRow === next.glassRow
+    && prev.lazyCover === next.lazyCover
     && prev.previewOwner === next.previewOwner
     && prev.onAdd === next.onAdd
     && prev.onAddNext === next.onAddNext

@@ -32,7 +32,10 @@ export default function HumanVerification({ siteKey, onToken, action = 'account_
   useEffect(() => {
     let stopped = false;
     let verified = false;
+    let interactiveActive = false;
     let watchdog: number | undefined;
+    let watchdogStartedAt = 0;
+    let remainingWaitMs = CHALLENGE_WAIT_MS;
     let widget: string | undefined;
     let api: TurnstileApi | undefined;
     let resizeObserver: ResizeObserver | undefined;
@@ -42,14 +45,33 @@ export default function HumanVerification({ siteKey, onToken, action = 'account_
     setRetrying(attempt.automatic);
     onToken('');
 
+    const clearWatchdog = () => {
+      window.clearTimeout(watchdog);
+      watchdog = undefined;
+    };
     const removeWidget = () => {
       if (widget === undefined) return;
       api?.remove(widget);
       widget = undefined;
     };
+    const pauseWatchdogForBackground = () => {
+      if (watchdog === undefined) return;
+      const elapsed = Math.max(0, Date.now() - watchdogStartedAt);
+      remainingWaitMs = Math.max(10_000, remainingWaitMs - elapsed);
+      clearWatchdog();
+    };
+    const onVisibilityChange = () => {
+      if (stopped || verified) return;
+      if (document.hidden) {
+        pauseWatchdogForBackground();
+      } else if (!interactiveActive && widget !== undefined && watchdog === undefined) {
+        scheduleWatchdog(remainingWaitMs);
+      }
+    };
     const stop = () => {
       stopped = true;
-      window.clearTimeout(watchdog);
+      clearWatchdog();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       resizeObserver?.disconnect();
       removeWidget();
     };
@@ -70,11 +92,19 @@ export default function HumanVerification({ siteKey, onToken, action = 'account_
       stop();
       setAttempt(previous => ({ revision: previous.revision + 1, automatic: true }));
     };
-    const watchForResponse = () => {
-      window.clearTimeout(watchdog);
-      if (stopped || verified) return;
-      watchdog = window.setTimeout(() => retryTransientFailure(CHALLENGE_STALLED_MESSAGE), CHALLENGE_WAIT_MS);
+    const scheduleWatchdog = (waitMs = CHALLENGE_WAIT_MS) => {
+      clearWatchdog();
+      if (stopped || verified || interactiveActive) return;
+      remainingWaitMs = Math.max(10_000, waitMs);
+      if (document.hidden) return;
+      watchdogStartedAt = Date.now();
+      watchdog = window.setTimeout(() => retryTransientFailure(CHALLENGE_STALLED_MESSAGE), remainingWaitMs);
     };
+    const watchForResponse = () => {
+      interactiveActive = false;
+      scheduleWatchdog(CHALLENGE_WAIT_MS);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     void loadTurnstile().then(value => {
       if (stopped || !container.current) return;
       api = value;
@@ -87,11 +117,14 @@ export default function HumanVerification({ siteKey, onToken, action = 'account_
         callback: (token: string) => {
           if (stopped) return;
           verified = true;
-          window.clearTimeout(watchdog);
+          clearWatchdog();
           setRetrying(false);
           onToken(token);
         },
-        'before-interactive-callback': () => window.clearTimeout(watchdog),
+        'before-interactive-callback': () => {
+          interactiveActive = true;
+          clearWatchdog();
+        },
         'after-interactive-callback': watchForResponse,
         'expired-callback': () => fail('校验已过期，请重新验证'),
         'timeout-callback': () => fail('校验超时，请重新验证'),
