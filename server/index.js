@@ -2,6 +2,24 @@ import { DeviceProofError, loginDeviceKey, normalizeDeviceKey } from './devicePr
 import { buildDeviceMismatchAuditDetail } from './deviceMismatch.js';
 import { verifyAccountDeviceRequest, bindAccountDeviceKey } from './accountAuth.js';
 import { createOAuthFailureReporter, oauthFailureDetails } from './oauthProvider.js';
+import {
+  OAUTH_CLIENT_SCHEME,
+  buildClientOAuthCallbackUrl,
+  consumeClientOAuthHandoff,
+  consumeClientOAuthState,
+  isNativeOAuthClient,
+  isValidOpaqueOAuthToken,
+  issueClientOAuthHandoff,
+  normalizeOAuthClientType,
+  renderClientOAuthHandoffPage,
+  saveClientOAuthState,
+} from './clientOAuthHandoff.js';
+import {
+  clearUnfinishedSongsForOwner,
+  getUnfinishedSongsForOwner,
+  migrateUnfinishedSongsForOwner,
+  summarizeUnfinishedSongs,
+} from './roomUnfinishedSongs.js';
 import { createRiskChallengeBus } from './riskChallengeBus.js';
 import { createRedisMaintenance } from './redisMaintenance.js';
 import { evalRedisScript } from './redisScripts.js';
@@ -177,6 +195,8 @@ import {
   getRoomInternal,
   adminDestroyRoom,
   assertOwnerCanDestroyRoom,
+  clearRoomUnfinishedSongsPrompt,
+  appendRoomSystemMessage,
   buildPlaybackState,
   buildQueueSnapshot,
   setSharedPlaybackMedia,
@@ -3209,17 +3229,258 @@ async function issueAccountOAuthState(req, res, provider, signState, payload) {
   const store = getRedisClient();
   if (!isRedisEnabled() || !store) throw new AccountAuthError('REDIS_UNAVAILABLE', '账户登录存储暂不可用，请稍后重试', 503);
   const token = randomBytes(32).toString('base64url');
+  const client = normalizeOAuthClientType(payload.client);
+  const nativeClient = isNativeOAuthClient(client);
   const deviceKey = payload.purpose === 'account-login'
     ? (req.headers?.['x-openmusic-device'] !== undefined ? loginDeviceKey(req) : readLoginDeviceCookie(req)) : undefined;
-  const state = signState({ ...payload, ...(deviceKey ? { deviceKey } : {}), nonce: randomBytes(24).toString('base64url') });
+  const statePayload = { ...payload };
+  if (nativeClient) statePayload.client = client;
+  else delete statePayload.client;
+  const state = signState({ ...statePayload, ...(deviceKey ? { deviceKey } : {}), nonce: randomBytes(24).toString('base64url') });
   try {
-    const saved = await store.set(accountOAuthChallengeKey(provider, token), createHash('sha256').update(state).digest('hex'), { NX: true, EX: 600 });
-    if (saved !== 'OK') throw new Error('challenge not saved');
+    if (nativeClient) {
+      await saveClientOAuthState(store, {
+        provider,
+        state,
+        challengeToken: token,
+        client,
+        purpose: payload.purpose,
+        returnPath: payload.returnPath,
+      });
+    } else {
+      const saved = await store.set(accountOAuthChallengeKey(provider, token), createHash('sha256').update(state).digest('hex'), { NX: true, EX: 600 });
+      if (saved !== 'OK') throw new Error('challenge not saved');
+    }
   } catch {
     throw new AccountAuthError('REDIS_UNAVAILABLE', '账户登录存储暂不可用，请稍后重试', 503);
   }
   setAccountOAuthCookie(res, provider, token);
   return state;
+}
+
+function sendClientOAuthHandoffResponse(res, { provider, client, deepLinkUrl, outcome = 'ok' }) {
+  const { html, csp } = renderClientOAuthHandoffPage({ provider, client, deepLinkUrl, outcome });
+  res.setHeader('Cache-Control', 'no-store, no-cache, private, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.setHeader('Content-Security-Policy', csp);
+  return res.status(200).type('html').send(html);
+}
+
+async function completeClientOAuthCallback({
+  res,
+  provider,
+  state,
+  clientState,
+  returnPath,
+  outcome = 'ok',
+  reason = '',
+  profile = null,
+}) {
+  const store = getRedisClient();
+  if (!isRedisEnabled() || !store) {
+    throw new AccountAuthError('REDIS_UNAVAILABLE', '账户登录存储暂不可用，请稍后重试', 503);
+  }
+  const ticket = await issueClientOAuthHandoff(store, {
+    provider,
+    challengeHash: clientState.challengeHash,
+    client: state.client,
+    purpose: state.purpose,
+    returnPath,
+    outcome,
+    reason,
+    profile,
+    accountId: state.accountId || '',
+    userId: state.userId || '',
+    roomId: state.roomId || '',
+    deviceKey: state.deviceKey || null,
+  });
+  const deepLinkUrl = buildClientOAuthCallbackUrl({
+    provider,
+    ticket,
+    purpose: state.purpose,
+  });
+  return sendClientOAuthHandoffResponse(res, {
+    provider,
+    client: state.client,
+    deepLinkUrl,
+    outcome,
+  });
+}
+
+function sameNormalizedDeviceKey(a, b) {
+  if (!a || !b) return false;
+  return a.kty === b.kty && a.crv === b.crv && a.x === b.x && a.y === b.y;
+}
+
+async function handleClientOAuthExchange(req, res, provider) {
+  const isGithub = provider === 'github';
+  const configured = isGithub ? isGithubConfigured() : isLinuxdoConfigured();
+  if (!configured) {
+    return res.status(400).json({ error: `${isGithub ? 'GitHub' : 'Linux.do'} 登录未配置`, code: 'OAUTH_NOT_CONFIGURED' });
+  }
+  const allowed = isGithub
+    ? limitGithubAuth(`github-client-exchange:${getRequestIpBucket(req)}`)
+    : limitLinuxdoAuth(`linuxdo-client-exchange:${getRequestIpBucket(req)}`);
+  if (!allowed) {
+    return res.status(429).json({ error: '请求过于频繁，请稍后再试', code: 'RATE_LIMITED' });
+  }
+  const store = getRedisClient();
+  if (!isRedisEnabled() || !store) {
+    return sendAccountAuthError(res, new AccountAuthError('REDIS_UNAVAILABLE', '账户登录存储暂不可用，请稍后重试', 503));
+  }
+  const ticket = typeof req.body?.ticket === 'string' ? req.body.ticket.trim() : '';
+  const challengeToken = parseCookieHeader(req.headers?.cookie || '')[accountOAuthCookieName(provider)] || '';
+  if (!isValidOpaqueOAuthToken(ticket) || !isValidOpaqueOAuthToken(challengeToken)) {
+    return res.status(400).json({ error: '授权已过期或会话已变化，请重新登录', code: 'OAUTH_HANDOFF_EXPIRED' });
+  }
+
+  let consumed;
+  try {
+    consumed = await consumeClientOAuthHandoff(store, { provider, ticket, challengeToken });
+  } catch {
+    return sendAccountAuthError(res, new AccountAuthError('REDIS_UNAVAILABLE', '账户登录存储暂不可用，请稍后重试', 503));
+  }
+  if (consumed.status !== 'ok' || !consumed.handoff) {
+    return res.status(400).json({ error: '授权已过期或会话已变化，请重新登录', code: 'OAUTH_HANDOFF_EXPIRED' });
+  }
+
+  const handoff = consumed.handoff;
+  setAccountOAuthCookie(res, provider, '');
+  const returnPath = isGithub ? sanitizeGithubReturnPath(handoff.returnPath) : sanitizeReturnPath(handoff.returnPath);
+
+  if (handoff.outcome !== 'ok' || !handoff.profile?.id) {
+    const reason = handoff.reason || 'error';
+    const result = handoff.purpose === 'account-login' || handoff.purpose === 'account-bind'
+      ? `${provider}_${reason}`
+      : reason;
+    return res.status(400).json({
+      ok: false,
+      purpose: handoff.purpose,
+      result,
+      returnPath,
+      error: `${isGithub ? 'GitHub' : 'Linux.do'} 登录失败，请稍后重试`,
+      code: 'OAUTH_FAILED',
+    });
+  }
+
+  const profile = handoff.profile;
+  if (handoff.purpose === 'account-login' || handoff.purpose === 'account-bind') {
+    try {
+      let account;
+      let sessionToken = null;
+      if (handoff.purpose === 'account-bind') {
+        const current = await requireAccountSession(req, res);
+        if (!current) return;
+        await verifyAccountDeviceRequest(resolveAccountSessionToken(req), req, { ip: getRequestIp(req) });
+        if (current.id !== handoff.accountId) {
+          return res.status(409).json({
+            ok: false,
+            purpose: handoff.purpose,
+            result: `${provider}_expired`,
+            returnPath,
+            error: '账户会话已变化，请重新绑定',
+            code: 'ACCOUNT_SESSION_CHANGED',
+          });
+        }
+        account = await bindExternalIdentity(current.id, {
+          provider,
+          subject: profile.id,
+          profile,
+        });
+      } else {
+        const exchangeDeviceKey = req.headers?.['x-openmusic-device'] !== undefined
+          ? loginDeviceKey(req)
+          : readLoginDeviceCookie(req);
+        const startDeviceKey = handoff.deviceKey ? normalizeDeviceKey(handoff.deviceKey) : undefined;
+        if (startDeviceKey && (!exchangeDeviceKey || !sameNormalizedDeviceKey(startDeviceKey, exchangeDeviceKey))) {
+          throw new DeviceProofError();
+        }
+        const result = await loginOrRegisterExternalIdentity({
+          provider,
+          subject: profile.id,
+          profile,
+        });
+        account = result.account;
+        req.oauthDeviceKey = exchangeDeviceKey || startDeviceKey;
+        sessionToken = await createTrackedAccountSession(req, account, provider, result.created);
+        await syncAccountRoomIdentity(req, res, account);
+        await replaceAccountSession(req, res, sessionToken);
+      }
+      recordAccountAuthMetric(handoff.purpose.replace('account-', `${provider}_`), 'success');
+      return res.json({
+        ok: true,
+        purpose: handoff.purpose,
+        result: handoff.purpose === 'account-bind' ? `${provider}_bound` : `${provider}_logged_in`,
+        returnPath,
+        account: publicAccount(account),
+        ...(sessionToken ? { session: accountSessionMetadata(sessionToken) } : {}),
+      });
+    } catch (error) {
+      reportOAuthFailure(provider, oauthFailureDetails(error, 'account_session'));
+      if (error instanceof DeviceProofError) {
+        return sendAccountAuthError(res, error);
+      }
+      const conflict = error instanceof AccountAuthError && ['IDENTITY_ALREADY_BOUND', 'PROVIDER_ALREADY_BOUND'].includes(error.code);
+      recordAccountAuthMetric(handoff.purpose.replace('account-', `${provider}_`), error instanceof AccountAuthError ? error.code : 'error');
+      return res.status(conflict ? 409 : (error instanceof AccountAuthError ? error.status : 500)).json({
+        ok: false,
+        purpose: handoff.purpose,
+        result: conflict ? `${provider}_conflict` : `${provider}_error`,
+        returnPath,
+        error: conflict
+          ? `这个 ${isGithub ? 'GitHub' : 'Linux.do'} 身份已被其他账户绑定`
+          : (error instanceof AccountAuthError ? error.message : `${isGithub ? 'GitHub' : 'Linux.do'} 登录失败，请稍后重试`),
+        code: error instanceof AccountAuthError ? error.code : 'OAUTH_FAILED',
+      });
+    }
+  }
+
+  if (handoff.purpose === 'bind') {
+    const identity = resolveIdentityFromRequest(req);
+    if (!identity?.userId || identity.userId !== handoff.userId) {
+      return res.status(409).json({ ok: false, purpose: 'bind', result: 'expired', returnPath, error: '登录已过期或身份已变化，请重试' });
+    }
+    const room = getRoomInternal(handoff.roomId);
+    if (!room || room.creatorId !== identity.userId) {
+      return res.status(403).json({ ok: false, purpose: 'bind', result: 'denied', returnPath, error: '只有房主本人可以绑定该账号' });
+    }
+    try {
+      if (isGithub) await bindGithubToUser(profile.id, identity.userId, profile, handoff.roomId);
+      else await bindLinuxdoToUser(profile.id, identity.userId, profile, handoff.roomId);
+      if (getRoomInternal(handoff.roomId)?.creatorId !== identity.userId) {
+        if (isGithub) await unbindGithubForUser(identity.userId, handoff.roomId);
+        else await unbindLinuxdoForUser(identity.userId, handoff.roomId);
+        return res.status(403).json({ ok: false, purpose: 'bind', result: 'denied', returnPath, error: '该身份不能绑定此房间' });
+      }
+    } catch (err) {
+      console.error(`${isGithub ? 'GitHub' : 'Linux.do'} 绑定写入失败:`, err?.message || err);
+      return res.status(500).json({ ok: false, purpose: 'bind', result: 'error', returnPath, error: '绑定保存失败，请稍后重试' });
+    }
+    return res.json({ ok: true, purpose: 'bind', result: 'bound', returnPath });
+  }
+
+  const boundUserId = isGithub
+    ? await getUserIdForGithub(profile.id, handoff.roomId)
+    : await getUserIdForLinuxdo(profile.id, handoff.roomId);
+  if (!boundUserId) {
+    return res.status(404).json({ ok: false, purpose: 'recover', result: 'notfound', returnPath, error: '该账号还没有绑定过任何身份' });
+  }
+  const cookieDeviceId = resolveDeviceIdFromCookieHeader(req.headers?.cookie || '');
+  const deviceId = cookieDeviceId || createServerClientId();
+  const recovery = recoverRoomOwner(handoff.roomId, boundUserId, deviceId);
+  if (recovery.error) {
+    const reason = recovery.error === '房间不存在' ? 'room-notfound' : 'denied';
+    return res.status(reason === 'room-notfound' ? 404 : 403).json({ ok: false, purpose: 'recover', result: reason, returnPath, error: recovery.error });
+  }
+  const now = Math.floor(Date.now() / 1000);
+  await linkDeviceToUser(deviceId, boundUserId);
+  setIdentityCookieHeaders(res, boundUserId, signClientId(boundUserId, now), deviceId);
+  broadcastRoomUpdate(handoff.roomId, { immediate: true });
+  if (recovery.systemMessage) emitSystemChat(handoff.roomId, recovery.systemMessage);
+  return res.json({ ok: true, purpose: 'recover', result: 'recovered', returnPath });
 }
 
 async function consumeAccountOAuthState(req, res, provider, state) {
@@ -3358,6 +3619,7 @@ async function syncAccountRoomIdentity(req, res, account) {
     && (currentIdentity.userId === roomUserId || migrateGuest)) {
     await accountMusic.migrateAnonymous(account.id, currentIdentity.userId);
     await favoriteSyncPrefs.migratePrefs(currentIdentity.userId, roomUserId);
+    await migrateUnfinishedSongsForOwner(currentIdentity.userId, account.id).catch(() => {});
   }
   if (roomMigration.claimedRoomIds.length > 0) {
     await Promise.all(roomMigration.claimedRoomIds.map((roomId) => addRoomToAccountIndex(account.id, roomId)));
@@ -4421,11 +4683,13 @@ app.get('/api/auth/linuxdo/start', async (req, res) => {
     ? requestedPurpose
     : 'bind';
   const returnPath = sanitizeReturnPath(req.query?.returnPath);
+  const client = normalizeOAuthClientType(req.query?.client);
+  const wantsJson = isNativeOAuthClient(client) || req.query?.responseMode === 'json' || req.headers['x-openmusic-device'] !== undefined;
 
   if (purpose === 'account-login') {
     try {
-      const state = await issueAccountOAuthState(req, res, 'linuxdo', signLinuxdoState, { purpose, returnPath });
-      if (req.headers['x-openmusic-device'] !== undefined) return res.json({ url: buildLinuxdoAuthorizeUrl(state) });
+      const state = await issueAccountOAuthState(req, res, 'linuxdo', signLinuxdoState, { purpose, returnPath, client });
+      if (wantsJson) return res.json({ url: buildLinuxdoAuthorizeUrl(state) });
       return res.redirect(buildLinuxdoAuthorizeUrl(state));
     } catch (error) {
       return sendAccountAuthError(res, error);
@@ -4437,8 +4701,8 @@ app.get('/api/auth/linuxdo/start', async (req, res) => {
       const account = await requireAccountSession(req, res);
       if (!account) return;
       await verifyAccountDeviceRequest(resolveAccountSessionToken(req), req, { ip: getRequestIp(req) });
-      const state = await issueAccountOAuthState(req, res, 'linuxdo', signLinuxdoState, { purpose, accountId: account.id, returnPath });
-      if (req.headers['x-openmusic-device'] === undefined) return res.redirect(buildLinuxdoAuthorizeUrl(state));
+      const state = await issueAccountOAuthState(req, res, 'linuxdo', signLinuxdoState, { purpose, accountId: account.id, returnPath, client });
+      if (!wantsJson) return res.redirect(buildLinuxdoAuthorizeUrl(state));
       return res.json({ url: buildLinuxdoAuthorizeUrl(state) });
     } catch (error) {
       return sendAccountAuthError(res, error);
@@ -4454,7 +4718,8 @@ app.get('/api/auth/linuxdo/start', async (req, res) => {
       return res.status(403).json({ error: '只有房主本人可以绑定 Linux.do 账号' });
     }
     try {
-      const state = await issueAccountOAuthState(req, res, 'linuxdo', signLinuxdoState, { purpose: 'bind', userId: identity.userId, roomId, returnPath });
+      const state = await issueAccountOAuthState(req, res, 'linuxdo', signLinuxdoState, { purpose: 'bind', userId: identity.userId, roomId, returnPath, client });
+      if (wantsJson) return res.json({ url: buildLinuxdoAuthorizeUrl(state) });
       return res.redirect(buildLinuxdoAuthorizeUrl(state));
     } catch (error) {
       return sendAccountAuthError(res, error);
@@ -4465,7 +4730,8 @@ app.get('/api/auth/linuxdo/start', async (req, res) => {
   const roomId = String(req.query?.roomId || '').trim().toUpperCase();
   if (!roomId) return res.status(400).json({ error: '房间号不能为空' });
   try {
-    const state = await issueAccountOAuthState(req, res, 'linuxdo', signLinuxdoState, { purpose: 'recover', roomId, returnPath });
+    const state = await issueAccountOAuthState(req, res, 'linuxdo', signLinuxdoState, { purpose: 'recover', roomId, returnPath, client });
+    if (wantsJson) return res.json({ url: buildLinuxdoAuthorizeUrl(state) });
     return res.redirect(buildLinuxdoAuthorizeUrl(state));
   } catch (error) {
     return sendAccountAuthError(res, error);
@@ -4485,12 +4751,31 @@ app.get('/api/auth/linuxdo/callback', async (req, res) => {
   const state = verifyLinuxdoState(req.query?.state);
   if (!state) { reportOAuthFailure('linuxdo', { stage: 'state_signature', code: 'INVALID_OR_EXPIRED_STATE' }); return fail('/', 'error'); }
   const returnPath = sanitizeReturnPath(state.returnPath);
+  const isClientOAuth = isNativeOAuthClient(state.client)
+    && ['account-login', 'account-bind', 'bind', 'recover'].includes(state.purpose);
   const failForPurpose = (reason) => state.purpose === 'account-login' || state.purpose === 'account-bind'
     ? res.redirect(appendAccountAuthResult(returnPath, `linuxdo_${reason}`))
     : fail(returnPath, reason);
 
+  let clientState = null;
   try {
-    if (!await consumeAccountOAuthState(req, res, 'linuxdo', req.query?.state)) { reportOAuthFailure('linuxdo', { stage: 'state_binding', code: 'MISSING_OR_USED_CHALLENGE' }); return failForPurpose('expired'); }
+    if (isClientOAuth) {
+      const store = getRedisClient();
+      if (!isRedisEnabled() || !store) throw new AccountAuthError('REDIS_UNAVAILABLE', '账户登录存储暂不可用，请稍后重试', 503);
+      clientState = await consumeClientOAuthState(store, { provider: 'linuxdo', state: req.query?.state });
+      if (!clientState) {
+        reportOAuthFailure('linuxdo', { stage: 'state_binding', code: 'MISSING_OR_USED_CHALLENGE' });
+        return sendClientOAuthHandoffResponse(res, {
+          provider: 'linuxdo',
+          client: state.client,
+          deepLinkUrl: `${OAUTH_CLIENT_SCHEME}://auth/open`,
+          outcome: 'error',
+        });
+      }
+    } else if (!await consumeAccountOAuthState(req, res, 'linuxdo', req.query?.state)) {
+      reportOAuthFailure('linuxdo', { stage: 'state_binding', code: 'MISSING_OR_USED_CHALLENGE' });
+      return failForPurpose('expired');
+    }
   } catch (error) {
     reportOAuthFailure('linuxdo', oauthFailureDetails(error, 'state_binding'));
     return sendAccountAuthError(res, error);
@@ -4505,7 +4790,39 @@ app.get('/api/auth/linuxdo/callback', async (req, res) => {
     profile = await fetchLinuxdoProfile(accessToken);
   } catch (err) {
     reportOAuthFailure('linuxdo', oauthFailureDetails(err, oauthStage));
+    if (isClientOAuth && clientState) {
+      try {
+        return await completeClientOAuthCallback({
+          res,
+          provider: 'linuxdo',
+          state,
+          clientState,
+          returnPath,
+          outcome: 'error',
+          reason: 'error',
+        });
+      } catch (handoffErr) {
+        return sendAccountAuthError(res, handoffErr);
+      }
+    }
     return failForPurpose('error');
+  }
+
+  if (isClientOAuth && clientState) {
+    try {
+      return await completeClientOAuthCallback({
+        res,
+        provider: 'linuxdo',
+        state,
+        clientState,
+        returnPath,
+        outcome: 'ok',
+        profile,
+      });
+    } catch (handoffErr) {
+      reportOAuthFailure('linuxdo', oauthFailureDetails(handoffErr, 'account_session'));
+      return sendAccountAuthError(res, handoffErr);
+    }
   }
 
   if (state.purpose === 'admin-bind' || state.purpose === 'admin-login') {
@@ -4593,6 +4910,10 @@ app.get('/api/auth/linuxdo/callback', async (req, res) => {
   return fail(returnPath, 'recovered');
 });
 
+app.post('/api/auth/linuxdo/client-exchange', async (req, res) => {
+  return handleClientOAuthExchange(req, res, 'linuxdo');
+});
+
 app.post('/api/auth/linuxdo/unbind', async (req, res) => {
   const identity = requireSessionIdentity(req, res);
   if (!identity) return;
@@ -4623,11 +4944,13 @@ app.get('/api/auth/github/start', async (req, res) => {
     ? requestedPurpose
     : 'bind';
   const returnPath = sanitizeGithubReturnPath(req.query?.returnPath);
+  const client = normalizeOAuthClientType(req.query?.client);
+  const wantsJson = isNativeOAuthClient(client) || req.query?.responseMode === 'json' || req.headers['x-openmusic-device'] !== undefined;
 
   if (purpose === 'account-login') {
     try {
-      const state = await issueAccountOAuthState(req, res, 'github', signGithubState, { purpose, returnPath });
-      if (req.headers['x-openmusic-device'] !== undefined) return res.json({ url: buildGithubAuthorizeUrl(state) });
+      const state = await issueAccountOAuthState(req, res, 'github', signGithubState, { purpose, returnPath, client });
+      if (wantsJson) return res.json({ url: buildGithubAuthorizeUrl(state) });
       return res.redirect(buildGithubAuthorizeUrl(state));
     } catch (error) {
       return sendAccountAuthError(res, error);
@@ -4639,8 +4962,8 @@ app.get('/api/auth/github/start', async (req, res) => {
       const account = await requireAccountSession(req, res);
       if (!account) return;
       await verifyAccountDeviceRequest(resolveAccountSessionToken(req), req, { ip: getRequestIp(req) });
-      const state = await issueAccountOAuthState(req, res, 'github', signGithubState, { purpose, accountId: account.id, returnPath });
-      if (req.headers['x-openmusic-device'] === undefined) return res.redirect(buildGithubAuthorizeUrl(state));
+      const state = await issueAccountOAuthState(req, res, 'github', signGithubState, { purpose, accountId: account.id, returnPath, client });
+      if (!wantsJson) return res.redirect(buildGithubAuthorizeUrl(state));
       return res.json({ url: buildGithubAuthorizeUrl(state) });
     } catch (error) {
       return sendAccountAuthError(res, error);
@@ -4656,7 +4979,8 @@ app.get('/api/auth/github/start', async (req, res) => {
       return res.status(403).json({ error: '只有房主本人可以绑定 GitHub 账号' });
     }
     try {
-      const state = await issueAccountOAuthState(req, res, 'github', signGithubState, { purpose: 'bind', userId: identity.userId, roomId, returnPath });
+      const state = await issueAccountOAuthState(req, res, 'github', signGithubState, { purpose: 'bind', userId: identity.userId, roomId, returnPath, client });
+      if (wantsJson) return res.json({ url: buildGithubAuthorizeUrl(state) });
       return res.redirect(buildGithubAuthorizeUrl(state));
     } catch (error) {
       return sendAccountAuthError(res, error);
@@ -4666,7 +4990,8 @@ app.get('/api/auth/github/start', async (req, res) => {
   const roomId = String(req.query?.roomId || '').trim().toUpperCase();
   if (!roomId) return res.status(400).json({ error: '房间号不能为空' });
   try {
-    const state = await issueAccountOAuthState(req, res, 'github', signGithubState, { purpose: 'recover', roomId, returnPath });
+    const state = await issueAccountOAuthState(req, res, 'github', signGithubState, { purpose: 'recover', roomId, returnPath, client });
+    if (wantsJson) return res.json({ url: buildGithubAuthorizeUrl(state) });
     return res.redirect(buildGithubAuthorizeUrl(state));
   } catch (error) {
     return sendAccountAuthError(res, error);
@@ -4684,12 +5009,31 @@ app.get('/api/auth/github/callback', async (req, res) => {
   const state = verifyGithubState(req.query?.state);
   if (!state) { reportOAuthFailure('github', { stage: 'state_signature', code: 'INVALID_OR_EXPIRED_STATE' }); return fail('/', 'error'); }
   const returnPath = sanitizeGithubReturnPath(state.returnPath);
+  const isClientOAuth = isNativeOAuthClient(state.client)
+    && ['account-login', 'account-bind', 'bind', 'recover'].includes(state.purpose);
   const failForPurpose = (reason) => state.purpose === 'account-login' || state.purpose === 'account-bind'
     ? res.redirect(appendAccountAuthResult(returnPath, `github_${reason}`))
     : fail(returnPath, reason);
 
+  let clientState = null;
   try {
-    if (!await consumeAccountOAuthState(req, res, 'github', req.query?.state)) { reportOAuthFailure('github', { stage: 'state_binding', code: 'MISSING_OR_USED_CHALLENGE' }); return failForPurpose('expired'); }
+    if (isClientOAuth) {
+      const store = getRedisClient();
+      if (!isRedisEnabled() || !store) throw new AccountAuthError('REDIS_UNAVAILABLE', '账户登录存储暂不可用，请稍后重试', 503);
+      clientState = await consumeClientOAuthState(store, { provider: 'github', state: req.query?.state });
+      if (!clientState) {
+        reportOAuthFailure('github', { stage: 'state_binding', code: 'MISSING_OR_USED_CHALLENGE' });
+        return sendClientOAuthHandoffResponse(res, {
+          provider: 'github',
+          client: state.client,
+          deepLinkUrl: `${OAUTH_CLIENT_SCHEME}://auth/open`,
+          outcome: 'error',
+        });
+      }
+    } else if (!await consumeAccountOAuthState(req, res, 'github', req.query?.state)) {
+      reportOAuthFailure('github', { stage: 'state_binding', code: 'MISSING_OR_USED_CHALLENGE' });
+      return failForPurpose('expired');
+    }
   } catch (error) {
     reportOAuthFailure('github', oauthFailureDetails(error, 'state_binding'));
     return sendAccountAuthError(res, error);
@@ -4704,7 +5048,39 @@ app.get('/api/auth/github/callback', async (req, res) => {
     profile = await fetchGithubProfile(accessToken);
   } catch (err) {
     reportOAuthFailure('github', oauthFailureDetails(err, oauthStage));
+    if (isClientOAuth && clientState) {
+      try {
+        return await completeClientOAuthCallback({
+          res,
+          provider: 'github',
+          state,
+          clientState,
+          returnPath,
+          outcome: 'error',
+          reason: 'error',
+        });
+      } catch (handoffErr) {
+        return sendAccountAuthError(res, handoffErr);
+      }
+    }
     return failForPurpose('error');
+  }
+
+  if (isClientOAuth && clientState) {
+    try {
+      return await completeClientOAuthCallback({
+        res,
+        provider: 'github',
+        state,
+        clientState,
+        returnPath,
+        outcome: 'ok',
+        profile,
+      });
+    } catch (handoffErr) {
+      reportOAuthFailure('github', oauthFailureDetails(handoffErr, 'account_session'));
+      return sendAccountAuthError(res, handoffErr);
+    }
   }
 
   if (state.purpose === 'admin-bind' || state.purpose === 'admin-login') {
@@ -4788,6 +5164,10 @@ app.get('/api/auth/github/callback', async (req, res) => {
   broadcastRoomUpdate(state.roomId, { immediate: true });
   if (recovery.systemMessage) emitSystemChat(state.roomId, recovery.systemMessage);
   return fail(returnPath, 'recovered');
+});
+
+app.post('/api/auth/github/client-exchange', async (req, res) => {
+  return handleClientOAuthExchange(req, res, 'github');
 });
 
 app.post('/api/auth/github/unbind', async (req, res) => {
@@ -6725,6 +7105,26 @@ io.on('connection', (socket) => {
     const joinInternal = getRoomInternal(id);
     const playbackState = joinInternal ? buildPlaybackState(joinInternal) : null;
 
+    let unfinishedSongsPrompt = null;
+    if (!readOnly && joinInternal && joinInternal.creatorId === userId && joinInternal.offerUnfinishedSongsPrompt) {
+      try {
+        const unfinishedRecord = await getUnfinishedSongsForOwner({
+          ownerAccountId: socket.data.accountId || joinInternal.ownerAccountId || '',
+          creatorId: userId,
+        });
+        if (unfinishedRecord?.songs?.length > 0) {
+          unfinishedSongsPrompt = summarizeUnfinishedSongs(unfinishedRecord);
+        } else {
+          clearRoomUnfinishedSongsPrompt(id);
+        }
+      } catch {
+        unfinishedSongsPrompt = null;
+      }
+      if (!socket.connected || socket.data.joinSeq !== myJoinSeq) {
+        return;
+      }
+    }
+
     const joinUser = joinInternal?.users.get(userId);
     // 先 ACK 再广播：人数多时 O(N) 序列化/推送不应阻塞进房方超时
     callback?.({
@@ -6740,6 +7140,7 @@ io.on('connection', (socket) => {
       nickname: joinUser?.nickname
         || roomPayload.users?.find((user) => user.id === userId)?.nickname
         || String(nickname || '').trim(),
+      ...(unfinishedSongsPrompt ? { unfinishedSongsPrompt } : {}),
       // 不在 ACK 中下发 isOwner/isAdmin/canControl 等特权布尔值：
       // 角色仅由服务端鉴权 + 客户端用 room.creatorId/adminIds 与自身 socketId 比对展示 UI
     });
@@ -7958,7 +8359,7 @@ io.on('connection', (socket) => {
       if (rid === auth.roomId) sidsToKick.push(sid);
     }
 
-    const result = adminDestroyRoom(auth.roomId);
+    const result = adminDestroyRoom(auth.roomId, { reason: 'owner_destroy' });
     if (!result.success) {
       deny(result.error || '解散失败', { reason: 'destroy_failed' });
       return;
@@ -7980,6 +8381,149 @@ io.on('connection', (socket) => {
       userId: actorId,
       kicked: sidsToKick.length,
     }, clientIp);
+  });
+
+  socket.on('restore_unfinished_songs', async (_payload, callback) => {
+    if (rejectReadOnly(socket, callback)) return;
+    if (rejectRateLimited(socket, limitSocketAction, 'restore_unfinished_songs', callback)) return;
+
+    const roomId = socketToRoom.get(socket.id);
+    const actorId = getSocketUserId(socket);
+    if (!roomId || !actorId) {
+      callback?.({ success: false, error: '未加入房间', code: 'NOT_IN_ROOM' });
+      return;
+    }
+    const cookieIdentity = resolveIdentityFromCookies(socket.handshake?.headers?.cookie || '');
+    if (!cookieIdentity?.userId || cookieIdentity.userId !== actorId) {
+      callback?.({ success: false, error: '会话无效，请刷新后重试', code: 'SESSION_INVALID' });
+      return;
+    }
+    const auth = assertOwnerCanDestroyRoom(roomId, actorId, socket.id);
+    if (!auth.ok) {
+      callback?.({ success: false, error: auth.error || '仅房主可恢复未播完歌曲', code: 'FORBIDDEN' });
+      return;
+    }
+    if (socket.data.restoringUnfinishedSongs) {
+      callback?.({ success: false, error: '正在恢复中，请稍候', code: 'RESTORE_IN_PROGRESS' });
+      return;
+    }
+    socket.data.restoringUnfinishedSongs = true;
+    let restored = 0;
+    let skipped = 0;
+    let failed = 0;
+    try {
+      const roomInternal = getRoomInternal(auth.roomId);
+      if (!roomInternal) {
+        callback?.({ success: false, error: '房间不存在', code: 'ROOM_NOT_FOUND' });
+        return;
+      }
+      const ownerAccountId = String(socket.data?.accountId || roomInternal.ownerAccountId || '').trim();
+      const record = await getUnfinishedSongsForOwner({ ownerAccountId, creatorId: actorId });
+      if (!record || !record.songs.length) {
+        clearRoomUnfinishedSongsPrompt(auth.roomId);
+        callback?.({ success: false, error: '没有可恢复的未播完歌曲', code: 'UNFINISHED_SONGS_EMPTY' });
+        return;
+      }
+
+      const hasCloudCandidate = record.songs.some((item) => item.source === 'netease' && item.isCloud === true);
+      const verifiedCloudOwner = hasCloudCandidate
+        && Boolean(await resolveNeteaseCredentialForOwner({ roomId: auth.roomId, userId: actorId, accountId: ownerAccountId }))
+        ? { userId: actorId, accountId: ownerAccountId }
+        : null;
+
+      let interrupted = false;
+      for (const song of record.songs) {
+        if (!socket.connected || socketToRoom.get(socket.id) !== auth.roomId) {
+          interrupted = true;
+          failed += record.songs.length - restored - skipped - failed;
+          break;
+        }
+        const user = getRoomInternal(auth.roomId)?.users.get(actorId);
+        if (!user) {
+          interrupted = true;
+          failed += record.songs.length - restored - skipped - failed;
+          break;
+        }
+        const useCloudOwner = song.source === 'netease' && song.isCloud === true ? verifiedCloudOwner : null;
+        const addResult = await addToQueue(
+          auth.roomId,
+          useCloudOwner ? song : { ...song, isCloud: undefined },
+          { id: actorId, nickname: user.nickname || '房主' },
+          {
+            connectionId: socket.id,
+            silentSystemMessage: true,
+            ...(useCloudOwner ? { cloudOwner: useCloudOwner } : {}),
+          },
+        );
+        if (addResult.error) {
+          if (addResult.error.includes('已经在歌单') || addResult.error.includes('禁播') || addResult.code === 'ARTIST_FILTERED') {
+            skipped += 1;
+          } else {
+            failed += record.songs.length - restored - skipped - failed;
+            break;
+          }
+        } else {
+          restored += 1;
+        }
+      }
+
+      if (!interrupted || restored > 0) {
+        await clearUnfinishedSongsForOwner({ ownerAccountId, creatorId: actorId });
+        clearRoomUnfinishedSongsPrompt(auth.roomId);
+      }
+
+      if (restored > 0) {
+        const currentUser = getRoomInternal(auth.roomId)?.users.get(actorId);
+        const actorName = currentUser?.nickname || '房主';
+        const summaryMessage = appendRoomSystemMessage(auth.roomId, `${actorName} 恢复了上次未播完的 ${restored} 首歌曲`);
+        if (summaryMessage) emitSystemChat(auth.roomId, summaryMessage);
+        emitRoomAndPlayback(auth.roomId, getRoom(auth.roomId));
+      }
+
+      callback?.({
+        success: true,
+        restored,
+        skipped,
+        failed,
+        total: record.songs.length,
+        room: getViewerRoomPayload(socket, auth.roomId),
+      });
+    } catch {
+      callback?.({ success: false, error: '恢复未播完歌曲失败，请稍后重试', code: 'RESTORE_FAILED' });
+    } finally {
+      socket.data.restoringUnfinishedSongs = false;
+    }
+  });
+
+  socket.on('clear_unfinished_songs', async (_payload, callback) => {
+    if (rejectReadOnly(socket, callback)) return;
+    if (rejectRateLimited(socket, limitSocketAction, 'clear_unfinished_songs', callback)) return;
+
+    const roomId = socketToRoom.get(socket.id);
+    const actorId = getSocketUserId(socket);
+    if (!roomId || !actorId) {
+      callback?.({ success: false, error: '未加入房间', code: 'NOT_IN_ROOM' });
+      return;
+    }
+    const cookieIdentity = resolveIdentityFromCookies(socket.handshake?.headers?.cookie || '');
+    if (!cookieIdentity?.userId || cookieIdentity.userId !== actorId) {
+      callback?.({ success: false, error: '会话无效，请刷新后重试', code: 'SESSION_INVALID' });
+      return;
+    }
+    const auth = assertOwnerCanDestroyRoom(roomId, actorId, socket.id);
+    if (!auth.ok) {
+      callback?.({ success: false, error: auth.error || '仅房主可操作该缓存', code: 'FORBIDDEN' });
+      return;
+    }
+    try {
+      const roomInternal = getRoomInternal(auth.roomId);
+      const ownerAccountId = String(socket.data?.accountId || roomInternal?.ownerAccountId || '').trim();
+      await clearUnfinishedSongsForOwner({ ownerAccountId, creatorId: actorId });
+      clearRoomUnfinishedSongsPrompt(auth.roomId);
+      callback?.({ success: true });
+    } catch {
+      callback?.({ success: false, error: '清除未播完歌曲缓存失败，请稍后重试', code: 'CLEAR_FAILED' });
+    }
   });
 
   socket.on('set_room_admin', ({ userId: targetUserId, admin }, callback) => {

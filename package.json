@@ -35,6 +35,14 @@
   "build": {
     "appId": "com.openmusic.desktop",
     "productName": "OpenMusic",
+    "protocols": [
+      {
+        "name": "OpenMusic",
+        "schemes": [
+          "openmusic"
+        ]
+      }
+    ],
     "asar": true,
     "files": [
       "electron/**/*",

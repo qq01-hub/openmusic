@@ -329,6 +329,28 @@ export default function AccountAccess({
   }, [refresh, setPanelOpen]);
 
   useEffect(() => {
+    let active = true;
+    const onClientOAuthResult = (event: Event) => {
+      const detail = (event as CustomEvent<{ ok?: boolean; purpose?: string }>).detail;
+      if (!detail?.ok) return;
+      void refresh().then((session) => {
+        if (!active) return;
+        if (detail.purpose === 'account-bind') {
+          setView(session ? 'manage' : 'methods');
+          setPanelOpen(Boolean(session));
+        } else if (session) {
+          setPanelOpen(false);
+        }
+      }).catch(() => undefined);
+    };
+    window.addEventListener('openmusic:account-oauth-result', onClientOAuthResult);
+    return () => {
+      active = false;
+      window.removeEventListener('openmusic:account-oauth-result', onClientOAuthResult);
+    };
+  }, [refresh, setPanelOpen]);
+
+  useEffect(() => {
     if (loading || account || error || !allowAutoPrompt || open || hasAnonymousAccess()) return;
     setView('methods');
     setPanelOpen(true);

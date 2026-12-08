@@ -15,7 +15,7 @@ import { songKey } from '../api/music';
 import { invalidateRoomHighlightsCache } from '../api/music/toplist';
 import { isElectronRenderer } from '../lib/electronLyrics';
 
-import type { ChatMention, ChatReplyRef, ChatMessage, FavoritePlatformSyncResult, FavoriteSong, PlaybackMediaShare, PlaybackState, QueueItem, RoomAiConfig, RoomSongPulse, RoomState, Song, SongHistoryItem } from '../types';
+import type { ChatMention, ChatReplyRef, ChatMessage, FavoritePlatformSyncResult, FavoriteSong, PlaybackMediaShare, PlaybackState, QueueItem, RoomAiConfig, RoomSongPulse, RoomState, Song, SongHistoryItem, UnfinishedSongsPrompt } from '../types';
 import { sanitizeIncomingChatMessage } from '../lib/chatAi';
 
 import { stopSharedAudio } from '../lib/audioElement';
@@ -514,6 +514,7 @@ type JoinAckResponse = {
   needsSession?: boolean;
   nickname?: string;
   accountNickname?: string;
+  unfinishedSongsPrompt?: UnfinishedSongsPrompt | null;
 };
 
 type RoomConfigApplyResponse = {
@@ -1481,7 +1482,14 @@ export function useSocket() {
       nickname: string,
       password?: string,
       options: { readOnly?: boolean } = {},
-    ): Promise<{ success: boolean; error?: string; needsPassword?: boolean; needsSession?: boolean; room?: RoomState }> => {
+    ): Promise<{
+      success: boolean;
+      error?: string;
+      needsPassword?: boolean;
+      needsSession?: boolean;
+      room?: RoomState;
+      unfinishedSongsPrompt?: UnfinishedSongsPrompt | null;
+    }> => {
       const session: JoinSession = {
         roomId,
         nickname,
@@ -1899,6 +1907,46 @@ export function useSocket() {
   const destroyRoom = useCallback((): Promise<{ success: boolean; error?: string; message?: string }> => {
     return emitWithAck<{ success: boolean; error?: string; message?: string }>(
       'destroy_room',
+      {},
+      { success: false, error: '连接超时，请重试' },
+    );
+  }, []);
+
+  const restoreUnfinishedSongs = useCallback((): Promise<{
+    success: boolean;
+    restored?: number;
+    skipped?: number;
+    failed?: number;
+    total?: number;
+    error?: string;
+    code?: string;
+    room?: RoomState;
+  }> => {
+    return emitWithAck<{
+      success: boolean;
+      restored?: number;
+      skipped?: number;
+      failed?: number;
+      total?: number;
+      error?: string;
+      code?: string;
+      room?: RoomState;
+    }>(
+      'restore_unfinished_songs',
+      {},
+      { success: false, error: '连接超时，请重试' },
+      30_000,
+    ).then((res) => {
+      if (res.success && res.room) {
+        applyRoomSnapshot(res.room);
+      }
+      return res;
+    });
+  }, []);
+
+  const clearUnfinishedSongs = useCallback((): Promise<{ success: boolean; error?: string; code?: string }> => {
+    return emitWithAck<{ success: boolean; error?: string; code?: string }>(
+      'clear_unfinished_songs',
       {},
       { success: false, error: '连接超时，请重试' },
     );
@@ -2548,6 +2596,8 @@ export function useSocket() {
     transferOwner,
 
     destroyRoom,
+    restoreUnfinishedSongs,
+    clearUnfinishedSongs,
 
     setRoomAdmin,
 

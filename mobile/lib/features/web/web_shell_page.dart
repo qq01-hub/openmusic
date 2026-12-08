@@ -11,6 +11,7 @@ import 'package:openmusic/features/web/web_navigation_policy.dart';
 const _background = Color(0xFF121212);
 const _accent = Color(0xFFEC4141);
 const _bridgeTokenProperty = '__OPENMUSIC_NATIVE_BRIDGE_TOKEN__';
+const _oauthCallbackCapabilityProperty = '__OPENMUSIC_NATIVE_OAUTH_CALLBACK__';
 
 String _newBridgeToken() {
   final random = Random.secure();
@@ -20,16 +21,23 @@ String _newBridgeToken() {
 
 String _bridgeTokenBootstrapScript(String token) => '''
 (() => {
-  if (window.top !== window ||
-      Object.prototype.hasOwnProperty.call(window, '$_bridgeTokenProperty')) {
-    return;
+  if (window.top !== window) return;
+  if (!Object.prototype.hasOwnProperty.call(window, '$_bridgeTokenProperty')) {
+    Object.defineProperty(window, '$_bridgeTokenProperty', {
+      value: ${jsonEncode(token)},
+      enumerable: false,
+      configurable: false,
+      writable: false,
+    });
   }
-  Object.defineProperty(window, '$_bridgeTokenProperty', {
-    value: ${jsonEncode(token)},
-    enumerable: false,
-    configurable: false,
-    writable: false,
-  });
+  if (!Object.prototype.hasOwnProperty.call(window, '$_oauthCallbackCapabilityProperty')) {
+    Object.defineProperty(window, '$_oauthCallbackCapabilityProperty', {
+      value: true,
+      enumerable: false,
+      configurable: false,
+      writable: false,
+    });
+  }
 })();
 ''';
 
@@ -150,6 +158,7 @@ class _WebShellPageState extends State<WebShellPage> {
   Uri? _lastTrustedUrl;
   var _restoringTrustedPage = false;
   late final String _bridgeToken = _newBridgeToken();
+  Map<String, String>? _pendingOAuthCallback;
 
   Uri get _url => Uri.parse(
       '${AppConfig.serverUrl}${widget.path.startsWith('/') ? widget.path : '/${widget.path}'}');
@@ -179,6 +188,15 @@ class _WebShellPageState extends State<WebShellPage> {
   }
 
   Future<dynamic> _handleNativeMethodCall(MethodCall call) async {
+    if (call.method == 'oauthCallback') {
+      final raw = call.arguments;
+      final urlText = raw is Map ? '${raw['url'] ?? ''}' : '';
+      final parsed = parseClientOAuthCallbackUri(Uri.tryParse(urlText));
+      if (parsed == null) return {'delivered': true};
+      final delivered = await _deliverOAuthCallback(parsed);
+      if (!delivered) _pendingOAuthCallback = parsed;
+      return {'delivered': delivered};
+    }
     if (call.method != 'playbackAction') {
       throw MissingPluginException('Unsupported native method: ${call.method}');
     }
@@ -197,6 +215,40 @@ class _WebShellPageState extends State<WebShellPage> {
     return dispatched
         ? {'ok': true}
         : {'ok': false, 'error': 'untrusted_origin'};
+  }
+
+  Future<bool> _deliverOAuthCallback(Map<String, String> payload) async {
+    final controller = _controller;
+    if (controller == null || _loading || !await _hasTrustedTopLevel()) {
+      return false;
+    }
+    final encoded = jsonEncode(payload);
+    await controller.evaluateJavascript(
+      source: '''
+(() => {
+  const payload = $encoded;
+  window.__OPENMUSIC_PENDING_OAUTH_CALLBACK__ = payload;
+  window.dispatchEvent(new CustomEvent("omNativeOAuthCallback", { detail: payload }));
+})();
+''',
+    );
+    return true;
+  }
+
+  Future<void> _flushPendingOAuthCallback() async {
+    Map<String, String>? payload = _pendingOAuthCallback;
+    _pendingOAuthCallback = null;
+    if (payload == null) {
+      try {
+        final raw = await _android.invokeMethod<String?>('consumePendingOAuthCallback');
+        payload = parseClientOAuthCallbackUri(raw == null ? null : Uri.tryParse(raw));
+      } on PlatformException {
+        payload = null;
+      }
+    }
+    if (payload == null) return;
+    final delivered = await _deliverOAuthCallback(payload);
+    if (!delivered) _pendingOAuthCallback = payload;
   }
 
   Future<bool> _command(
@@ -349,6 +401,7 @@ class _WebShellPageState extends State<WebShellPage> {
             onLoadStop: (controller, url) async {
               if (!await _acceptObservedNavigation(controller, url)) return;
               if (mounted) setState(() => _loading = false);
+              await _flushPendingOAuthCallback();
             },
             onUpdateVisitedHistory: (controller, url, _) async {
               await _acceptObservedNavigation(controller, url);

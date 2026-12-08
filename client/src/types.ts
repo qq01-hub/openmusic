@@ -75,6 +75,21 @@ export interface SongHistoryItem extends Song {
   requestedAt: number;
 }
 
+export interface UnfinishedSongPreview {
+  id: string;
+  source: MusicSource;
+  name: string;
+  artist: string;
+}
+
+export interface UnfinishedSongsPrompt {
+  count: number;
+  roomName?: string;
+  savedAt: number;
+  reason?: string;
+  preview: UnfinishedSongPreview[];
+}
+
 /** 平台热榜条目（按播放完成次数排序） */
 export interface HotSongItem extends Song {
   count: number;

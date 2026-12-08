@@ -1,4 +1,5 @@
 import { fetchWithTimeout } from '../api/http';
+import { buildOAuthStartUrl, detectOAuthClientType, openExternalOAuthUrl } from './clientOAuth';
 
 export interface LinuxdoBinding {
   linuxdoId: string;
@@ -24,16 +25,36 @@ export async function fetchLinuxdoStatus(roomId?: string): Promise<LinuxdoStatus
   }
 }
 
+async function startLinuxdoRoomOAuth(purpose: 'bind' | 'recover', roomId: string, returnPath: string): Promise<void> {
+  const client = detectOAuthClientType();
+  const target = buildOAuthStartUrl({ provider: 'linuxdo', purpose, roomId, returnPath, client });
+  if (client === 'app' || client === 'desktop') {
+    try {
+      const res = await fetchWithTimeout(target, {}, 12000);
+      const data = await res.json().catch(() => ({})) as { url?: string; error?: string };
+      if (!res.ok || typeof data.url !== 'string') {
+        throw new Error(data.error || 'Linux.do 授权准备失败');
+      }
+      const opened = await openExternalOAuthUrl(data.url, client);
+      if (!opened) throw new Error('无法打开系统浏览器完成授权');
+    } catch (error) {
+      window.dispatchEvent(new CustomEvent('openmusic:visual-toast', {
+        detail: { message: error instanceof Error ? error.message : 'Linux.do 授权准备失败', type: 'error' },
+      }));
+    }
+    return;
+  }
+  window.location.href = target;
+}
+
 /** 跳转到 Linux.do 完成绑定（房主专用，需要 roomId 校验房主身份） */
 export function startLinuxdoBind(roomId: string, returnPath: string): void {
-  const params = new URLSearchParams({ purpose: 'bind', roomId, returnPath });
-  window.location.href = `/api/auth/linuxdo/start?${params.toString()}`;
+  void startLinuxdoRoomOAuth('bind', roomId, returnPath);
 }
 
 /** 跳转到 Linux.do 完成身份找回（任何人都可发起，只有此前绑定过的账号才能找回成功） */
 export function startLinuxdoRecover(roomId: string, returnPath: string): void {
-  const params = new URLSearchParams({ purpose: 'recover', roomId, returnPath });
-  window.location.href = `/api/auth/linuxdo/start?${params.toString()}`;
+  void startLinuxdoRoomOAuth('recover', roomId, returnPath);
 }
 
 export async function unbindLinuxdo(roomId?: string): Promise<{ success: boolean; error?: string }> {
@@ -57,6 +78,11 @@ const LINUXDO_RESULT_MESSAGES: Record<string, { message: string; type: 'success'
   error: { message: 'Linux.do 登录失败，请稍后再试', type: 'error' },
 };
 
+export function getLinuxdoResultMessage(result: string | undefined): { message: string; type: 'success' | 'error' } | null {
+  if (!result) return null;
+  return LINUXDO_RESULT_MESSAGES[result] || null;
+}
+
 /** 从当前地址栏读取 `?linuxdo=` 回跳结果并清理该参数，返回要展示的提示（没有则为 null） */
 export function consumeLinuxdoReturnParam(): { message: string; type: 'success' | 'error' } | null {
   const url = new URL(window.location.href);
@@ -66,5 +92,5 @@ export function consumeLinuxdoReturnParam(): { message: string; type: 'success' 
   url.searchParams.delete('linuxdo');
   window.history.replaceState(null, '', url.pathname + url.search + url.hash);
 
-  return LINUXDO_RESULT_MESSAGES[result] || null;
+  return getLinuxdoResultMessage(result);
 }

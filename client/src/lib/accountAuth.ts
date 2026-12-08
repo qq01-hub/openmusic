@@ -8,6 +8,12 @@ import {
   type AccountSessionResponse,
 } from './accountSessionRecovery';
 import { fetchWithTimeout } from '../api/http';
+import {
+  buildOAuthStartUrl,
+  detectOAuthClientType,
+  isLegacyNativeAppShell,
+  openExternalOAuthUrl,
+} from './clientOAuth';
 import { useRoomStore } from '../stores/roomStore';
 import { isSessionBootstrapLoginRequired, requireSessionBootstrap, resetSessionBootstrap } from './sessionBootstrap';
 import {
@@ -438,11 +444,21 @@ export async function startAccountOAuth(
 ): Promise<void> {
   const purpose = action === 'bind' ? 'account-bind' : 'account-login';
   const returnPath = window.location.pathname;
-  const params = new URLSearchParams({ purpose, returnPath });
-  const target = `/api/auth/${provider}/start?${params.toString()}`;
+  const client = detectOAuthClientType();
+  // 旧版移动壳未注册 openmusic:// 回调协议，账户登录直接走站内顶层跳转以命中旧版 isOauthStartUrl 白名单
+  if (client === 'web' && action === 'login' && isLegacyNativeAppShell()) {
+    window.location.href = buildOAuthStartUrl({ provider, purpose, returnPath, client: 'web' });
+    return;
+  }
+  const target = buildOAuthStartUrl({ provider, purpose, returnPath, client });
   const response = await fetchWithTimeout(target);
   const result = await response.json();
   if (!response.ok || typeof result.url !== 'string') throw new Error(result.error || '授权准备失败');
+  if (client === 'app' || client === 'desktop') {
+    const opened = await openExternalOAuthUrl(result.url, client);
+    if (!opened) throw new Error('无法打开系统浏览器完成授权，请检查默认浏览器设置');
+    return;
+  }
   window.location.href = result.url;
 }
 
@@ -459,11 +475,16 @@ const ACCOUNT_AUTH_MESSAGES: Record<string, { message: string; type: 'success' |
   github_error: { message: 'GitHub 登录失败，请稍后重试', type: 'error' },
 };
 
+export function getAccountAuthResultMessage(result: string | undefined): { message: string; type: 'success' | 'error' } | null {
+  if (!result) return null;
+  return ACCOUNT_AUTH_MESSAGES[result] || null;
+}
+
 export function consumeAccountAuthReturn(): { message: string; type: 'success' | 'error' } | null {
   const url = new URL(window.location.href);
   const result = url.searchParams.get('account_auth');
   if (!result) return null;
   url.searchParams.delete('account_auth');
   window.history.replaceState(null, '', url.pathname + url.search + url.hash);
-  return ACCOUNT_AUTH_MESSAGES[result] || { message: '账户操作已完成', type: 'success' };
+  return getAccountAuthResultMessage(result) || { message: '账户操作已完成', type: 'success' };
 }

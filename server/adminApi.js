@@ -1542,7 +1542,7 @@ export function mountAdminApi(app, {
       s?.leave(roomId);
       s?.emit('kicked', { message: '房间已被站点管理员解散' });
     }
-    const result = adminDestroyRoom(roomId);
+    const result = adminDestroyRoom(roomId, { reason: 'admin_destroy' });
     if (!result.success) {
       audit('destroy_room_fail', { roomId, error: result.error }, ip);
       return res.status(404).json({ error: result.error });

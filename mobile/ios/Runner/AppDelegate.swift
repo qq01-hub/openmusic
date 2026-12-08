@@ -4,7 +4,9 @@ import AVFAudio
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  static weak var shared: AppDelegate?
   private var nativeChannel: FlutterMethodChannel?
+  private var pendingOAuthCallbackUrl: String?
   private var audioSessionActive = false
   private var reportedPlaying = false
 
@@ -12,10 +14,50 @@ import AVFAudio
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    AppDelegate.shared = self
+    if let url = launchOptions?[.url] as? URL {
+      _ = handleIncomingOAuthUrl(url)
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
+  override func application(
+    _ app: UIApplication,
+    open url: URL,
+    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+  ) -> Bool {
+    if handleIncomingOAuthUrl(url) {
+      return true
+    }
+    return super.application(app, open: url, options: options)
+  }
+
+  @discardableResult
+  func handleIncomingOAuthUrl(_ url: URL) -> Bool {
+    guard url.scheme?.lowercased() == "openmusic",
+          url.host?.lowercased() == "auth" else {
+      return false
+    }
+    if url.path != "/callback" {
+      return true
+    }
+    let rawUrl = url.absoluteString
+    pendingOAuthCallbackUrl = rawUrl
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.nativeChannel?.invokeMethod("oauthCallback", arguments: ["url": rawUrl]) { [weak self] response in
+        if let dict = response as? [String: Any],
+           dict["delivered"] as? Bool == true,
+           self?.pendingOAuthCallbackUrl == rawUrl {
+          self?.pendingOAuthCallbackUrl = nil
+        }
+      }
+    }
+    return true
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    AppDelegate.shared = self
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let channel = FlutterMethodChannel(
       name: "com.openmusic.app/native",
@@ -26,6 +68,10 @@ import AVFAudio
       guard let self = self else { return result(FlutterMethodNotImplemented) }
       do {
         switch call.method {
+        case "consumePendingOAuthCallback":
+          let pending = self.pendingOAuthCallbackUrl
+          self.pendingOAuthCallbackUrl = nil
+          result(pending)
         case "requestNotificationPermission":
           // iOS 锁屏媒体由 WKWebView Media Session 管理，不申请推送通知权限
           result(nil)

@@ -2,6 +2,7 @@ import { Suspense, useCallback, useEffect, useState } from 'react';
 import { Outlet, Routes, Route, useLocation, useParams } from 'react-router-dom';
 import AppUpdateGate from './components/AppUpdateGate';
 import AppErrorBoundary from './components/AppErrorBoundary';
+import ClientOAuthBridge from './components/ClientOAuthBridge';
 import NotFoundPage from './components/NotFoundPage';
 import { rememberAdminEntryPath } from './lib/adminEntryShortcut';
 import { lazyWithRetry } from './lib/lazyWithRetry';
@@ -209,6 +210,7 @@ export default function App() {
     <>
       {showStartup && <StartupSplash ready={homeReady} onEnter={handleStartupEnter} />}
       <div className="h-full">
+        {setupRequired === false && <ClientOAuthBridge />}
         {setupRequired === false && startupSettled && <AppUpdateGate />}
         <AppErrorBoundary resetKey={location.pathname} onError={handleStartupEnter}>
           <Suspense fallback={<RouteFallback />}>

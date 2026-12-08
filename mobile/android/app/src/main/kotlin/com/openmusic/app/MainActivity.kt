@@ -14,10 +14,13 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var notificationPermissionRequested = false
     private var waitingForOverlayPermission = false
+    private var nativeChannel: MethodChannel? = null
+    private var pendingOAuthCallbackUrl: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.openmusic.app/native")
+        nativeChannel = channel
         NativePlaybackBridge.channel = channel
         channel
             .setMethodCallHandler { call, result ->
@@ -69,6 +72,11 @@ class MainActivity : FlutterActivity() {
                             else result.error("OPEN_EXTERNAL_UNAVAILABLE", "当前设备未安装可用浏览器", null)
                         }
                     }
+                    "consumePendingOAuthCallback" -> {
+                        val pending = pendingOAuthCallbackUrl
+                        pendingOAuthCallbackUrl = null
+                        result.success(pending)
+                    }
                     "updatePlaybackNotification" -> {
                         val data = call.arguments<Map<String, Any?>>() ?: emptyMap()
                         requestNotificationPermissionIfNeeded()
@@ -97,6 +105,7 @@ class MainActivity : FlutterActivity() {
             NativePlaybackService.showLyricsOverlay(this)
         }
         consumeNativePlaybackAction(intent)
+        consumeOAuthCallbackIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -104,11 +113,43 @@ class MainActivity : FlutterActivity() {
         setIntent(intent)
         consumeOverlayPermissionRequest(intent)
         consumeNativePlaybackAction(intent)
+        consumeOAuthCallbackIntent(intent)
     }
 
     override fun onDestroy() {
-        if (isFinishing) NativePlaybackBridge.channel = null
+        if (isFinishing) {
+            nativeChannel = null
+            NativePlaybackBridge.channel = null
+        }
         super.onDestroy()
+    }
+
+    private fun consumeOAuthCallbackIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        if (!"openmusic".equals(uri.scheme, ignoreCase = true)) return
+        if (!"auth".equals(uri.host, ignoreCase = true)) return
+        intent.data = null
+        if (uri.path != "/callback") return
+        val rawUrl = uri.toString()
+        pendingOAuthCallbackUrl = rawUrl
+        window.decorView.post {
+            nativeChannel?.invokeMethod(
+                "oauthCallback",
+                mapOf("url" to rawUrl),
+                object : MethodChannel.Result {
+                    override fun success(response: Any?) {
+                        val map = response as? Map<*, *>
+                        if (map?.get("delivered") == true && pendingOAuthCallbackUrl == rawUrl) {
+                            pendingOAuthCallbackUrl = null
+                        }
+                    }
+
+                    override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {}
+                    override fun notImplemented() {}
+                },
+            )
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {

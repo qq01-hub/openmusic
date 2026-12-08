@@ -13,6 +13,12 @@ export interface ElectronLyricsPulsePayload {
   text: string;
 }
 
+export interface ElectronOAuthCallbackPayload {
+  provider: 'github' | 'linuxdo';
+  ticket: string;
+  purpose?: 'account-login' | 'account-bind' | 'bind' | 'recover';
+}
+
 export interface ElectronLyricsAPI {
   openLyrics: () => Promise<void>;
   closeLyrics: () => Promise<void>;
@@ -21,6 +27,9 @@ export interface ElectronLyricsAPI {
   onLyricsClosed?: (listener: () => void) => () => void;
   onGlobalToggleFavorite?: (listener: () => void) => () => void;
   onWindowVisibilityChange?: (listener: (visible: boolean) => void) => () => void;
+  openExternal?: (url: string) => Promise<boolean>;
+  consumePendingOAuthCallback?: () => Promise<ElectronOAuthCallbackPayload | null>;
+  onOAuthCallback?: (listener: (payload: ElectronOAuthCallbackPayload) => void) => () => void;
 }
 
 export function isElectronRenderer(value: unknown = typeof window !== 'undefined' ? window : undefined): boolean {

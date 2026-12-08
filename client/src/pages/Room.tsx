@@ -37,7 +37,7 @@ import { consumeGithubReturnParam, fetchGithubStatus, type GithubBinding } from 
 import { fetchWechatUinStatus, type WechatUinBinding } from '../lib/wechatUinAuth';
 import { hasAnonymousAccess } from '../lib/accountAccessSession';
 
-import type { BannedSong, FavoriteSong, ForbiddenWord, MusicSource, RoomAudioQuality, RoomMemberSettings, RoomMemberTier, RoomMusicAccounts, RoomSummary, RoomUser, SearchResult, Song, SongHistoryItem } from '../types';
+import type { BannedSong, FavoriteSong, ForbiddenWord, MusicSource, RoomAudioQuality, RoomMemberSettings, RoomMemberTier, RoomMusicAccounts, RoomSummary, RoomUser, SearchResult, Song, SongHistoryItem, UnfinishedSongsPrompt } from '../types';
 
 import type { MusicProviderMeta } from '../api/music/types';
 
@@ -79,6 +79,7 @@ import {
   type SongResultPageSize,
 } from '../lib/songResultPagination';
 import ConfirmModal from '../components/ConfirmModal';
+import { modalEventBoundary } from '../components/Modal';
 import FavoriteButton from '../components/FavoriteButton';
 import PageSizeSelect from '../components/PageSizeSelect';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -467,7 +468,7 @@ export default function Room() {
     noindex: true,
   });
 
-  const { joinRoom, addSong, addSongs, removeSong, leaveRoom, shareSongToChat, createFavoriteShare, revokeFavoriteShare, previewFavoriteShare, importFavoriteShare, renameRoomName, setRoomLock, setRoomFmMode, setRoomPlaylistRoaming, setRoomAnnouncement, setRoomCustomCover, setChatHistoryVisibleOnJoin, setChatShowAvatars, setRoomHideIpLocation, setRoomJoinNotice, setRoomAiSettings, setRoomMaxAdmins, setRoomAdminSelfManageMemberTier, setRoomPlaybackRate, setSongRequestEnabled, unbanRoomSong, addRoomForbiddenWord, removeRoomForbiddenWord, setRoomMemberTier, removeRoomMemberTier, setRoomMemberSettings, loadSongHistory, transferOwner, destroyRoom, applyRoomPermanent, cancelRoomPermanent, clearQueue, shuffleQueue, createMusicAccountQr, checkMusicAccountQr, bindMusicAccount, listMusicAccounts, setMusicAccountShared, unbindMusicAccount, skipSong, togglePlay } = useSocket();
+  const { joinRoom, addSong, addSongs, removeSong, leaveRoom, shareSongToChat, createFavoriteShare, revokeFavoriteShare, previewFavoriteShare, importFavoriteShare, renameRoomName, setRoomLock, setRoomFmMode, setRoomPlaylistRoaming, setRoomAnnouncement, setRoomCustomCover, setChatHistoryVisibleOnJoin, setChatShowAvatars, setRoomHideIpLocation, setRoomJoinNotice, setRoomAiSettings, setRoomMaxAdmins, setRoomAdminSelfManageMemberTier, setRoomPlaybackRate, setSongRequestEnabled, unbanRoomSong, addRoomForbiddenWord, removeRoomForbiddenWord, setRoomMemberTier, removeRoomMemberTier, setRoomMemberSettings, loadSongHistory, transferOwner, destroyRoom, restoreUnfinishedSongs, clearUnfinishedSongs, applyRoomPermanent, cancelRoomPermanent, clearQueue, shuffleQueue, createMusicAccountQr, checkMusicAccountQr, bindMusicAccount, listMusicAccounts, setMusicAccountShared, unbindMusicAccount, skipSong, togglePlay } = useSocket();
   const {
     favoriteIds,
     toggleFavorite,
@@ -546,6 +547,8 @@ export default function Room() {
   const [listPageSongs, setListPageSongs] = useState<SearchResult[]>([]);
   const [clearQueueConfirmOpen, setClearQueueConfirmOpen] = useState(false);
   const [clearingQueue, setClearingQueue] = useState(false);
+  const [unfinishedSongsPrompt, setUnfinishedSongsPrompt] = useState<UnfinishedSongsPrompt | null>(null);
+  const [unfinishedSongsBusy, setUnfinishedSongsBusy] = useState<'restore' | 'clear' | null>(null);
   const [shufflingQueue, setShufflingQueue] = useState(false);
   const [shuffleFlipSeq, setShuffleFlipSeq] = useState(0);
   const [diceRollSeq, setDiceRollSeq] = useState(0);
@@ -1014,6 +1017,45 @@ export default function Room() {
     }
   }, [clearQueue, clearingQueue, showToast]);
 
+  const handleRestoreUnfinishedSongs = useCallback(async () => {
+    if (unfinishedSongsBusy) return;
+    setUnfinishedSongsBusy('restore');
+    const res = await restoreUnfinishedSongs();
+    setUnfinishedSongsBusy(null);
+    if (res.success) {
+      setUnfinishedSongsPrompt(null);
+      const restored = Number(res.restored) || 0;
+      const skipped = Number(res.skipped) || 0;
+      const failed = Number(res.failed) || 0;
+      if (restored > 0 && skipped === 0 && failed === 0) {
+        showToast(`已恢复 ${restored} 首未播完歌曲到队列`, 'success');
+      } else if (restored > 0) {
+        const extra = [skipped > 0 ? `${skipped} 首已跳过` : '', failed > 0 ? `${failed} 首超出上限` : ''].filter(Boolean).join('，');
+        showToast(`已恢复 ${restored} 首未播完歌曲（${extra}）`, 'success');
+      } else {
+        showToast('未播完歌曲均已在当前队列中或已被过滤', 'success');
+      }
+      return;
+    }
+    if (res.code === 'UNFINISHED_SONGS_EMPTY') {
+      setUnfinishedSongsPrompt(null);
+    }
+    showToast(res.error || '恢复未播完歌曲失败', 'error');
+  }, [restoreUnfinishedSongs, showToast, unfinishedSongsBusy]);
+
+  const handleClearUnfinishedSongs = useCallback(async () => {
+    if (unfinishedSongsBusy) return;
+    setUnfinishedSongsBusy('clear');
+    const res = await clearUnfinishedSongs();
+    setUnfinishedSongsBusy(null);
+    if (res.success) {
+      setUnfinishedSongsPrompt(null);
+      showToast('已清除上次未播完歌曲缓存', 'success');
+    } else {
+      showToast(res.error || '清除未播完歌曲缓存失败', 'error');
+    }
+  }, [clearUnfinishedSongs, showToast, unfinishedSongsBusy]);
+
   const handleShuffleQueue = useCallback(async () => {
     if (shufflingQueue) return;
     if (!usePureModeStore.getState().enabled) setShuffleFlipSeq((s) => s + 1);
@@ -1054,19 +1096,24 @@ export default function Room() {
   const identityRecoveryAvailable = identityProviders.wechatUinEnabled || identityProviders.linuxdoEnabled || identityProviders.githubEnabled;
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([fetchWechatUinStatus(roomId), fetchLinuxdoStatus(roomId), fetchGithubStatus(roomId)]).then(([wechat, linuxdo, github]) => {
-      if (cancelled) return;
-      setIdentityProviders({
-        wechatUinEnabled: wechat.enabled,
-        wechatUinBound: wechat.bound,
-        linuxdoEnabled: linuxdo.enabled,
-        githubEnabled: github.enabled,
-        linuxdoBound: linuxdo.bound,
-        githubBound: github.bound,
+    const loadIdentityProviders = () => {
+      void Promise.all([fetchWechatUinStatus(roomId), fetchLinuxdoStatus(roomId), fetchGithubStatus(roomId)]).then(([wechat, linuxdo, github]) => {
+        if (cancelled) return;
+        setIdentityProviders({
+          wechatUinEnabled: wechat.enabled,
+          wechatUinBound: wechat.bound,
+          linuxdoEnabled: linuxdo.enabled,
+          githubEnabled: github.enabled,
+          linuxdoBound: linuxdo.bound,
+          githubBound: github.bound,
+        });
       });
-    });
+    };
+    loadIdentityProviders();
+    window.addEventListener('openmusic:room-oauth-updated', loadIdentityProviders);
     return () => {
       cancelled = true;
+      window.removeEventListener('openmusic:room-oauth-updated', loadIdentityProviders);
     };
   }, [roomId]);
 
@@ -1695,6 +1742,9 @@ export default function Room() {
       setNeedsPasswordPrompt(false);
       rememberRoomPassword(roomId, roomPassword, accountId);
       rememberRoomVisit(roomId);
+      if (res.unfinishedSongsPrompt && res.unfinishedSongsPrompt.count > 0) {
+        setUnfinishedSongsPrompt(res.unfinishedSongsPrompt);
+      }
       if (
         res.room
         && shouldAutoShowAnnouncement(res.room.id, res.room.announcementEnabled, res.room.announcementText)
@@ -5195,6 +5245,66 @@ export default function Room() {
           onConfirm={() => void handleClearQueue()}
           onCancel={() => setClearQueueConfirmOpen(false)}
         />
+      )}
+
+      {unfinishedSongsPrompt && unfinishedSongsPrompt.count > 0 && createPortal(
+        <div className="pointer-events-auto fixed inset-0 z-[105] flex items-center justify-center p-4" {...modalEventBoundary}>
+          <div className="pointer-events-auto absolute inset-0 room-feature-scrim" aria-hidden />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="unfinished-songs-dialog-title"
+            className="room-feature-dialog relative w-full max-w-md rounded-2xl border border-white/10 p-6 shadow-2xl animate-fade-in"
+          >
+            <h2 id="unfinished-songs-dialog-title" className="text-lg font-semibold text-white">
+              恢复上次未播完歌曲
+            </h2>
+            <p className="mt-2.5 text-sm leading-relaxed text-white/75">
+              检测到上次销毁的房间
+              {unfinishedSongsPrompt.roomName ? `「${unfinishedSongsPrompt.roomName}」` : ''}
+              还有 <span className="font-semibold text-amber-300 tabular-nums">{unfinishedSongsPrompt.count}</span> 首未播完歌曲，是否重新加入当前播放队列？
+            </p>
+            {unfinishedSongsPrompt.preview.length > 0 && (
+              <ul className="mt-4 max-h-44 space-y-1.5 overflow-y-auto rounded-xl border border-white/10 bg-black/25 px-3 py-2.5 text-xs text-white/80">
+                {unfinishedSongsPrompt.preview.map((song, idx) => (
+                  <li key={`${song.source}:${song.id}:${idx}`} className="flex items-center justify-between gap-2">
+                    <span className="truncate font-medium text-white/90">{song.name}</span>
+                    {song.artist && (
+                      <span className="max-w-[42%] flex-shrink-0 truncate text-white/50">{song.artist}</span>
+                    )}
+                  </li>
+                ))}
+                {unfinishedSongsPrompt.count > unfinishedSongsPrompt.preview.length && (
+                  <li className="pt-0.5 text-[11px] text-white/45">
+                    等共 {unfinishedSongsPrompt.count} 首歌曲
+                  </li>
+                )}
+              </ul>
+            )}
+            <p className="mt-3 text-xs text-white/50">
+              选择「不恢复并清除」将立即清除该缓存，之后不再提示。
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={Boolean(unfinishedSongsBusy)}
+                onClick={() => void handleClearUnfinishedSongs()}
+                className="om-press-sm rounded-xl border border-white/10 px-4 py-2 text-sm text-white/75 transition-colors hover:bg-white/10 disabled:opacity-40"
+              >
+                {unfinishedSongsBusy === 'clear' ? '清除中…' : '不恢复并清除'}
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(unfinishedSongsBusy)}
+                onClick={() => void handleRestoreUnfinishedSongs()}
+                className="om-press-sm rounded-xl bg-amber-500 px-4 py-2 text-sm font-medium text-black transition-colors hover:bg-amber-400 disabled:opacity-40"
+              >
+                {unfinishedSongsBusy === 'restore' ? '恢复中…' : '恢复到队列'}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
       )}
 
       {recommendDrawerOpen &&

@@ -4,6 +4,12 @@ const path = require('node:path');
 const { TRAY_LYRICS_BOUNDS, lockLyricsBounds, shouldHideToTray } = require('./windowBehavior.cjs');
 const { DEFAULT_LYRICS_STYLE, normalizeLyricsStyle } = require('./lyrics-style.cjs');
 const { readLyricsPreferences, writeLyricsPreferences } = require('./lyrics-preferences.cjs');
+const {
+  OAUTH_PROTOCOL_SCHEME,
+  findOAuthUrlInArgv,
+  isOAuthOpenUrl,
+  parseOAuthCallbackUrl,
+} = require('./oauthCallback.cjs');
 
 function readPackagedAppUrl() {
   try {
@@ -30,6 +36,8 @@ Menu.setApplicationMenu(null);
 let mainWindow;
 let tray;
 let isQuitting = false;
+let pendingOAuthCallback = null;
+let mainWindowReadyForOAuth = false;
 let lyricsWindow;
 let lyricsSettingsWindow;
 let lyricsStyle = { ...DEFAULT_LYRICS_STYLE };
@@ -85,6 +93,40 @@ function sendToWindow(win, channel, ...args) {
   win.webContents.send(channel, ...args);
 }
 
+function isMainWindowOnExpectedOrigin() {
+  if (!mainWindow || mainWindow.isDestroyed() || !expectedAppOrigin) return false;
+  try {
+    return new URL(mainWindow.webContents.getURL()).origin === expectedAppOrigin;
+  } catch {
+    return false;
+  }
+}
+
+function handleIncomingProtocolUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  const parsed = parseOAuthCallbackUrl(rawUrl);
+  if (!parsed && !isOAuthOpenUrl(rawUrl)) return false;
+  showMainWindow();
+  if (!parsed) return true;
+  pendingOAuthCallback = parsed;
+  if (mainWindowReadyForOAuth && isMainWindowOnExpectedOrigin()) {
+    sendToWindow(mainWindow, 'oauth-callback', parsed);
+  }
+  return true;
+}
+
+function registerOAuthProtocolClient() {
+  try {
+    if (process.defaultApp && process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient(OAUTH_PROTOCOL_SCHEME, process.execPath, [path.resolve(process.argv[1])]);
+    } else {
+      app.setAsDefaultProtocolClient(OAUTH_PROTOCOL_SCHEME);
+    }
+  } catch {
+    // 协议注册失败时不阻断桌面端启动
+  }
+}
+
 function showMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow();
@@ -119,7 +161,16 @@ function createMainWindow() {
   mainWindow.on('show', () => notifyVisibility(true));
   mainWindow.on('restore', () => notifyVisibility(true));
   mainWindow.on('close', (event) => { if (shouldHideToTray(isQuitting)) { event.preventDefault(); mainWindow.hide(); } });
-  mainWindow.on('closed', () => { mainWindow = undefined; });
+  mainWindow.on('closed', () => {
+    mainWindowReadyForOAuth = false;
+    mainWindow = undefined;
+  });
+  mainWindow.webContents.on('did-finish-load', () => {
+    mainWindowReadyForOAuth = isMainWindowOnExpectedOrigin();
+    if (mainWindowReadyForOAuth && pendingOAuthCallback) {
+      sendToWindow(mainWindow, 'oauth-callback', pendingOAuthCallback);
+    }
+  });
   void mainWindow.loadURL(appUrl);
 }
 
@@ -328,6 +379,18 @@ ipcMain.handle('app-show-main', (event) => {
   if (!isTrustedIpcSender(event, [mainWindow])) return;
   showMainWindow();
 });
+ipcMain.handle('open-external', async (event, rawUrl) => {
+  if (!isTrustedIpcSender(event, [mainWindow])) return false;
+  if (!isSafeExternalUrl(rawUrl)) return false;
+  await shell.openExternal(String(rawUrl).trim());
+  return true;
+});
+ipcMain.handle('oauth-consume-pending', (event) => {
+  if (!isTrustedIpcSender(event, [mainWindow])) return null;
+  const payload = pendingOAuthCallback;
+  pendingOAuthCallback = null;
+  return payload;
+});
 ipcMain.handle('app-quit', (event) => {
   if (!isTrustedIpcSender(event, [mainWindow])) return;
   isQuitting = true;
@@ -347,21 +410,51 @@ function createTray() {
   tray.on('double-click', showMainWindow);
 }
 
-app.whenReady().then(() => {
-  lyricsPreferencesPath = path.join(app.getPath('userData'), 'lyrics-preferences.json');
-  const preferences = readLyricsPreferences(lyricsPreferencesPath);
-  lyricsStyle = preferences.style;
-  lyricsLocked = preferences.locked;
-  lyricsPosition = preferences.position;
-  createMainWindow(); createTray();
-  try {
-    globalShortcut.register(GLOBAL_FAVORITE_SHORTCUT, triggerGlobalFavorite);
-  } catch {
-    // 快捷键被其他程序占用时静默降级，仍可从托盘菜单触发
-  }
-  screen.on('display-metrics-changed', () => constrainLyricsWindow());
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); else showMainWindow(); });
-});
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_event, argv) => {
+    const incomingUrl = findOAuthUrlInArgv(argv);
+    if (incomingUrl) {
+      handleIncomingProtocolUrl(incomingUrl);
+      return;
+    }
+    showMainWindow();
+  });
+
+  app.on('open-url', (event, rawUrl) => {
+    event.preventDefault();
+    if (app.isReady()) {
+      handleIncomingProtocolUrl(rawUrl);
+    } else {
+      const parsed = parseOAuthCallbackUrl(rawUrl);
+      if (parsed) pendingOAuthCallback = parsed;
+    }
+  });
+
+  app.whenReady().then(() => {
+    registerOAuthProtocolClient();
+    const initialOAuthUrl = findOAuthUrlInArgv(process.argv);
+    if (initialOAuthUrl) {
+      const parsed = parseOAuthCallbackUrl(initialOAuthUrl);
+      if (parsed) pendingOAuthCallback = parsed;
+    }
+    lyricsPreferencesPath = path.join(app.getPath('userData'), 'lyrics-preferences.json');
+    const preferences = readLyricsPreferences(lyricsPreferencesPath);
+    lyricsStyle = preferences.style;
+    lyricsLocked = preferences.locked;
+    lyricsPosition = preferences.position;
+    createMainWindow(); createTray();
+    try {
+      globalShortcut.register(GLOBAL_FAVORITE_SHORTCUT, triggerGlobalFavorite);
+    } catch {
+      // 快捷键被其他程序占用时静默降级，仍可从托盘菜单触发
+    }
+    screen.on('display-metrics-changed', () => constrainLyricsWindow());
+    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); else showMainWindow(); });
+  });
+}
 app.on('will-quit', () => {
   try { globalShortcut.unregisterAll(); } catch { /* ignore */ }
 });

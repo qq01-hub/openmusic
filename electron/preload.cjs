@@ -6,6 +6,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   sendLyricsPulse: (payload) => ipcRenderer.send('lyrics-pulse', payload),
   onLyricsClosed: (listener) => { const handler = () => listener(); ipcRenderer.on('lyrics-closed', handler); return () => ipcRenderer.removeListener('lyrics-closed', handler); },
   onGlobalToggleFavorite: (listener) => { const handler = () => listener(); ipcRenderer.on('global-toggle-favorite', handler); return () => ipcRenderer.removeListener('global-toggle-favorite', handler); },
+  openExternal: (url) => ipcRenderer.invoke('open-external', url),
+  consumePendingOAuthCallback: () => ipcRenderer.invoke('oauth-consume-pending'),
+  onOAuthCallback: (listener) => {
+    const handler = (_event, payload) => listener(payload);
+    ipcRenderer.on('oauth-callback', handler);
+    return () => ipcRenderer.removeListener('oauth-callback', handler);
+  },
   onWindowVisibilityChange: (listener) => {
     const handler = (_event, visible) => listener(Boolean(visible));
     ipcRenderer.on('window-visibility-change', handler);

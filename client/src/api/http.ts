@@ -36,6 +36,18 @@ function isWechatAccountBindRequest(pathname: string, body: BodyInit | null | un
   }
 }
 
+function readClientOAuthExchangePurpose(pathname: string, body: BodyInit | null | undefined): string {
+  if (!['/api/auth/github/client-exchange', '/api/auth/linuxdo/client-exchange'].includes(pathname) || typeof body !== 'string') {
+    return '';
+  }
+  try {
+    const parsed = JSON.parse(body) as { purpose?: unknown } | null;
+    return typeof parsed?.purpose === 'string' ? parsed.purpose : '';
+  } catch {
+    return '';
+  }
+}
+
 function blockedSyntheticResponse(): Response {
   const code = getSiteAccessBlockCode() || SOFT_BLOCK_CODES.SITE_BAN;
   // 本地短路：不发网络请求。DevTools 里看起来像接口返回，实为前端冻结后的假响应。
@@ -92,7 +104,20 @@ export async function fetchWithTimeout(
   try {
     const pathname = sameOriginApi ? new URL(url, window.location.origin).pathname.toLowerCase() : '';
     const wechatBinding = isWechatAccountBindRequest(pathname, initFinal.body);
-    if (['/api/auth/email/login', '/api/auth/email/register', '/api/auth/wechat/account'].includes(pathname) && method === 'POST' && !wechatBinding) { forgetAccountAccess(); setDeviceSession(''); }
+    const clientOAuthExchangePurpose = readClientOAuthExchangePurpose(pathname, initFinal.body);
+    const clientOAuthLogin = clientOAuthExchangePurpose === 'account-login' && method === 'POST';
+    const clientOAuthBind = clientOAuthExchangePurpose === 'account-bind' && method === 'POST';
+    if (
+      (
+        ['/api/auth/email/login', '/api/auth/email/register', '/api/auth/wechat/account'].includes(pathname)
+        && method === 'POST'
+        && !wechatBinding
+      )
+      || clientOAuthLogin
+    ) {
+      forgetAccountAccess();
+      setDeviceSession('');
+    }
     const generation = getAccountSessionGeneration();
     const assertCurrent = () => {
       if (generation !== getAccountSessionGeneration()) throw createAccountSessionSupersededError('账户已变化，请重新操作');
@@ -142,8 +167,8 @@ export async function fetchWithTimeout(
       const headers = new Headers(initFinal.headers || (input instanceof Request ? input.headers : undefined));
       const oauthLogin = ['/api/auth/github/start', '/api/auth/linuxdo/start'].includes(pathname)
         && new URL(url, window.location.origin).searchParams.get('purpose') === 'account-login';
-      const login = oauthLogin || (['/api/auth/email/login', '/api/auth/email/register', '/api/auth/wechat/account', '/api/auth/device-login', '/api/auth/device-migrate'].includes(pathname) && !wechatBinding);
-      const authenticatedAuth = pathname === '/api/auth/human-challenge' || pathname === '/api/auth/delete' || wechatBinding || pathname === '/api/auth/nickname' || pathname.startsWith('/api/auth/email/bind') || pathname.includes('/unbind') || pathname.startsWith('/api/auth/wechat-uin/') && method === 'POST' || (pathname.endsWith('/start') && new URL(url, window.location.origin).searchParams.get('purpose') === 'account-bind');
+      const login = oauthLogin || clientOAuthLogin || (['/api/auth/email/login', '/api/auth/email/register', '/api/auth/wechat/account', '/api/auth/device-login', '/api/auth/device-migrate'].includes(pathname) && !wechatBinding);
+      const authenticatedAuth = pathname === '/api/auth/human-challenge' || pathname === '/api/auth/delete' || wechatBinding || clientOAuthBind || pathname === '/api/auth/nickname' || pathname.startsWith('/api/auth/email/bind') || pathname.includes('/unbind') || pathname.startsWith('/api/auth/wechat-uin/') && method === 'POST' || (pathname.endsWith('/start') && new URL(url, window.location.origin).searchParams.get('purpose') === 'account-bind');
       if ((!hasAnonymousAccess() && ((businessRequest && pathname !== '/api/media-proxy') || authenticatedAuth)) || login) {
         const body = typeof initFinal.body === 'string' ? initFinal.body : input instanceof Request ? await input.clone().text() : '';
         const target = new URL(url, window.location.origin);

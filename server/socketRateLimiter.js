@@ -78,6 +78,8 @@ const ACTION_EVENTS = new Set([
 
 const EXTRA_POLICIES = new Map([
   ['add_songs', { windowMs: 60_000, max: 6 }],
+  ['restore_unfinished_songs', { windowMs: 60_000, max: 10 }],
+  ['clear_unfinished_songs', { windowMs: 60_000, max: 10 }],
   ['destroy_room', { windowMs: 60_000, max: 3 }],
   ['send_chat', { windowMs: 60_000, max: 30 }],
   ['recall_chat', { windowMs: 60_000, max: 30 }],

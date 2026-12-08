@@ -14,6 +14,7 @@ const PUBLIC_POST = new Set([
   '/api/auth/logout', '/api/auth/delete', '/api/auth/human-challenge',
   '/api/auth/refresh', '/api/auth/device-login', '/api/auth/device-migrate', '/api/auth/device-mismatch',
   '/api/auth/wechat/start', '/api/auth/wechat/poll', '/api/auth/wechat/account',
+  '/api/auth/github/client-exchange', '/api/auth/linuxdo/client-exchange',
 ]);
 
 export function isAccountPublicPath(path, method) {

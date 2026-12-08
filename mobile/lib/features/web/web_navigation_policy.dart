@@ -59,3 +59,22 @@ WebNavigationDecision decideWebNavigation({
   }
   return WebNavigationDecision.block;
 }
+
+Map<String, String>? parseClientOAuthCallbackUri(Uri? uri) {
+  if (uri == null) return null;
+  if (uri.scheme.toLowerCase() != 'openmusic') return null;
+  if (uri.host.toLowerCase() != 'auth') return null;
+  if (uri.path != '/callback') return null;
+  final provider = (uri.queryParameters['provider'] ?? '').trim().toLowerCase();
+  final ticket = (uri.queryParameters['ticket'] ?? '').trim();
+  final purpose = (uri.queryParameters['purpose'] ?? '').trim();
+  const allowedProviders = {'github', 'linuxdo'};
+  const allowedPurposes = {'account-login', 'account-bind', 'bind', 'recover'};
+  if (!allowedProviders.contains(provider)) return null;
+  if (!RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(ticket)) return null;
+  return {
+    'provider': provider,
+    'ticket': ticket,
+    if (allowedPurposes.contains(purpose)) 'purpose': purpose,
+  };
+}

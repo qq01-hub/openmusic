@@ -44,6 +44,7 @@ import {
   recordRoomHighlightSignal,
   clearRoomHighlights,
 } from "./roomHighlights.js";
+import { saveUnfinishedSongsForRoom } from "./roomUnfinishedSongs.js";
 import {
   computeRoomTasteMatch,
   computeRandomMatchTasteBoost,
@@ -778,6 +779,9 @@ function destroyRoomNow(roomId) {
   clearSkipRequestExpiryTimersForRoom(id);
   pendingPersistRooms.delete(id);
   cancelQueuedRoomSave(id);
+  void saveUnfinishedSongsForRoom(room, "auto_destroy").catch((err) => {
+    console.error(`保存房间 ${id} 未播完歌曲失败:`, err?.message || err);
+  });
   rooms.delete(id);
   invalidateRoomsListCache();
   void deleteRoomChatImages(id).catch((err) => {
@@ -817,7 +821,7 @@ function getRoomEmptySince(room) {
 }
 
 /** 兜底清扫：定时器丢失 / 异步删图竞态导致的僵尸空房 */
-function sweepStaleEmptyRooms() {
+export function sweepStaleEmptyRooms() {
   const ttlMs = getRuntimeConfig().roomEmptyTtlMs;
   const now = Date.now();
   const hardLimitMs = Math.max(60 * 60 * 1000, (ttlMs > 0 ? ttlMs : 60_000) * 2);
@@ -972,6 +976,7 @@ export function snapshotRoomForStorage(room) {
     memberTiers: serializeMemberTiersMap(room.memberTiers),
     memberSettings: serializeMemberSettings(room.memberSettings),
     adminSelfManageMemberTierEnabled: Boolean(room.adminSelfManageMemberTierEnabled),
+    ...(room.offerUnfinishedSongsPrompt ? { offerUnfinishedSongsPrompt: true } : {}),
     createdAt: room.createdAt,
     lastJoinedAt: Number(room.lastJoinedAt) || room.createdAt || Date.now(),
     emptySince: room.users.size === 0
@@ -1020,6 +1025,7 @@ export function restoreRoomFromStorage(data) {
   room.ownerAccountId = typeof data.ownerAccountId === 'string' && data.ownerAccountId.trim()
     ? data.ownerAccountId.trim().slice(0, 128)
     : null;
+  room.offerUnfinishedSongsPrompt = Boolean(data.offerUnfinishedSongsPrompt);
   room.creatorDeviceId = sanitizeCreatorId(data.creatorDeviceId) || null;
   room.creatorIp = String(data.creatorIp || "").trim().slice(0, 64) || null;
   room.ownerLastJoinedAtByUserId = new Map(
@@ -1477,6 +1483,7 @@ function createEmptyRoom(roomId, name, passwordHash = null) {
     mutedUserIds: new Set(),
     creatorId: null,
     ownerAccountId: null,
+    offerUnfinishedSongsPrompt: false,
     creatorDeviceId: null,
     creatorIp: null,
     ownerLastJoinedAtByUserId: new Map(),
@@ -2453,6 +2460,7 @@ export async function createRoom({ name, password, creatorId, creatorDeviceId, c
       ? ownerAccountId.trim().slice(0, 128)
       : null;
     room.creatorDeviceId = sanitizeCreatorId(creatorDeviceId) || null;
+    room.offerUnfinishedSongsPrompt = true;
   }
   const ip = String(creatorIp || "").trim().slice(0, 64);
   if (ip) room.creatorIp = ip;
@@ -2539,7 +2547,11 @@ export async function reuseIdleOwnedRoom(roomId, { name, password } = {}) {
     room.isLocked = Boolean(trimmed);
   }
 
-  // 当作新建：清掉上次残留的曲目/播放状态，避免「空房却无法复用」
+  // 当作新建：先保存尚未播完的用户点播歌曲，再清掉上次残留状态
+  await saveUnfinishedSongsForRoom(room, "room_reused").catch((err) => {
+    console.error(`复用房间 ${room.id} 前保存未播完歌曲失败:`, err?.message || err);
+  });
+  room.offerUnfinishedSongsPrompt = true;
   room.queue = [];
   room.current = null;
   room.isPlaying = false;
@@ -3037,7 +3049,7 @@ export async function setRoomProtectedFromDestroy(roomId, enabled) {
 }
 
   // 管理后台：立即解散房间（调用方负责先踢出房内 socket）
-export function adminDestroyRoom(roomId) {
+export function adminDestroyRoom(roomId, options = {}) {
   const id = roomId?.toUpperCase();
   const room = rooms.get(id);
   if (!room) return { success: false, error: "房间不存在" };
@@ -3048,6 +3060,9 @@ export function adminDestroyRoom(roomId) {
   pendingPersistRooms.delete(id);
   cancelQueuedRoomSave(id);
   protectedRoomIds.delete(id);
+  void saveUnfinishedSongsForRoom(room, options?.reason || "manual_destroy").catch((err) => {
+    console.error(`保存房间 ${id} 未播完歌曲失败:`, err?.message || err);
+  });
   const redis = getRedisClient();
   if (redis) {
     void redis.sRem(PROTECTED_ROOMS_REDIS_KEY, id).catch((err) => console.error(`Redis: 清理房间 ${id} 保活状态失败:`, err.message));
@@ -3133,6 +3148,22 @@ export function broadcastAdminSystemMessage(text, { roomIds } = {}) {
   }
 
   return { success: true, roomCount: deliveries.length, deliveries };
+}
+
+export function clearRoomUnfinishedSongsPrompt(roomId) {
+  const room = rooms.get(String(roomId || "").toUpperCase());
+  if (!room || !room.offerUnfinishedSongsPrompt) return false;
+  room.offerUnfinishedSongsPrompt = false;
+  persistRoom(room);
+  return true;
+}
+
+export function appendRoomSystemMessage(roomId, text) {
+  const room = rooms.get(String(roomId || "").toUpperCase());
+  if (!room) return null;
+  const message = appendSystemChatMessage(room, text);
+  if (message) persistRoom(room);
+  return message;
 }
 
 export function getRoomPublic(roomId) {
@@ -5110,7 +5141,9 @@ export async function addToQueue(roomId, song, requestedByUser, options = {}) {
     });
   }
 
-  const systemMessage = appendSystemChatMessage(room, `${formatActorName(requestedBy)} ${jump ? "点歌并插队" : "点了"} ${formatSongTitle(item)}`);
+  const systemMessage = options.silentSystemMessage
+    ? null
+    : appendSystemChatMessage(room, `${formatActorName(requestedBy)} ${jump ? "点歌并插队" : "点了"} ${formatSongTitle(item)}`);
   persistRoom(room);
   return { room: serializeRoom(room), systemMessage };
 }
