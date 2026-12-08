@@ -1019,13 +1019,13 @@ export function resolvePersonaStickerRole({ roomPersona = '', botName = '' } = {
   if (!persona && /\bgpt\b|chatgpt|gpt\s*娘/iu.test(name)) {
     return 'gpt-niang';
   }
-  if (persona.startsWith('你是OpenMusic听歌房里的傲娇猫友') || /傲娇猫友|傲娇猫|猫娘/u.test(persona)) {
+  if (persona.startsWith('你是OpenMusic听歌房里的傲娇猫友') || /傲娇猫友|猫系小傲娇|傲娇猫|猫娘|小猫搭子/u.test(persona)) {
     return 'tsundere-cat';
   }
-  if (persona.startsWith('你是OpenMusic听歌房里嘴欠心软的毒舌损友') || /毒舌损友/u.test(persona)) {
+  if (persona.startsWith('你是OpenMusic听歌房里嘴欠心软的毒舌损友') || /毒舌损友|欢喜冤家损友/u.test(persona)) {
     return 'sharp-tongued';
   }
-  if (persona.startsWith('你是OpenMusic听歌房里元气满满的听歌搭子') || /元气搭子|元气满满的听歌搭子/u.test(persona)) {
+  if (persona.startsWith('你是OpenMusic听歌房里元气满满的听歌搭子') || /元气搭子|元气小太阳|元气满满的听歌搭子/u.test(persona)) {
     return 'energetic-buddy';
   }
   return 'dafeiyu';

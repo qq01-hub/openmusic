@@ -25,6 +25,14 @@ import {
   getSongHistory,
   setRoomPlayModeOnBehalfOfUser,
   setRoomFmModeOnBehalfOfUser,
+  setPlayingOnBehalfOfUser,
+  seekToOnBehalfOfUser,
+  setRoomPlaybackRateOnBehalfOfUser,
+  adjustRoomLyricsOnBehalfOfUser,
+  shuffleQueueOnBehalfOfUser,
+  handleRoomRequestOnBehalfOfUser,
+  renameRoomOnBehalfOfUser,
+  setRoomAnnouncementOnBehalfOfUser,
   jumpQueueSongOnBehalfOfUser,
   removeQueueSongOnBehalfOfUser,
   likeQueueSongOnBehalfOfUser,
@@ -51,7 +59,7 @@ import {
 } from './aiModelService.js';
 import { appendRoomAiTurn, getRoomAiContextMessages } from './roomAiContext.js';
 import { MAX_CHAT_SONG_CARDS, sanitizeChatSongCards } from './chatSongCard.js';
-import { listFavoriteSongs } from './roomStorage.js';
+import { listFavoriteSongs, setFavoriteSong } from './roomStorage.js';
 import { sanitizeFavoriteSongInput } from './favoriteSongInput.js';
 import { incrementMetric } from './logger.js';
 import { searchWeb } from './aiWebSearch.js';
@@ -69,6 +77,8 @@ import {
   getAiSongCandidates,
   recordAiUserViolation,
   getRoomAiEmotionSummary,
+  isApologyText,
+  getSocialTierToneHint,
 } from './roomAiUserState.js';
 
 const MAX_TOOL_ROUNDS = 8;
@@ -84,6 +94,10 @@ const AI_RETRY_BACKOFF_MS = [2000, 5000];
  */
 const MUTATING_TOOL_NAMES = new Set([
   'request_song',
+  'favorite_song',
+  'control_playback',
+  'manage_queue',
+  'update_room_info',
   'skip_song',
   'request_skip_song',
   'set_play_mode',
@@ -97,6 +111,71 @@ const MUTATING_TOOL_NAMES = new Set([
   'update_member_context',
   'control_desk_pet',
 ]);
+
+const FAST_SKIP_LINES = {
+  dafeiyu: {
+    skipped: ['切好啦，换下一首听听~', '切啦切啦，下一首安排上', '行，跳过这首啦'],
+    requested: ['帮你递了切歌申请啦，等房主点个头', '切歌申请提交咯，看看房主给不给过'],
+    idle: ['切完啦，这会儿队里空着呢，想听啥点一首？'],
+  },
+  'gpt-niang': {
+    skipped: ['切好了，希望下一首能入你法眼', '行吧，帮你换一首了'],
+    requested: ['切歌申请递上去了，等房主拍板吧'],
+    idle: ['切完啦，队列空了，想听什么自己点'],
+  },
+  'sharp-tongued': {
+    skipped: ['切了切了，耳朵真挑', '行，跳过这首，下首别又嫌难听啊'],
+    requested: ['申请发房主那儿了，等大佬批吧'],
+    idle: ['切完啦，后面没歌了，快补两首'],
+  },
+  'tsundere-cat': {
+    skipped: ['哼，帮你切好了喵', '行行行，换下一首啦'],
+    requested: ['帮你喊房主切歌了，等着吧喵'],
+    idle: ['切完啦，队里没歌了喵，快点新的'],
+  },
+  'energetic-buddy': {
+    skipped: ['火速切好啦！听听下一首~', '切掉啦，换个新心情！'],
+    requested: ['已经帮你申请切歌啦，等房主通过一下~'],
+    idle: ['切完啦，队列刚好空出来，快来点新歌！'],
+  },
+};
+
+const COLD_SHOULDER_LINES = {
+  dafeiyu: ['不想搭理你，冷静会儿再好好说话', '还在气头上呢，别来套近乎', '先消停会儿吧，懒得回你'],
+  'gpt-niang': ['懒得理你，学会好好说话再来', '我记仇的，先晾你一会儿'],
+  'sharp-tongued': ['一边凉快去，现在不想搭理你', '嘴欠完了还想让我陪聊？免谈'],
+  'tsundere-cat': ['哼，不想理你，走开喵', '气还没消呢，别蹭过来'],
+  'energetic-buddy': ['我现在有点不开心，先缓一缓再聊吧', '你刚那样说挺伤人的，先别找我啦'],
+};
+
+function pickRandomLine(list) {
+  return list[Math.floor(Math.random() * list.length)] || list[0];
+}
+
+export function formatAiFastActionReply(kind, { roomPersona = '', botName = '', nextSong = null, error = '' } = {}) {
+  const role = resolvePersonaStickerRole({ roomPersona, botName });
+  const bank = FAST_SKIP_LINES[role] || FAST_SKIP_LINES.dafeiyu;
+  if (error) {
+    if (role === 'tsundere-cat') return `没切动，${error}喵`;
+    if (role === 'sharp-tongued') return `切不了，${error}`;
+    if (role === 'gpt-niang') return `切不了，${error}，自己看着办`;
+    return `没法直接切呢，${error}`;
+  }
+  if (kind === 'requested') return pickRandomLine(bank.requested);
+  if (kind === 'skipped') {
+    if (nextSong?.name) {
+      const base = pickRandomLine(bank.skipped);
+      return `${base} 接下来是《${nextSong.name}》`;
+    }
+    return pickRandomLine(bank.idle || bank.skipped);
+  }
+  return pickRandomLine(bank.skipped);
+}
+
+function pickColdShoulderReply({ roomPersona = '', botName = '' } = {}) {
+  const role = resolvePersonaStickerRole({ roomPersona, botName });
+  return pickRandomLine(COLD_SHOULDER_LINES[role] || COLD_SHOULDER_LINES.dafeiyu);
+}
 const aiQueue = [];
 const aiActiveTasks = new Map();
 const aiRecentRequestIds = new Map();
@@ -475,14 +554,26 @@ export function compactAiToolResultForModel(name, result) {
   if (Array.isArray(result.viewerQueuePreview)) {
     compact.ownQueue = result.viewerQueuePreview.slice(0, 3).map(compactSongForModel).filter(Boolean);
   }
-  for (const key of ['queueCount', 'onlineCount', 'total', 'matchedTotal', 'offset', 'nextOffset', 'requestedCount', 'limit', 'playbackRate']) {
+  for (const key of ['queueCount', 'onlineCount', 'total', 'matchedTotal', 'offset', 'nextOffset', 'requestedCount', 'limit', 'playbackRate', 'timeSec', 'offsetSec', 'delta']) {
     if (result[key] !== undefined && result[key] !== null) compact[key] = result[key];
   }
-  for (const key of ['isPlaying', 'loadingNext', 'hasMore', 'canRequestSong', 'ownIsPlaying']) {
+  for (const key of ['isPlaying', 'loadingNext', 'hasMore', 'canRequestSong', 'ownIsPlaying', 'favorite', 'liked', 'enabled']) {
     if (result[key] !== undefined) compact[key] = Boolean(result[key]);
   }
-  for (const key of ['playMode', 'fmMode', 'fmSource', 'actorRole']) {
-    if (result[key] !== undefined && result[key] !== null) compact[key] = String(result[key]).slice(0, 40);
+  for (const key of ['playMode', 'fmMode', 'fmSource', 'actorRole', 'roomName', 'decision', 'type', 'queueId']) {
+    if (result[key] !== undefined && result[key] !== null) compact[key] = String(result[key]).slice(0, 60);
+  }
+  if (Array.isArray(result.added)) {
+    compact.added = result.added.slice(0, 10).map((item) => ({
+      name: String(item?.name || '').slice(0, 80),
+      artist: String(item?.artist || '').slice(0, 60),
+    }));
+  }
+  if (Array.isArray(result.failed)) {
+    compact.failed = result.failed.slice(0, 6).map((item) => ({
+      id: String(item?.id || '').slice(0, 60),
+      error: String(item?.error || '').slice(0, 120),
+    }));
   }
   if (result.permissions && typeof result.permissions === 'object') {
     const permissions = result.permissions;
@@ -1022,7 +1113,8 @@ async function executeTool(name, args, ctx) {
   if (AI_FORBIDDEN_ROOM_TOOL_NAMES.has(name)) {
     return {
       success: false,
-      error: 'AI 不允许执行解散房间操作；请房主手动在房间设置中确认解散。',
+      code: 'FORBIDDEN_ROOM_ACTION',
+      error: '该高危房间操作不支持由 AI 代操，请房主在房间设置界面手动操作。',
     };
   }
 
@@ -1233,7 +1325,119 @@ async function executeTool(name, args, ctx) {
       };
     }
 
+    case 'favorite_song': {
+      if (!perms.canFavorite) {
+        return { success: false, code: 'FORBIDDEN', error: perms.error || '当前身份无法操作收藏' };
+      }
+      const wantFavorite = args.favorite !== false;
+      const requestedId = String(args.id || '').trim();
+      const requestedServer = String(args.server || '').trim();
+      let target = null;
+      if (requestedId) {
+        const matched = findRememberedSong(ctx, requestedId, requestedServer);
+        if (!matched) {
+          return { success: false, code: 'CANDIDATE_NOT_FOUND', error: '该歌曲不在已查候选中，请先搜索或省略 id 操作当前在播曲' };
+        }
+        target = {
+          id: matched.id,
+          source: matched.server || requestedServer || 'netease',
+          name: matched.name,
+          artist: matched.artist,
+          pic: matched.pic || '',
+        };
+      } else {
+        const liveRoom = getRoomInternal(roomId);
+        if (!liveRoom?.current) {
+          return { success: false, code: 'NO_CURRENT_SONG', error: '当前没有正在播放的歌曲' };
+        }
+        target = {
+          id: liveRoom.current.id,
+          source: liveRoom.current.source || 'netease',
+          name: liveRoom.current.name,
+          artist: liveRoom.current.artist,
+          pic: liveRoom.current.pic || '',
+        };
+      }
+      const clean = sanitizeFavoriteSongInput(target);
+      if (!clean) return { success: false, code: 'INVALID_SONG', error: '歌曲数据无效，无法收藏' };
+      const saved = await setFavoriteSong(userId, clean, wantFavorite);
+      if (saved.error) return { success: false, code: 'FAVORITE_FAILED', error: saved.error };
+      if (!getAiActorPermissions(roomId, userId).inRoom) {
+        return { success: false, code: 'ROOM_MEMBERSHIP_REQUIRED', error: '成员已离开房间' };
+      }
+      return {
+        success: true,
+        favorite: Boolean(saved.favorite),
+        song: { name: clean.name, artist: clean.artist },
+      };
+    }
+
     case 'request_song': {
+      // 批量点歌通道（最多 10 首），逐首校验权限/冷却/上限，避免多轮循环
+      if (Array.isArray(args.songs) && args.songs.length > 0) {
+        const batch = args.songs.slice(0, 10);
+        const added = [];
+        const failed = [];
+        let shouldBroadcast = false;
+        for (const item of batch) {
+          const itemId = String(item?.id || '').trim();
+          const itemServer = String(item?.server || '').trim();
+          if (!itemId) {
+            failed.push({ id: '', error: '缺少歌曲 ID' });
+            continue;
+          }
+          const matched = findRememberedSong(ctx, itemId, itemServer);
+          if (!matched) {
+            failed.push({ id: itemId, error: '不在已查询的真实候选中' });
+            continue;
+          }
+          const song = {
+            id: matched.id,
+            name: matched.name,
+            artist: matched.artist,
+            pic: matched.pic,
+            url: '',
+            source: matched.server || itemServer || 'netease',
+          };
+          const songLedgerKey = `requested_song:${song.source}:${song.id}`;
+          if (ctx.executionLedger.has(songLedgerKey)) {
+            added.push({ name: song.name, artist: song.artist });
+            continue;
+          }
+          const gate = assertAiCanRequestSong(roomId, userId);
+          if (gate.error) {
+            failed.push({ id: song.id, error: gate.error });
+            break;
+          }
+          if (song.source === 'netease' && !/^\d+$/.test(song.id)) {
+            failed.push({ id: song.id, error: '网易云歌曲 ID 无效' });
+            continue;
+          }
+          const res = await addToQueue(roomId, song, { id: userId, nickname: userNickname || '用户' });
+          if (res.error) {
+            failed.push({ id: song.id, error: res.error });
+            continue;
+          }
+          if (!isSongQueuedOrPlaying(res.room, song)) {
+            failed.push({ id: song.id, error: '未能确认歌曲入队' });
+            continue;
+          }
+          if (res.systemMessage && emitSystem) emitSystem(res.systemMessage);
+          shouldBroadcast = true;
+          recordAiSongRequest(roomId, userId, song);
+          ctx.executionLedger.set(songLedgerKey, { success: true, song: { name: song.name, artist: song.artist } });
+          added.push({ name: song.name, artist: song.artist });
+        }
+        if (shouldBroadcast && broadcastRoom) broadcastRoom();
+        return {
+          success: added.length > 0,
+          requestedCount: added.length,
+          added,
+          ...(failed.length ? { failed } : {}),
+          ...(added.length === 0 ? { error: failed[0]?.error || '未能成功点歌' } : {}),
+        };
+      }
+
       const requestedId = String(args.id || '').trim();
       const requestedName = String(args.name || '').trim();
       const requestedArtist = String(args.artist || '').trim();
@@ -1306,21 +1510,130 @@ async function executeTool(name, args, ctx) {
       return response;
     }
 
+    case 'control_playback': {
+      const action = String(args.action || '').trim();
+      if (action === 'skip') {
+        return executeTool('skip_song', { reason: args.reason, queueId: args.queueId }, ctx);
+      }
+      if (action === 'request_skip') {
+        return executeTool('request_skip_song', {}, ctx);
+      }
+      if (action === 'play_mode') {
+        return executeTool('set_play_mode', { mode: args.playMode }, ctx);
+      }
+      if (action === 'fm_mode') {
+        return executeTool('set_fm_mode', { mode: args.fmMode, source: args.fmSource }, ctx);
+      }
+      if (action === 'pause' || action === 'resume') {
+        const result = setPlayingOnBehalfOfUser(roomId, userId, action === 'resume', args.queueId || '');
+        if (result.error) return { success: false, code: result.code || 'PAUSE_FAILED', error: result.error };
+        if (result.systemMessage && emitSystem) emitSystem(result.systemMessage);
+        if (broadcastRoom) broadcastRoom();
+        return {
+          success: true,
+          isPlaying: result.isPlaying,
+          song: result.song ? { name: result.song.name, artist: result.song.artist } : undefined,
+        };
+      }
+      if (action === 'seek') {
+        const result = seekToOnBehalfOfUser(roomId, userId, args.timeSec, args.queueId || '');
+        if (result.error) return { success: false, code: result.code || 'SEEK_FAILED', error: result.error };
+        if (broadcastRoom) broadcastRoom();
+        return {
+          success: true,
+          timeSec: result.timeSec,
+          song: result.song ? { name: result.song.name, artist: result.song.artist } : undefined,
+        };
+      }
+      if (action === 'playback_rate') {
+        const result = setRoomPlaybackRateOnBehalfOfUser(roomId, userId, args.playbackRate);
+        if (result.error) return { success: false, code: result.code || 'RATE_FAILED', error: result.error };
+        if (broadcastRoom) broadcastRoom();
+        return { success: true, playbackRate: result.playbackRate };
+      }
+      if (action === 'lyrics_offset') {
+        const result = adjustRoomLyricsOnBehalfOfUser(roomId, userId, args.lyricDelta);
+        if (result.error) return { success: false, code: result.code || 'LYRIC_FAILED', error: result.error };
+        if (broadcastRoom) broadcastRoom();
+        return { success: true, delta: result.delta, offsetSec: result.offsetSec };
+      }
+      return { success: false, code: 'INVALID_ACTION', error: `不支持的播放动作: ${action}` };
+    }
+
+    case 'manage_queue': {
+      const action = String(args.action || '').trim();
+      if (action === 'like') {
+        return executeTool('like_queue_song', { queueId: args.queueId, queueIndex: args.queueIndex, songName: args.songName }, ctx);
+      }
+      if (action === 'jump') {
+        return executeTool('jump_queue_song', { queueId: args.queueId, queueIndex: args.queueIndex, songName: args.songName }, ctx);
+      }
+      if (action === 'remove') {
+        return executeTool('remove_queue_song', { queueId: args.queueId, queueIndex: args.queueIndex, songName: args.songName }, ctx);
+      }
+      if (action === 'shuffle') {
+        const result = shuffleQueueOnBehalfOfUser(roomId, userId);
+        if (result.error) return { success: false, code: result.code || 'SHUFFLE_FAILED', error: result.error };
+        if (broadcastRoom) broadcastRoom();
+        return { success: true, queueCount: result.room?.queue?.length ?? getRoomInternal(roomId)?.queue?.length ?? 0 };
+      }
+      if (['approve_skip', 'reject_skip', 'approve_jump', 'reject_jump'].includes(action)) {
+        const type = action.endsWith('jump') ? 'jump' : 'skip';
+        const decision = action.startsWith('reject') ? 'reject' : 'approve';
+        const result = await handleRoomRequestOnBehalfOfUser(roomId, userId, {
+          type, decision, requestId: args.requestId,
+        });
+        if (result.error) return { success: false, code: result.code || 'APPROVAL_FAILED', error: result.error };
+        if (broadcastRoom) broadcastRoom();
+        return {
+          success: true,
+          type,
+          decision,
+          song: result.request?.songName ? { name: result.request.songName, artist: '' } : undefined,
+        };
+      }
+      return { success: false, code: 'INVALID_ACTION', error: `不支持的队列动作: ${action}` };
+    }
+
+    case 'update_room_info': {
+      const hasName = args.name !== undefined;
+      const hasAnnouncement = args.announcementEnabled !== undefined || args.announcementText !== undefined;
+      if (!hasName && !hasAnnouncement) {
+        return { success: false, code: 'INVALID_ARGUMENTS', error: '请提供要修改的房间名称或公告内容' };
+      }
+      const outcome = { success: true };
+      if (hasName) {
+        const renamed = renameRoomOnBehalfOfUser(roomId, userId, args.name);
+        if (renamed.error) return { success: false, code: renamed.code || 'RENAME_FAILED', error: renamed.error };
+        outcome.roomName = renamed.roomName;
+      }
+      if (hasAnnouncement) {
+        const ann = setRoomAnnouncementOnBehalfOfUser(roomId, userId, {
+          ...(args.announcementEnabled !== undefined ? { enabled: Boolean(args.announcementEnabled) } : {}),
+          ...(args.announcementText !== undefined ? { text: String(args.announcementText) } : {}),
+        });
+        if (ann.error) return { success: false, code: ann.code || 'ANNOUNCEMENT_FAILED', error: ann.error };
+        outcome.enabled = ann.enabled;
+        outcome.message = ann.enabled ? `公告已更新：${ann.text}` : '房间公告已关闭';
+      }
+      if (broadcastRoom) broadcastRoom();
+      return outcome;
+    }
+
     case 'skip_song': {
       const latest = getAiActorPermissions(roomId, userId);
       ctx.permissions = latest;
       if (!latest.canSkipDirectly) {
         return {
           success: false,
-          error: '当前用户不是房主/管理员，不能直接切歌',
+          code: 'SKIP_FORBIDDEN',
+          error: '仅房主或管理员可直接切歌',
           canRequestSkip: latest.canRequestSkip,
-          hint: latest.canRequestSkip
-            ? '请改用 request_skip_song 帮用户提交切歌申请'
-            : '请向用户说明其没有切歌权限',
         };
       }
       const result = await skipSongOnBehalfOfUser(roomId, userId, {
         reasonText: String(args.reason || '').trim().slice(0, 40),
+        expectedQueueId: args.queueId || undefined,
         botName,
       });
       if (result.error) {
@@ -1409,6 +1722,7 @@ async function executeTool(name, args, ctx) {
 
     case 'jump_queue_song': {
       const result = await jumpQueueSongOnBehalfOfUser(roomId, userId, {
+        queueId: args.queueId,
         queueIndex: args.queueIndex,
         songName: args.songName,
       });
@@ -1417,12 +1731,13 @@ async function executeTool(name, args, ctx) {
       if (result.room && broadcastRoom) broadcastRoom();
       return {
         success: true,
-        message: result.systemMessage?.text || '已将歌曲插队到下一首',
+        message: result.systemMessage?.text || '已插队到下一首',
       };
     }
 
     case 'remove_queue_song': {
       const result = removeQueueSongOnBehalfOfUser(roomId, userId, {
+        queueId: args.queueId,
         queueIndex: args.queueIndex,
         songName: args.songName,
       });
@@ -1431,12 +1746,13 @@ async function executeTool(name, args, ctx) {
       if (result.room && broadcastRoom) broadcastRoom();
       return {
         success: true,
-        message: result.systemMessage?.text || '已从待播队列移除该歌曲',
+        message: result.systemMessage?.text || '已从待播队列移除',
       };
     }
 
     case 'like_queue_song': {
       const result = likeQueueSongOnBehalfOfUser(roomId, userId, {
+        queueId: args.queueId,
         queueIndex: args.queueIndex,
         songName: args.songName,
       });
@@ -1595,6 +1911,19 @@ export async function handleRoomAiChat(params = {}) {
   const requestText = stripAiTriggerPrefix(text, botName) || (hasImage ? '（用户发来一张图）' : '（用户唤醒了你）');
   const timeContext = getTimeOfDayContext();
 
+  // 先检查违规冷处理状态：未真诚道歉则直接以角色冷淡短句短路，不白烧模型算力
+  const priorRapport = getAiUserRapport(roomId, userId);
+  if (priorRapport.rapportStage === 'ignoring') {
+    if (isApologyText(requestText)) {
+      forgiveAiUserAfterApology(roomId, userId);
+    } else {
+      const coldText = pickColdShoulderReply({ roomPersona, botName });
+      const posted = postBotChatMessage(roomId, { text: coldText, replyTo: triggerMessage });
+      if (posted.message && params.emitChat) params.emitChat(posted.message);
+      return { handled: true, ignored: true, reply: coldText };
+    }
+  }
+
   if (text) {
     recordAiUserInteraction(roomId, userId, {
       text: requestText,
@@ -1605,7 +1934,7 @@ export async function handleRoomAiChat(params = {}) {
 
   const userProfile = getAiUserProfile(roomId, userId);
   const rapport = getAiUserRapport(roomId, userId);
-  const emotionSummary = getRoomAiEmotionSummary(roomId);
+  const emotionSummary = getRoomAiEmotionSummary(roomId, userId);
 
   let userPrompt = requestText;
   const replyContext = getReplyMessageContext(room, triggerMessage?.replyTo);
@@ -1703,19 +2032,20 @@ export async function handleRoomAiChat(params = {}) {
     cardBuffer: { cards: [], seen: new Set(), text: '' },
   };
 
-  // 默认不在每轮聊天里强塞正在播放的歌名和队列歌单，让模型需要时自主调用 get_room_status 工具查询
+  // 内联轻量房态微快照（在播曲 + 队列前 3 + 自己待播），省去首轮白烧 get_room_status RTT
   const turnSnapshot = snapshot
     ? {
         ...snapshot,
-        current: null,
-        queuePreview: [],
-        viewerQueuePreview: [],
+        queuePreview: Array.isArray(snapshot.queuePreview) ? snapshot.queuePreview.slice(0, 3) : [],
+        viewerQueuePreview: Array.isArray(snapshot.viewerQueuePreview) ? snapshot.viewerQueuePreview.slice(0, 3) : [],
       }
     : null;
   const userTurn = buildRoomAiUserTurn({
-    userId, userNickname, botName, roomPersona, snapshot: turnSnapshot,
-    actorPermissions: permissions, actorRapport: rapport, userProfile, timeContext,
-    emotionSummary, quoteRelation,
+    userId, userNickname, botName, snapshot: turnSnapshot,
+    actorPermissions: permissions, actorRapport: rapport,
+    socialToneHint: getSocialTierToneHint(rapport?.socialTier, rapport),
+    userProfile, timeContext, emotionSummary, quoteRelation,
+    recentQqFaceIds: [...ctx.recentQqFaceIds],
     messageId: triggerMessage.id, replyToId: triggerMessage.replyTo?.id || null,
     timestamp: triggerMessage.timestamp,
     text: userPrompt,
@@ -1725,17 +2055,8 @@ export async function handleRoomAiChat(params = {}) {
       nickname: userNickname, messageId: triggerMessage.id, replyToId: triggerMessage.replyTo?.id,
       timestamp: triggerMessage.timestamp,
     });
-    const actions = Array.from(ctx.executionLedger.entries())
-      .filter(([key]) => key.startsWith('requested_song:')
-        || ['skip_song', 'request_skip_song', 'set_play_mode', 'set_fm_mode',
-          'jump_queue_song', 'remove_queue_song', 'like_queue_song'].includes(key.split(':')[0]))
-      .map(([key, result]) => {
-        const operation = key.startsWith('requested_song:') ? 'request_song' : key.split(':')[0];
-        const outcome = result?.success ? '成功' : '未完成';
-        const detail = result?.success ? String(result.statusText || result.message || '').slice(0, 200) : '';
-        return `【工具执行记录】${operation}：${outcome}${detail ? `，${detail}` : ''}`;
-      });
-    const reply = [...new Set([...actions, ...ctx.replyTexts])].join('\n');
+    // 只保存机器人真实发出的自然聊天文本，绝不把【工具执行记录】混入 assistant 历史污染语感
+    const reply = [...new Set(ctx.replyTexts)].join('\n');
     const delivered = room.messages.filter(message => (
       message.replyTo?.id === triggerMessage.id && verifyAiBotMessage(roomId, message)
       && ctx.replyTexts.includes(message.text)
@@ -1750,9 +2071,7 @@ export async function handleRoomAiChat(params = {}) {
 
   try {
     const messages = [
-      { role: 'system', content: buildOpenMusicAiSystemPrompt({
-        recentQqFaceIds: [...ctx.recentQqFaceIds],
-      }) },
+      { role: 'system', content: buildOpenMusicAiSystemPrompt({ botName, roomPersona }) },
       ...(ctx.songCandidates.size && !referencedSongs.length ? [{
         role: 'user',
         content: [
@@ -1763,7 +2082,11 @@ export async function handleRoomAiChat(params = {}) {
       ...roomHistory,
       userTurn,
     ];
-    const tools = buildRoomAiTools();
+    const tools = buildRoomAiTools({
+      permissions,
+      deskPetEnabled: room.roomAiDeskPetEnabled === true,
+    });
+    const readToolCache = new Map();
     let finalAssistantText = '';
 
     for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
@@ -1775,7 +2098,7 @@ export async function handleRoomAiChat(params = {}) {
         role: 'system',
         content: JSON.stringify({
           kind: 'tool_budget_exhausted',
-          instruction: '本轮工具额度已用完，请根据已有真实结果自然收尾，准确区分完成、未完成与不确定，不再请求调用工具，不复述已发送的回复',
+          instruction: '本轮工具额度已用完，请保持角色性格，根据已有真实结果自然收尾，不再调用工具，不复述已发消息',
         }),
       });
       const completion = await aiChatCompletions({
@@ -1786,7 +2109,7 @@ export async function handleRoomAiChat(params = {}) {
         ...(!closing ? { tools, tool_choice: 'auto' } : {}),
         max_tokens: 1024,
         maxInputTokens: 16384,
-        temperature: 0.6,
+        temperature: 0.78,
         timeoutMs: 45000,
       });
 
@@ -1842,13 +2165,17 @@ export async function handleRoomAiChat(params = {}) {
           ? { success: false, code: 'INVALID_ARGUMENTS', error: '工具参数必须为有效的 JSON 对象' }
           : mutating && ctx.executionLedger.has(ledgerKey)
             ? ctx.executionLedger.get(ledgerKey)
-            : await executeTool(fnName, args, ctx);
+            : !mutating && readToolCache.has(ledgerKey)
+              ? { ...readToolCache.get(ledgerKey), note: '本轮已查过相同参数，请直接依据已有结果自然回答，不要重复调用' }
+              : await executeTool(fnName, args, ctx);
         if (fnName === 'reply_message' && result?.success) {
           // 重试命中台账时恢复尚未发送的缓冲，实际投递成功后才记录到对话历史
           if (result.text && !ctx.pendingReplies.includes(result.text)) ctx.pendingReplies.push(result.text);
         }
         if (mutating && !ctx.executionLedger.has(ledgerKey)) {
           ctx.executionLedger.set(ledgerKey, result);
+        } else if (!mutating && validArgs && !readToolCache.has(ledgerKey)) {
+          readToolCache.set(ledgerKey, result);
         }
         messages.push({
           role: 'tool',

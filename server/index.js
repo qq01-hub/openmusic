@@ -264,7 +264,7 @@ import {
   createChatImageUploadToken,
   isQiniuConfigured,
 } from './qiniuOss.js';
-import { enqueueRoomAiChat, isRoomAiReply } from './roomAiAgent.js';
+import { enqueueRoomAiChat, isRoomAiReply, formatAiFastActionReply } from './roomAiAgent.js';
 import { createDeskPetRequester } from './roomAiDeskPet.js';
 import { getPublicRoomAiConfig, getAiModelConfig, isRoomAiEnabledForRoom, isAiModelEnabled, resolveRoomAiBotName, shouldTriggerRoomAi, stripAiTriggerPrefix } from './aiModelService.js';
 import { normalizeStructuredLyrics, readStructuredLyricResponse } from './structuredLyrics.js';
@@ -9136,28 +9136,6 @@ io.on('connection', (socket) => {
       const chatRoom = getRoomInternal(roomId);
       if (!isRoomAiEnabledForRoom(chatRoom)) return;
       const botName = resolveRoomAiBotName(chatRoom);
-      if (!hasImage) {
-        const commandText = stripAiTriggerPrefix(triggerText, botName)
-          .replace(/[，,。.!！?？：:;；、\s]+$/g, '')
-          .trim();
-        const isDirectSkip = /^(?:切歌|下一首|下首|跳过(?:这首|当前歌曲)?|换一首|换首歌|skip)$/i.test(commandText);
-        if (isDirectSkip) {
-          void (async () => {
-            const direct = await skipSongOnBehalfOfUser(roomId, userId, { botName, reason: 'ai_direct_command' });
-            const requested = direct?.error && direct.canRequestSkip;
-            const result = requested ? requestSkipOnBehalfOfUser(roomId, userId) : direct;
-            const text = result?.error
-              || result?.message
-              || (requested ? '已提交切歌申请，等待房主或管理员处理' : '已处理切歌请求');
-            const posted = postBotChatMessage(roomId, { text });
-            if (posted.message) io.to(roomId).emit('chat_message', posted.message);
-            if (!result?.error) {
-              emitRoomAndPlayback(roomId, result.room);
-            }
-          })();
-          return;
-        }
-      }
       if (!shouldTriggerRoomAi(triggerText, botName, [], {
         hasImage, isReplyToAi: isRoomAiReply(roomId, result.message),
       })) return;
@@ -9181,6 +9159,36 @@ io.on('connection', (socket) => {
         });
         if (posted.message) io.to(roomId).emit('chat_message', posted.message);
         return;
+      }
+      if (!hasImage) {
+        const commandText = stripAiTriggerPrefix(triggerText, botName)
+          .replace(/[，,。.!！?？：:;；、\s]+$/g, '')
+          .trim();
+        const isDirectSkip = /^(?:切歌|下一首|下首|跳过(?:这首|当前歌曲)?|换一首|换首歌|skip)$/i.test(commandText);
+        if (isDirectSkip) {
+          void (async () => {
+            const expectedQueueId = chatRoom?.current?.queueId || undefined;
+            const direct = await skipSongOnBehalfOfUser(roomId, userId, {
+              botName,
+              reason: 'ai_direct_command',
+              expectedQueueId,
+            });
+            const requested = Boolean(direct?.error && direct.canRequestSkip);
+            const skipOutcome = requested ? requestSkipOnBehalfOfUser(roomId, userId) : direct;
+            const replyText = formatAiFastActionReply(requested ? 'requested' : 'skipped', {
+              roomPersona: chatRoom?.roomAiPersona || '',
+              botName,
+              nextSong: skipOutcome?.room?.current || null,
+              error: skipOutcome?.error || '',
+            });
+            const posted = postBotChatMessage(roomId, { text: replyText, replyTo: result.message });
+            if (posted.message) io.to(roomId).emit('chat_message', posted.message);
+            if (!skipOutcome?.error) {
+              emitRoomAndPlayback(roomId, skipOutcome.room);
+            }
+          })();
+          return;
+        }
       }
       const requestId = `${result.message.id}:ai`;
       enqueueRoomAiChat({

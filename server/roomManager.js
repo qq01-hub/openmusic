@@ -6098,11 +6098,20 @@ export function getAiActorPermissions(roomId, userId) {
       canRequestSong: false,
       canSkipDirectly: false,
       canRequestSkip: false,
+      canPause: false,
+      canSeek: false,
+      canSetPlaybackRate: false,
+      canAdjustLyrics: false,
       canControlPlayMode: false,
       canControlFmMode: false,
       canJumpOwnSong: false,
       canManageQueue: false,
+      canShuffleQueue: false,
+      canApproveRequests: false,
       canLikeQueue: false,
+      canFavorite: false,
+      canRenameRoom: false,
+      canEditAnnouncement: false,
       canRecommend: false,
       canUseEmoji: false,
       canUseSticker: false,
@@ -6121,11 +6130,20 @@ export function getAiActorPermissions(roomId, userId) {
       canRequestSong: false,
       canSkipDirectly: false,
       canRequestSkip: false,
+      canPause: false,
+      canSeek: false,
+      canSetPlaybackRate: false,
+      canAdjustLyrics: false,
       canControlPlayMode: false,
       canControlFmMode: false,
       canJumpOwnSong: false,
       canManageQueue: false,
+      canShuffleQueue: false,
+      canApproveRequests: false,
       canLikeQueue: false,
+      canFavorite: false,
+      canRenameRoom: false,
+      canEditAnnouncement: false,
       canRecommend: false,
       canUseEmoji: false,
       canUseSticker: false,
@@ -6143,11 +6161,20 @@ export function getAiActorPermissions(roomId, userId) {
       canRequestSong: false,
       canSkipDirectly: false,
       canRequestSkip: false,
+      canPause: false,
+      canSeek: false,
+      canSetPlaybackRate: false,
+      canAdjustLyrics: false,
       canControlPlayMode: false,
       canControlFmMode: false,
       canJumpOwnSong: false,
       canManageQueue: false,
+      canShuffleQueue: false,
+      canApproveRequests: false,
       canLikeQueue: false,
+      canFavorite: false,
+      canRenameRoom: false,
+      canEditAnnouncement: false,
       canRecommend: true,
       canUseEmoji: false,
       canUseSticker: false,
@@ -6209,11 +6236,20 @@ export function getAiActorPermissions(roomId, userId) {
     canRequestSong: canRequest && !requestBlocked,
     canSkipDirectly: canPlayControl,
     canRequestSkip: !canPlayControl && Boolean(room.current),
+    canPause: canPlayControl || Boolean(room.memberPauseEnabled),
+    canSeek: canPlayControl || Boolean(room.memberSeekEnabled),
+    canSetPlaybackRate: isOwner,
+    canAdjustLyrics: canPlayControl,
     canControlPlayMode: canPlayControl,
     canControlFmMode: isOwner,
     canJumpOwnSong: canPlayControl || Boolean(room.memberJumpEnabled),
     canManageQueue: canPlayControl,
+    canShuffleQueue: canPlayControl,
+    canApproveRequests: canPlayControl,
     canLikeQueue: true,
+    canFavorite: true,
+    canRenameRoom: isOwner,
+    canEditAnnouncement: canPlayControl,
     canRecommend: true,
     // 表情由 AI 账号发出，不占用用户发言权；但只读访客不允许整活
     canUseEmoji: true,
@@ -6235,6 +6271,9 @@ export async function skipSongOnBehalfOfUser(roomId, userId, options = {}) {
   }
 
   const room = rooms.get(roomId);
+  if (options.expectedQueueId && room?.current?.queueId && room.current.queueId !== String(options.expectedQueueId).trim()) {
+    return { error: "当前歌曲已经切换，未重复切歌", code: "TRACK_CHANGED" };
+  }
   const connectionId = resolveUserConnectionId(room, userId);
   if (!connectionId) {
     return { error: "会话无效，请刷新页面后再试" };
@@ -6242,6 +6281,7 @@ export async function skipSongOnBehalfOfUser(roomId, userId, options = {}) {
 
   const result = await skipSong(roomId, userId, connectionId, {
     reason: options.reason || "manual",
+    expectedQueueId: options.expectedQueueId || undefined,
   });
   if (result.error) return result;
 
@@ -6249,6 +6289,151 @@ export async function skipSongOnBehalfOfUser(roomId, userId, options = {}) {
   return {
     ...result,
     message: result.systemMessage?.text || `${botName} 已按你的权限切歌`,
+  };
+}
+
+/** AI 代用户暂停或继续播放（绑定当前曲 queueId 防止切歌瞬间误停下一首） */
+export function setPlayingOnBehalfOfUser(roomId, userId, isPlaying, expectedQueueId = "") {
+  const perms = getAiActorPermissions(roomId, userId);
+  if (!perms.ok) return { error: perms.error || "无权操作", code: "FORBIDDEN" };
+  if (!perms.canPause) return { error: "房间未允许普通成员暂停或继续播放", code: "PAUSE_FORBIDDEN" };
+  const room = rooms.get(roomId);
+  if (!room?.current) return { error: "当前没有在播放的歌曲", code: "NO_CURRENT_SONG" };
+  if (expectedQueueId && room.current.queueId !== String(expectedQueueId).trim()) {
+    return { error: "当前播放曲目已切换，未执行暂停/播放", code: "TRACK_CHANGED" };
+  }
+  const connectionId = resolveUserConnectionId(room, userId);
+  if (!connectionId) return { error: "会话无效，请刷新页面后再试", code: "SESSION_INVALID" };
+  const result = setPlaying(roomId, userId, Boolean(isPlaying), connectionId);
+  if (!result) return { error: "房间未允许当前成员暂停或继续播放", code: "PAUSE_FORBIDDEN" };
+  return { ...result, isPlaying: Boolean(isPlaying), song: room.current };
+}
+
+/** AI 代用户跳转播放进度（秒，绑定当前曲 queueId） */
+export function seekToOnBehalfOfUser(roomId, userId, timeSec, expectedQueueId = "") {
+  const perms = getAiActorPermissions(roomId, userId);
+  if (!perms.ok) return { error: perms.error || "无权操作", code: "FORBIDDEN" };
+  if (!perms.canSeek) return { error: "房间未允许普通成员调节播放进度", code: "SEEK_FORBIDDEN" };
+  const room = rooms.get(roomId);
+  if (!room?.current) return { error: "当前没有在播放的歌曲", code: "NO_CURRENT_SONG" };
+  if (expectedQueueId && room.current.queueId !== String(expectedQueueId).trim()) {
+    return { error: "当前播放曲目已切换，未执行进度跳转", code: "TRACK_CHANGED" };
+  }
+  const sec = Number(timeSec);
+  if (!Number.isFinite(sec) || sec < 0 || sec > 7200) {
+    return { error: "跳转秒数无效", code: "INVALID_TIME" };
+  }
+  const durationSec = getSongDurationSeconds(room.current);
+  const clamped = durationSec > 0 ? Math.min(sec, Math.max(0, durationSec - 1)) : sec;
+  const connectionId = resolveUserConnectionId(room, userId);
+  if (!connectionId) return { error: "会话无效，请刷新页面后再试", code: "SESSION_INVALID" };
+  const updatedRoom = seekTo(roomId, userId, clamped, connectionId);
+  if (!updatedRoom) return { error: "房间未允许当前成员调节播放进度", code: "SEEK_FORBIDDEN" };
+  return { room: updatedRoom, timeSec: Math.round(clamped), song: room.current };
+}
+
+/** AI 代房主调整播放倍速（严格仅房主） */
+export function setRoomPlaybackRateOnBehalfOfUser(roomId, userId, playbackRate) {
+  const perms = getAiActorPermissions(roomId, userId);
+  if (!perms.ok) return { error: perms.error || "无权操作", code: "FORBIDDEN" };
+  if (!perms.canSetPlaybackRate) return { error: "仅房主可调整播放倍速", code: "RATE_FORBIDDEN" };
+  const room = rooms.get(roomId);
+  const connectionId = resolveUserConnectionId(room, userId);
+  if (!connectionId) return { error: "会话无效，请刷新页面后再试", code: "SESSION_INVALID" };
+  return setRoomPlaybackRate(roomId, userId, playbackRate, connectionId);
+}
+
+/** AI 代房主/管理员微调当前曲歌词偏移（±0.5 秒） */
+export function adjustRoomLyricsOnBehalfOfUser(roomId, userId, delta) {
+  const perms = getAiActorPermissions(roomId, userId);
+  if (!perms.ok) return { error: perms.error || "无权操作", code: "FORBIDDEN" };
+  if (!perms.canAdjustLyrics) return { error: "仅房主或管理员可微调歌词", code: "LYRIC_OFFSET_FORBIDDEN" };
+  const room = rooms.get(roomId);
+  if (!room?.current) return { error: "当前没有在播放的歌曲", code: "NO_CURRENT_SONG" };
+  const connectionId = resolveUserConnectionId(room, userId);
+  if (!connectionId) return { error: "会话无效，请刷新页面后再试", code: "SESSION_INVALID" };
+  const step = Number(delta) >= 0 ? 0.5 : -0.5;
+  const current = room.current;
+  const result = adjustRoomLyrics(roomId, userId, {
+    songId: current.id,
+    source: current.source || "netease",
+    queueId: current.queueId,
+    delta: step,
+    requestId: `ai-lyric-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  }, connectionId);
+  if (result.error) return result;
+  const key = `${current.source || "netease"}:${current.id}`;
+  return { ...result, delta: step, offsetSec: room.lyricOffsets?.[key] || 0, song: current };
+}
+
+/** AI 代房主/管理员随机打乱待播队列 */
+export function shuffleQueueOnBehalfOfUser(roomId, userId) {
+  const perms = getAiActorPermissions(roomId, userId);
+  if (!perms.ok) return { error: perms.error || "无权操作", code: "FORBIDDEN" };
+  if (!perms.canShuffleQueue) return { error: "仅房主或管理员可打乱队列", code: "SHUFFLE_FORBIDDEN" };
+  const room = rooms.get(roomId);
+  if (!room || !Array.isArray(room.queue) || room.queue.length < 2) {
+    return { error: "待播队列不足两首，无需打乱", code: "QUEUE_TOO_SHORT" };
+  }
+  const connectionId = resolveUserConnectionId(room, userId);
+  if (!connectionId) return { error: "会话无效，请刷新页面后再试", code: "SESSION_INVALID" };
+  return shuffleQueue(roomId, userId, connectionId);
+}
+
+/** AI 代房主/管理员审批或拒绝切歌/插队申请 */
+export async function handleRoomRequestOnBehalfOfUser(roomId, userId, options = {}) {
+  const perms = getAiActorPermissions(roomId, userId);
+  if (!perms.ok) return { error: perms.error || "无权操作", code: "FORBIDDEN" };
+  if (!perms.canApproveRequests) return { error: "仅房主或管理员可审批申请", code: "APPROVAL_FORBIDDEN" };
+  const room = rooms.get(roomId);
+  if (!room) return { error: "房间不存在", code: "ROOM_NOT_FOUND" };
+  const connectionId = resolveUserConnectionId(room, userId);
+  if (!connectionId) return { error: "会话无效，请刷新页面后再试", code: "SESSION_INVALID" };
+  const type = options.type === "jump" ? "jump" : "skip";
+  const decision = options.decision === "reject" ? "reject" : "approve";
+  const list = type === "jump" ? (room.jumpRequests || []) : (room.skipRequests || []);
+  const reqId = String(options.requestId || "").trim() || list[0]?.id || "";
+  if (!reqId) {
+    return { error: type === "jump" ? "当前没有待审批的插队申请" : "当前没有待审批的切歌申请", code: "NO_PENDING_REQUEST" };
+  }
+  const targetReq = list.find((item) => item.id === reqId) || null;
+  if (!targetReq) return { error: "对应申请已失效或已处理", code: "REQUEST_NOT_FOUND" };
+  const result = type === "jump"
+    ? (decision === "approve" ? await approveJump(roomId, userId, reqId, connectionId) : rejectJump(roomId, userId, reqId, connectionId))
+    : (decision === "approve" ? await approveSkip(roomId, userId, reqId, connectionId) : rejectSkip(roomId, userId, reqId, connectionId));
+  if (result.error) return result;
+  return { ...result, type, decision, request: targetReq };
+}
+
+/** AI 代房主修改房间名称 */
+export function renameRoomOnBehalfOfUser(roomId, userId, name) {
+  const perms = getAiActorPermissions(roomId, userId);
+  if (!perms.ok) return { error: perms.error || "无权操作", code: "FORBIDDEN" };
+  if (!perms.canRenameRoom) return { error: "仅房主可修改房间名称", code: "RENAME_FORBIDDEN" };
+  const nextName = String(name || "").trim();
+  if (!nextName) return { error: "房间名称不能为空", code: "INVALID_NAME" };
+  const room = rooms.get(roomId);
+  const connectionId = resolveUserConnectionId(room, userId);
+  if (!connectionId) return { error: "会话无效，请刷新页面后再试", code: "SESSION_INVALID" };
+  const result = renameRoom(roomId, userId, nextName, connectionId);
+  if (result.error) return result;
+  return { ...result, roomName: room?.name || nextName };
+}
+
+/** AI 代房主/管理员更新房间公告 */
+export function setRoomAnnouncementOnBehalfOfUser(roomId, userId, options = {}) {
+  const perms = getAiActorPermissions(roomId, userId);
+  if (!perms.ok) return { error: perms.error || "无权操作", code: "FORBIDDEN" };
+  if (!perms.canEditAnnouncement) return { error: "仅房主或管理员可修改房间公告", code: "ANNOUNCEMENT_FORBIDDEN" };
+  const room = rooms.get(roomId);
+  const connectionId = resolveUserConnectionId(room, userId);
+  if (!connectionId) return { error: "会话无效，请刷新页面后再试", code: "SESSION_INVALID" };
+  const result = setRoomAnnouncement(roomId, userId, options, connectionId);
+  if (result.error) return result;
+  return {
+    ...result,
+    enabled: Boolean(room?.announcementEnabled),
+    text: String(room?.announcementText || ""),
   };
 }
 
@@ -6312,9 +6497,12 @@ export async function jumpQueueSongOnBehalfOfUser(roomId, userId, target = {}) {
   if (!connectionId) return { error: "会话无效，请刷新页面后再试" };
 
   let item = null;
+  const targetQueueId = String(target.queueId || "").trim();
   const idx = Number(target.queueIndex);
   const nameQuery = String(target.songName || "").trim().toLowerCase();
-  if (Number.isFinite(idx) && idx >= 1 && idx <= room.queue.length) {
+  if (targetQueueId) {
+    item = room.queue.find((s) => s.queueId === targetQueueId) || null;
+  } else if (Number.isFinite(idx) && idx >= 1 && idx <= room.queue.length) {
     item = room.queue[idx - 1];
   } else if (nameQuery) {
     item = room.queue.find((s) => String(s.name || "").toLowerCase().includes(nameQuery));
@@ -6339,9 +6527,12 @@ export function removeQueueSongOnBehalfOfUser(roomId, userId, target = {}) {
   if (!connectionId) return { error: "会话无效，请刷新页面后再试" };
 
   let item = null;
+  const targetQueueId = String(target.queueId || "").trim();
   const idx = Number(target.queueIndex);
   const nameQuery = String(target.songName || "").trim().toLowerCase();
-  if (Number.isFinite(idx) && idx >= 1 && idx <= room.queue.length) {
+  if (targetQueueId) {
+    item = room.queue.find((s) => s.queueId === targetQueueId) || null;
+  } else if (Number.isFinite(idx) && idx >= 1 && idx <= room.queue.length) {
     item = room.queue[idx - 1];
   } else if (nameQuery) {
     item = room.queue.find((s) => String(s.name || "").toLowerCase().includes(nameQuery));
@@ -6361,9 +6552,14 @@ export function likeQueueSongOnBehalfOfUser(roomId, userId, target = {}) {
   if (!room) return { error: "房间不存在" };
 
   let queueId = "";
+  const targetQueueId = String(target.queueId || "").trim();
   const idx = Number(target.queueIndex);
   const nameQuery = String(target.songName || "").trim().toLowerCase();
-  if (Number.isFinite(idx) && idx >= 1 && idx <= (room.queue?.length || 0)) {
+  if (targetQueueId) {
+    if (room.current?.queueId === targetQueueId || room.queue?.some((s) => s.queueId === targetQueueId)) {
+      queueId = targetQueueId;
+    }
+  } else if (Number.isFinite(idx) && idx >= 1 && idx <= (room.queue?.length || 0)) {
     queueId = room.queue[idx - 1]?.queueId || "";
   } else if (nameQuery && Array.isArray(room.queue)) {
     queueId = room.queue.find((s) => String(s.name || "").toLowerCase().includes(nameQuery))?.queueId || "";
@@ -7057,16 +7253,20 @@ export function getRoomAiSnapshot(roomId, viewerUserId = null) {
   const uid = String(viewerUserId || '').trim();
   const current = room.current
     ? {
+        queueId: room.current.queueId || null,
         id: room.current.id,
         source: room.current.source,
         name: room.current.name,
         artist: room.current.artist,
         requestedBy: room.current.requestedBy,
         requestedById: room.current.requestedById || null,
+        currentTimeSec: Math.round(getPlaybackTime(room)),
+        durationSec: Math.round(getSongDurationSeconds(room.current) || 0),
       }
     : null;
   const queue = (room.queue || []).slice(0, 5).map((item, index) => ({
     index: index + 1,
+    queueId: item.queueId || null,
     id: item.id,
     source: item.source,
     name: item.name,
@@ -7082,6 +7282,7 @@ export function getRoomAiSnapshot(roomId, viewerUserId = null) {
     viewerQueueCount = mine.length;
     viewerQueuePreview = mine.slice(0, 3).map((item, index) => ({
       index: index + 1,
+      queueId: item.queueId || null,
       name: item.name,
       artist: item.artist,
     }));
@@ -7089,6 +7290,8 @@ export function getRoomAiSnapshot(roomId, viewerUserId = null) {
 
   return {
     roomName: room.name || room.id,
+    announcementEnabled: Boolean(room.announcementEnabled),
+    announcementText: room.announcementEnabled ? String(room.announcementText || '').slice(0, 120) : '',
     onlineCount: room.users?.size || 0,
     members: Array.from(room.users?.entries() || []).slice(0, 30).map(([memberId, member]) => ({
       userId: memberId,
@@ -7100,6 +7303,16 @@ export function getRoomAiSnapshot(roomId, viewerUserId = null) {
     playbackRate: normalizePlaybackRate(room.playbackRate),
     fmMode: normalizeFmMode(room.neteaseFmMode),
     fmSource: normalizeFmSource(room.fmSource),
+    pendingSkipRequests: (room.skipRequests || []).slice(0, 3).map((r) => ({
+      id: r.id,
+      nickname: r.nickname,
+      songName: r.songName,
+    })),
+    pendingJumpRequests: (room.jumpRequests || []).slice(0, 3).map((r) => ({
+      id: r.id,
+      nickname: r.nickname,
+      songName: r.songName,
+    })),
     current,
     queuePreview: queue,
     viewerUserId: uid || null,

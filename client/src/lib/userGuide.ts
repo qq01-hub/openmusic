@@ -132,7 +132,7 @@ export const GUIDE_STEPS: GuideStep[] = [
     id: 'room-chat',
     scope: 'room',
     title: '边听边聊',
-    body: '实时聊天：发表情图片，@ AI 找歌点歌\n清屏提醒：右上清屏，房间设置调提醒',
+    body: '实时聊天：发表情图片，@ AI 点歌控房\n清屏提醒：右上清屏，房间设置调提醒',
     side: 'left',
   },
   {

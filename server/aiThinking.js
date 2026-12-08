@@ -120,11 +120,11 @@ export function resolveAiThinking({ apiBaseUrl, protocol, model, enabled, thinki
   } else if (['siliconflow', 'qwen'].includes(adapter)) {
     const alwaysThinking = /(?:-thinking|deepseek-r1|qwq)/.test(name)
       || ['qwen3.8-2.4t-a95b', 'qwen3.7-max-preview', 'qwen3.7-max-2026-05-17'].includes(name);
-    const hybrid = /(?:qwen3|qwen-plus|qwen-flash|qwen-max|deepseek-v[34]|glm-[45]|kimi-k2\.[5-9])/.test(name);
+    const hybrid = /(?:qwen3|qwen-plus|qwen-flash|qwen-max|deepseek-?v?[34]|glm-[45]|kimi-k2\.[5-9])/.test(name);
     if (alwaysThinking) active = true;
     else if (hybrid || explicit) fields.enable_thinking = enabled;
     else if (enabled) unsupported();
-    if (adapter === 'siliconflow' && active && /deepseek-v4|glm-5\.2/.test(name)) fields.reasoning_effort = 'high';
+    if (adapter === 'siliconflow' && active && /deepseek-?v?4|glm-5\.2/.test(name)) fields.reasoning_effort = 'high';
     // 硅基的 max_tokens 不包含思考长度，正文额度无需按合计预算扩大
     if (adapter === 'siliconflow') minimumOutputTokens = 0;
     if (adapter === 'qwen' && active) {
@@ -133,11 +133,11 @@ export function resolveAiThinking({ apiBaseUrl, protocol, model, enabled, thinki
     }
   } else if (adapter === 'deepseek') {
     if (name === 'deepseek-reasoner') active = true;
-    else if (explicit || name === 'deepseek-chat' || /^deepseek-(?:v[34]|flash)/.test(name)) {
+    else if (explicit || name === 'deepseek-chat' || /^deepseek-?(?:v?[34]|flash)/.test(name)) {
       fields.thinking = { type: enabled ? 'enabled' : 'disabled' };
     } else if (enabled) unsupported();
     // 中转别名无法从名称判断版本，手选协议后按 V4 思考参数发送
-    if (active && (explicit || /^deepseek-(?:v4|flash)/.test(name)) && name !== 'deepseek-reasoner') fields.reasoning_effort = 'high';
+    if (active && (explicit || /^deepseek-?(?:v?4|flash)/.test(name)) && name !== 'deepseek-reasoner') fields.reasoning_effort = 'high';
     omitTemperature = active;
   } else if (adapter === 'kimi') {
     if (name.includes('thinking') || /^kimi-k2\.7-code(?:-highspeed)?$/.test(name) || /^kimi-k3(?:[.-]|$)/.test(name)) {

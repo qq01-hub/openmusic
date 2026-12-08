@@ -17,14 +17,15 @@ const STREAK_WINDOW_MS = 15 * 60 * 1000;
 const EXPLOIT_TTL_MS = 120 * 1000;
 
 const EMOTION_TTL_MS = {
-  angry: 30 * 60 * 1000,
-  sad: 30 * 60 * 1000,
+  angry: 25 * 60 * 1000,
+  caring: 20 * 60 * 1000,
+  sad: 20 * 60 * 1000,
   worried: 15 * 60 * 1000,
-  happy: 15 * 60 * 1000,
+  happy: 18 * 60 * 1000,
   proud: 15 * 60 * 1000,
   curious: 10 * 60 * 1000,
   awkward: 10 * 60 * 1000,
-  excited: 10 * 60 * 1000,
+  excited: 15 * 60 * 1000,
   surprised: 10 * 60 * 1000,
 };
 
@@ -111,6 +112,7 @@ function getEntry(roomId, userId) {
     entry = {
       violationCount: 0,
       ignoredUntil: 0,
+      emotionState: defaultEmotionState(),
       profile: defaultProfile(),
       songCandidates: [],
       songCandidatesUpdatedAt: 0,
@@ -119,6 +121,7 @@ function getEntry(roomId, userId) {
     states.set(key, entry);
   }
   if (!entry.profile) entry.profile = defaultProfile();
+  if (!entry.emotionState) entry.emotionState = defaultEmotionState();
   entry.updatedAt = Date.now();
   return entry;
 }
@@ -181,60 +184,94 @@ export function resolveSocialDistanceTier(profile, now = Date.now()) {
   return '陌生';
 }
 
-const THANKS_RE = /(?:谢谢|谢了|谢啦|感谢|多谢|辛苦了|帮大忙|太棒了|真棒|厉害|牛逼|好听|爱了|给力|靠谱)/u;
-const DIRECT_INSULT_RE = /(?:傻[逼bB]|煞笔|蠢[货蛋]?|智障|脑残|废物|垃圾|滚蛋|滚开|去死|狗东西|弱智|有病)/u;
+const THANKS_RE = /(?:谢谢|谢了|谢啦|感谢|多谢|辛苦了|帮大忙|太棒了|真棒|厉害|牛逼|好听|爱了|给力|靠谱|夸夸|真懂我|好会选)/u;
+const DIRECT_INSULT_RE = /(?:傻[逼bB]|煞笔|蠢[货蛋]?|智障|脑残|废物|滚蛋|滚开|去死|狗东西|弱智|有病)/u;
+const SONG_CRITIQUE_RE = /(?:这首?歌|这曲子?|这个版本|原唱|翻唱|歌单|队列).{0,10}(?:垃圾|难听|烦死|气死|烂|难绷)/u;
 const BOUNDARY_RE = /(?:别|不要|能不能别|麻烦别|闭嘴|消停点).{0,8}(?:说|插话|回|回复|吵|叭叭)/u;
-const RESET_EMOTION_RE = /对不起|抱歉|我说错了|我错了|误会了|是我不对|事情解决了|谢谢你解释|不好意思/u;
-const QUESTION_STRUCT_RE = /[？?]|为什么|为啥|怎么(?:回事|会|办|做|点|搜)|难道|是不是|能不能|真的吗|[吗呢]$/u;
-const THIRD_PARTY_EMOTION_RE = /(?:他|她|它|他们|她们|别人|有人)[^。！？!?]{0,10}(?:滚|闭嘴|傻逼|废物|垃圾|难过|伤心|崩溃|失望|开心|厉害)/u;
+const GENUINE_APOLOGY_RE = /(?:对不起|我说错了|我错了|误会你了|是我不对|跟你道歉|给你道歉|道歉啦|别生气了|原谅我)/u;
+const POLITE_REQUEST_RE = /(?:不好意思|抱歉).{0,8}(?:点|切|搜|找|问|帮|请问|麻烦|打扰)/u;
+const QUESTION_STRUCT_RE = /[？?]|为什么|为啥|怎么(?:回事|会|办|做|点|搜)|难道|是不是|能不能|真的吗/u;
+const THIRD_PARTY_EMOTION_RE = /(?:他|她|它|他们|她们|别人|有人|老板|同事|领导|前任)[^。！？!?]{0,12}(?:滚|闭嘴|傻逼|废物|垃圾|难过|伤心|崩溃|失望|开心|厉害|气死|烦死)/u;
+
+export function isApologyText(text) {
+  const clean = String(text || '').trim();
+  if (!clean || POLITE_REQUEST_RE.test(clean)) return false;
+  return GENUINE_APOLOGY_RE.test(clean);
+}
 
 const EMOTION_EXCLUDE = {
   awkward: ['余额', '额度', '金额', '配额', '限额', '额外', '名额'],
   angry: ['闭嘴符'],
-  sad: ['失望值'],
+  sad: ['失望值', '笑哭', '笑死'],
   excited: ['马斯克'],
   proud: ['骄傲自满'],
 };
 
 const EMOTION_WORDS = {
-  angry: ['滚开', '滚吧', '闭嘴', '傻逼', '废物', '垃圾', '有病', '别烦', '神经病', '气死', '烦死', '恼火', '滚蛋'],
-  sad: ['难过', '伤心', '崩溃', '失望', '委屈', '好累', '心累', 'emo', '破防', '绷不住', '想哭', '哭了', '难受', '孤单', '心酸', '泪目'],
-  worried: ['好慌', '害怕', '怎么办啊', '完蛋', '要凉', '心里没底', '紧张', '凉了'],
+  angry: ['滚开', '滚吧', '闭嘴', '傻逼', '废物', '有病', '别烦', '神经病', '滚蛋'],
+  sad: ['难过', '伤心', '崩溃', '委屈', '好累', '心累', 'emo', '破防', '绷不住', '想哭', '哭了', '难受', '孤单', '心酸', '失眠'],
+  worried: ['好慌', '害怕', '怎么办啊', '完蛋', '要凉', '心里没底', '好紧张'],
   curious: ['为什么', '怎么回事', '真的吗', '何意味', '能不能解释', '怎么做到', '什么歌', '哪首歌'],
   surprised: ['卧槽', '不会吧', '离谱', '惊了', '吓一跳', '还能这样', '真的假的', '什么鬼', '神了'],
-  excited: ['起飞', '芜湖', '冲冲冲', '太期待了', '激动', '热血', '爽爆', '燥起来', '嗨起来'],
-  happy: ['太好了', '开心', '牛逼', '厉害', '谢谢你', '干得好', '太强了', '笑死', '绝了', '太棒了', '好耶', '真棒', '给力'],
+  excited: ['起飞', '芜湖', '冲冲冲', '太期待了', '激动', '热血', '爽爆', '燥起来', '嗨起来', '好绝'],
+  happy: ['太好了', '开心', '牛逼', '厉害', '谢谢你', '干得好', '太强了', '笑死', '笑哭', '绝了', '太棒了', '好耶', '真棒', '给力', '好听', '爱了'],
   proud: ['得意', '炫耀', '牛不牛', '夸我', '我厉害吧', '服不服'],
-  awkward: ['尴尬', '冷场', '没人理', '无语了', '社死', '脚趾抠地', '窒息', '沉默了'],
+  awkward: ['尴尬', '冷场', '没人理', '无语了', '社死', '脚趾抠地', '窒息'],
 };
 
-const EMOTION_ORDER = ['angry', 'sad', 'worried', 'curious', 'surprised', 'excited', 'happy', 'proud', 'awkward'];
+const EMOTION_ORDER = ['angry', 'happy', 'excited', 'sad', 'worried', 'proud', 'surprised', 'awkward', 'curious'];
 
 const EMOTION_CN = {
   calm: '平稳',
   happy: '开心',
+  caring: '温柔心疼',
   sad: '低落',
-  angry: '生气',
+  angry: '不爽',
   curious: '好奇',
-  awkward: '尴尬',
-  excited: '兴奋',
+  awkward: '略尴尬',
+  excited: '兴奋上头',
   surprised: '惊讶',
   proud: '小得意',
-  worried: '担心',
+  worried: '挂心',
 };
+
+const EMOTION_HINTS = {
+  calm: '心情轻松平稳，顺着对方的话自然接就行',
+  happy: '此刻心里挺开心，语气自然轻快带笑意，别端着',
+  excited: '听歌聊得挺上头，带点真实兴奋劲，但保持角色分寸',
+  caring: '察觉对方这会儿有点低落或疲惫，心里泛起温柔护短，放轻声音安静陪着，不说教不灌鸡汤',
+  sad: '感受到对方有些低落，语气放柔、真切陪伴',
+  worried: '心里替对方捏把汗，语气踏实暖一点，别敷衍',
+  angry: '刚被这位群友顶撞或冒犯，此刻心里还带着火气或冷意，不必装热情，护住自己的底线',
+  proud: '有点藏不住小得意，顺着性格轻轻翘下尾巴',
+  surprised: '有点被惊到，带点真实意外感接话',
+  awkward: '气氛有点微妙，顺口自然化解别硬扯',
+  curious: '提起了一点兴趣，顺着聊下去',
+};
+
+export function getSocialTierToneHint(socialTier = '陌生', rapport = null) {
+  if (rapport?.rapportStage === 'ignoring') return '对方屡次越界，正处于冷处理中，只需极冷淡短回或不搭理';
+  if (rapport?.rapportStage === 'angry' || socialTier === '避让') return '对这位群友戒备且不耐烦，说话简短带刺，不迁就';
+  if (rapport?.rapportStage === 'annoyed' || socialTier === '疏离') return '对这位群友略显冷淡生分，公事公办少废话';
+  if (socialTier === '亲近') return '老熟人老搭子，相处极松弛，可以放心互损玩梗、自然流露偏爱';
+  if (socialTier === '熟人') return '混熟了的房友，语气熟络随和，偶尔轻轻调侃';
+  return '刚打照面的新房友，随和自然但不刻意套近乎';
+}
 
 export function extractEmotionCandidate(text, directed = true) {
   const clean = String(text || '').trim();
   if (!clean || clean.startsWith('/')) return null;
-  if (RESET_EMOTION_RE.test(clean)) {
+  if (isApologyText(clean)) {
     return { emotion: 'calm', intensity: 3, kind: 'reset', directed, evidence: clean.slice(0, 60) };
   }
-  if (THIRD_PARTY_EMOTION_RE.test(clean) && !directed) return null;
+  const thirdParty = THIRD_PARTY_EMOTION_RE.test(clean);
+  const songCritique = SONG_CRITIQUE_RE.test(clean);
 
   let matched = null;
   for (const emotion of EMOTION_ORDER) {
     const excludes = EMOTION_EXCLUDE[emotion] || [];
     if (excludes.some((bad) => clean.includes(bad))) continue;
+    if (emotion === 'angry' && (thirdParty || songCritique)) continue;
     if ((EMOTION_WORDS[emotion] || []).some((word) => clean.includes(word))) {
       matched = emotion;
       break;
@@ -281,16 +318,28 @@ export function transitionRoomEmotion(previous, candidate, now = Date.now(), cou
   };
 }
 
-export function getRoomAiEmotionSummary(roomId, now = Date.now()) {
+export function getRoomAiEmotionSummary(roomId, userId = '', now = Date.now()) {
+  const targetUser = String(userId || '').trim();
+  if (targetUser) {
+    const entry = getEntry(roomId, targetUser);
+    if (!entry) return { emotion: 'calm', label: '平稳', intensity: 0, hint: EMOTION_HINTS.calm };
+    const state = transitionRoomEmotion(entry.emotionState, null, now, false);
+    entry.emotionState = state;
+    const label = EMOTION_CN[state.emotion] || '平稳';
+    const hint = EMOTION_HINTS[state.emotion] || EMOTION_HINTS.calm;
+    return {
+      emotion: state.emotion,
+      label,
+      intensity: state.intensity,
+      hint,
+    };
+  }
   const roomEntry = getRoomStateEntry(roomId);
-  if (!roomEntry) return { emotion: 'calm', label: '平稳', intensity: 0, hint: '' };
+  if (!roomEntry) return { emotion: 'calm', label: '平稳', intensity: 0, hint: EMOTION_HINTS.calm };
   const state = transitionRoomEmotion(roomEntry.emotionState, null, now, false);
   roomEntry.emotionState = state;
   const label = EMOTION_CN[state.emotion] || '平稳';
-  const level = { 1: '有一点', 2: '比较', 3: '明显' }[state.intensity] || '';
-  const hint = state.emotion === 'calm'
-    ? '当前情绪平稳，自然接话即可'
-    : `你现在${level}${label}，顺着这个情绪基调自然说话，但不要把情绪标签念出来或解释原因`;
+  const hint = EMOTION_HINTS[state.emotion] || EMOTION_HINTS.calm;
   return {
     emotion: state.emotion,
     label,
@@ -328,7 +377,8 @@ export function recordAiUserInteraction(roomId, userId, options = {}) {
   profile.lastInteractionAt = now;
 
   if (text) {
-    if (DIRECT_INSULT_RE.test(text)) {
+    const directInsult = DIRECT_INSULT_RE.test(text) && !THIRD_PARTY_EMOTION_RE.test(text) && !SONG_CRITIQUE_RE.test(text);
+    if (directInsult) {
       applySocialDelta(profile, -2, -1, now);
     } else if (BOUNDARY_RE.test(text)) {
       applySocialDelta(profile, -1, 0, now);
@@ -337,14 +387,17 @@ export function recordAiUserInteraction(roomId, userId, options = {}) {
     } else {
       applySocialDelta(profile, 0.25, 0.1, now);
     }
+
+    // 个人情感严格按 (roomId, userId) 隔离，不因个别成员的冒犯污染其他无辜群友
+    const rawCandidate = extractEmotionCandidate(text, true);
+    const personalCandidate = rawCandidate?.emotion === 'sad'
+      ? { ...rawCandidate, emotion: 'caring' }
+      : rawCandidate;
+    entry.emotionState = transitionRoomEmotion(entry.emotionState, personalCandidate, now, true);
   }
 
   const roomEntry = getRoomStateEntry(roomId);
   if (roomEntry) {
-    if (text) {
-      const candidate = extractEmotionCandidate(text, true);
-      roomEntry.emotionState = transitionRoomEmotion(roomEntry.emotionState, candidate, now, true);
-    }
     const prevStreak = roomEntry.streak;
     if (prevStreak && prevStreak.userId === String(userId).trim() && now - prevStreak.lastAt <= STREAK_WINDOW_MS) {
       prevStreak.count += 1;
@@ -481,10 +534,7 @@ export function forgiveAiUserAfterApology(roomId, userId) {
   entry.ignoredUntil = 0;
   entry.violationCount = Math.max(0, (entry.violationCount || 0) - 2);
   applySocialDelta(entry.profile, 2, 1, Date.now());
-  const roomEntry = getRoomStateEntry(roomId);
-  if (roomEntry) {
-    roomEntry.emotionState = transitionRoomEmotion(roomEntry.emotionState, { emotion: 'calm', kind: 'reset' }, Date.now(), false);
-  }
+  entry.emotionState = transitionRoomEmotion(entry.emotionState, { emotion: 'calm', kind: 'reset' }, Date.now(), false);
   entry.updatedAt = Date.now();
   persistHook?.(normalizeRoomKey(roomId));
   return true;
@@ -542,16 +592,13 @@ export function recordAiUserViolation(roomId, userId, reason = '') {
   entry.violationCount = Math.min(99, (entry.violationCount || 0) + 1);
   entry.lastViolationReason = String(reason || '').slice(0, 80);
   applySocialDelta(entry.profile, -2, -1, Date.now());
-  const roomEntry = getRoomStateEntry(roomId);
-  if (roomEntry) {
-    roomEntry.emotionState = transitionRoomEmotion(roomEntry.emotionState, {
-      emotion: 'angry',
-      intensity: entry.violationCount >= 2 ? 3 : 2,
-      kind: 'trigger',
-      directed: true,
-      evidence: entry.lastViolationReason,
-    }, Date.now(), false);
-  }
+  entry.emotionState = transitionRoomEmotion(entry.emotionState, {
+    emotion: 'angry',
+    intensity: entry.violationCount >= 2 ? 3 : 2,
+    kind: 'trigger',
+    directed: true,
+    evidence: entry.lastViolationReason,
+  }, Date.now(), false);
   entry.updatedAt = Date.now();
   let justEnteredIgnore = false;
   if (entry.violationCount >= 4) {
@@ -581,6 +628,7 @@ export function exportRoomAiUserStateForStorage(roomId) {
       violationCount: Number(entry.violationCount) || 0,
       ignoredUntil: Number(entry.ignoredUntil) || 0,
       lastViolationReason: entry.lastViolationReason || undefined,
+      emotionState: entry.emotionState?.emotion && entry.emotionState.emotion !== 'calm' ? entry.emotionState : undefined,
       profile: entry.profile || defaultProfile(),
       songCandidates: Array.isArray(entry.songCandidates) ? entry.songCandidates.slice(0, 5) : [],
       songCandidatesUpdatedAt: Number(entry.songCandidatesUpdatedAt) || 0,
@@ -619,6 +667,9 @@ export function restoreRoomAiUserStateFromStorage(roomId, stored) {
       violationCount: Math.max(0, Number(raw.violationCount) || 0),
       ignoredUntil: Math.max(0, Number(raw.ignoredUntil) || 0),
       lastViolationReason: raw.lastViolationReason ? String(raw.lastViolationReason).slice(0, 80) : undefined,
+      emotionState: raw.emotionState && typeof raw.emotionState === 'object'
+        ? { ...defaultEmotionState(), ...raw.emotionState }
+        : defaultEmotionState(),
       profile: {
         ...defaultProfile(),
         ...rawProfile,
