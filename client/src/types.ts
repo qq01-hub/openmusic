@@ -293,6 +293,8 @@ export interface RoomState {
   autoPromotedAdminIds?: string[];
   /** 曾进房用户的最近昵称（用于离线管理员展示） */
   userNicknames?: Record<string, string>;
+  /** 曾进房成员的最近在线时间戳（ms，仅房主/管理员可见，用于贵宾管理识别长期离线成员） */
+  userLastOnlineAt?: Record<string, number>;
   /** 用户头像 URL（所有用户可见） */
   userAvatarUrls?: Record<string, string>;
   ownerConnectionId?: string | null;

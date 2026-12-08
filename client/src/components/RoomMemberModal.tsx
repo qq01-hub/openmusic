@@ -22,11 +22,18 @@ import RoleBadge from './RoleBadge';
 import UserRoleMarks from './UserRoleMarks';
 import Tooltip from './Tooltip';
 import { getDisplayInitial } from '../lib/displayInitial';
+import {
+  compareOfflineMembersByStaleness,
+  formatMemberDateOnly,
+  formatMemberLastOnlineExact,
+  formatMemberLastOnlineShort,
+} from '../lib/memberLastOnline';
 
 interface Props {
   open: boolean;
   users: RoomUser[];
   userNicknames?: Record<string, string>;
+  userLastOnlineAt?: Record<string, number>;
   creatorId?: string;
   adminIds?: string[];
   isOwner?: boolean;
@@ -42,8 +49,8 @@ interface Props {
 }
 
 type DraftTier = Omit<RoomMemberTier, 'userId' | 'assignedAt'>;
-type UserFilter = 'all' | 'vip';
-type MemberUserOption = RoomUser & { offline?: boolean };
+type UserFilter = 'all' | 'vip' | 'offline';
+type MemberUserOption = RoomUser & { offline?: boolean; lastOnlineAt?: number };
 
 function buildDraftFromTier(
   tier: RoomMemberTier | undefined,
@@ -112,6 +119,7 @@ export default function RoomMemberModal({
   open,
   users,
   userNicknames = {},
+  userLastOnlineAt = {},
   creatorId,
   adminIds = [],
   isOwner = false,
@@ -145,18 +153,26 @@ export default function RoomMemberModal({
     const onlineIds = new Set(onlineAssignableUsers.map((user) => user.id));
     const offlineVipUsers = Object.keys(memberTiers)
       .filter((userId) => !onlineIds.has(userId))
-      .map((userId) => ({
-        id: userId,
-        nickname: userNicknames[userId] || `离线贵宾 · ${userId.slice(0, 6)}`,
-        readOnly: false,
-        joinedAt: memberTiers[userId]?.assignedAt || 0,
-        offline: true,
-      }));
+      .map((userId) => {
+        const rawLastOnline = Number(userLastOnlineAt[userId]) || 0;
+        return {
+          id: userId,
+          nickname: userNicknames[userId] || `离线贵宾 · ${userId.slice(0, 6)}`,
+          readOnly: false,
+          joinedAt: memberTiers[userId]?.assignedAt || 0,
+          offline: true,
+          lastOnlineAt: rawLastOnline > 0 ? rawLastOnline : undefined,
+        };
+      });
     return [...onlineAssignableUsers, ...offlineVipUsers];
-  }, [memberTiers, onlineAssignableUsers, userNicknames]);
+  }, [memberTiers, onlineAssignableUsers, userLastOnlineAt, userNicknames]);
 
   const vipCount = useMemo(
     () => assignableUsers.filter((user) => Boolean(memberTiers[user.id])).length,
+    [assignableUsers, memberTiers],
+  );
+  const offlineVipCount = useMemo(
+    () => assignableUsers.filter((user) => Boolean(user.offline && memberTiers[user.id])).length,
     [assignableUsers, memberTiers],
   );
 
@@ -171,6 +187,7 @@ export default function RoomMemberModal({
     return assignableUsers
       .filter((user) => {
         if (userFilter === 'vip' && !memberTiers[user.id]) return false;
+        if (userFilter === 'offline' && !user.offline) return false;
         if (keyword && !user.nickname.toLowerCase().includes(keyword)) return false;
         return true;
       })
@@ -178,6 +195,10 @@ export default function RoomMemberModal({
         const aOffline = a.offline ? 1 : 0;
         const bOffline = b.offline ? 1 : 0;
         if (aOffline !== bOffline) return aOffline - bOffline;
+
+        if (a.offline && b.offline) {
+          return compareOfflineMembersByStaleness(a, b);
+        }
 
         const getRoleOrder = (user: MemberUserOption) => {
           if (creatorId && user.id === creatorId) return 0;
@@ -193,7 +214,17 @@ export default function RoomMemberModal({
   const selectedUser = selectableUsers.find((user) => user.id === selectedUserId)
     || assignableUsers.find((user) => user.id === selectedUserId)
     || null;
-  const selectedIsVip = Boolean(selectedUser && memberTiers[selectedUser.id]);
+  const selectedTier = selectedUser ? memberTiers[selectedUser.id] : undefined;
+  const selectedIsVip = Boolean(selectedTier);
+  const selectedLastOnline = selectedUser?.offline
+    ? formatMemberLastOnlineShort(selectedUser.lastOnlineAt)
+    : null;
+  const selectedLastOnlineExact = selectedUser?.offline && selectedUser.lastOnlineAt
+    ? formatMemberLastOnlineExact(selectedUser.lastOnlineAt)
+    : '';
+  const selectedAssignedDate = selectedTier?.assignedAt
+    ? formatMemberDateOnly(selectedTier.assignedAt)
+    : '';
   const selectedIsOwner = Boolean(selectedUser && creatorId && selectedUser.id === creatorId);
   const selectedIsAdmin = Boolean(selectedUser && adminIds.includes(selectedUser.id) && !selectedIsOwner);
   const canEditSelected = isOwner
@@ -303,10 +334,11 @@ export default function RoomMemberModal({
                   className="w-full rounded-lg border border-netease-border/50 bg-netease-card py-1.5 pl-8 pr-2.5 text-sm text-white outline-none placeholder:text-netease-muted/50 focus:border-amber-400/35"
                 />
               </div>
-              <div className="flex gap-1">
+              <div className="flex flex-wrap gap-1">
                 {([
                   { id: 'all' as const, label: '全部' },
                   { id: 'vip' as const, label: `贵宾${vipCount ? ` ${vipCount}` : ''}` },
+                  ...(offlineVipCount > 0 ? [{ id: 'offline' as const, label: `已离房 ${offlineVipCount}` }] : []),
                 ]).map((item) => (
                   <button
                     key={item.id}
@@ -328,7 +360,9 @@ export default function RoomMemberModal({
               {assignableUsers.length === 0 ? (
                 <p className="px-2 py-8 text-center text-xs text-netease-muted">暂无可设置的成员</p>
               ) : selectableUsers.length === 0 ? (
-                <p className="px-2 py-8 text-center text-xs text-netease-muted">没有匹配用户</p>
+                <p className="px-2 py-8 text-center text-xs text-netease-muted">
+                  {userFilter === 'offline' && !query.trim() ? '暂无已离房贵宾' : '没有匹配用户'}
+                </p>
               ) : (
                 <div className="space-y-0.5">
                   {selectableUsers.map((user) => {
@@ -336,30 +370,49 @@ export default function RoomMemberModal({
                     const active = selectedUserId === user.id;
                     const isAdminUser = adminIds.includes(user.id);
                     const isOwnerUser = Boolean(creatorId && user.id === creatorId);
+                    const lastOnlineSummary = user.offline
+                      ? formatMemberLastOnlineShort(user.lastOnlineAt)
+                      : null;
+                    const offlineTooltip = user.offline
+                      ? `上次在线：${formatMemberLastOnlineExact(user.lastOnlineAt)}`
+                      : undefined;
                     return (
-                      <button
-                        key={user.id}
-                        type="button"
-                        onClick={() => selectUser(user.id)}
-                        className={`om-result-row flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
-                          active
-                            ? 'bg-amber-400/12 text-white'
-                            : 'text-white/90 hover:bg-netease-hover'
-                        }`}
-                      >
-                        <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-zinc-500 to-zinc-700 text-[10px] font-bold text-white">
-                          {getDisplayInitial(user.nickname)}
-                        </div>
-                        <p className="min-w-0 flex-1 truncate text-sm">{user.nickname}</p>
-                        {user.offline && <span className="flex-shrink-0 text-[10px] text-netease-muted">已离房</span>}
-                        {(tier || isAdminUser || isOwnerUser) && (
-                          <UserRoleMarks
-                            isOwner={isOwnerUser}
-                            isAdmin={isAdminUser && !isOwnerUser}
-                            memberTier={tier}
-                          />
-                        )}
-                      </button>
+                      <Tooltip key={user.id} content={offlineTooltip} side="right" disabled={!user.offline}>
+                        <button
+                          type="button"
+                          onClick={() => selectUser(user.id)}
+                          className={`om-result-row flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                            active
+                              ? 'bg-amber-400/12 text-white'
+                              : 'text-white/90 hover:bg-netease-hover'
+                          }`}
+                        >
+                          <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-zinc-500 to-zinc-700 text-[10px] font-bold text-white">
+                            {getDisplayInitial(user.nickname)}
+                          </div>
+                          {user.offline && lastOnlineSummary ? (
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm leading-snug">{user.nickname}</p>
+                              <p
+                                className={`mt-0.5 truncate text-[10px] leading-tight ${
+                                  lastOnlineSummary.stale ? 'text-amber-300/80' : 'text-netease-muted/80'
+                                }`}
+                              >
+                                已离房 · 上次在线 {lastOnlineSummary.text}
+                              </p>
+                            </div>
+                          ) : (
+                            <p className="min-w-0 flex-1 truncate text-sm">{user.nickname}</p>
+                          )}
+                          {(tier || isAdminUser || isOwnerUser) && (
+                            <UserRoleMarks
+                              isOwner={isOwnerUser}
+                              isAdmin={isAdminUser && !isOwnerUser}
+                              memberTier={tier}
+                            />
+                          )}
+                        </button>
+                      </Tooltip>
                     );
                   })}
                 </div>
@@ -387,6 +440,18 @@ export default function RoomMemberModal({
                         {selectedIsVip ? '已是贵宾' : '未设置'}
                       </span>
                     </div>
+                    {selectedUser.offline && selectedLastOnline ? (
+                      <p className={`text-[11px] ${selectedLastOnline.stale ? 'text-amber-200/85' : 'text-netease-muted'}`}>
+                        已离房 · 上次在线：{selectedLastOnline.text}
+                        {selectedLastOnlineExact ? `（${selectedLastOnlineExact}）` : ''}
+                        {!selectedLastOnlineExact && selectedAssignedDate ? ` · 设于 ${selectedAssignedDate}` : ''}
+                      </p>
+                    ) : (
+                      <p className="inline-flex items-center gap-1.5 text-[11px] text-emerald-300/85">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                        当前在线
+                      </p>
+                    )}
                     {!canEditSelected && (
                       <p className="text-[11px] text-amber-200/75">{adminSelfManageMemberTierEnabled && !isOwner ? '当前仅允许修改自己的贵宾标识' : '房主或管理员的贵宾设置仅限房主修改'}</p>
                     )}

@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect, useState } from 'react';
-import { Routes, Route, useLocation } from 'react-router-dom';
+import { Outlet, Routes, Route, useLocation, useParams } from 'react-router-dom';
 import AppUpdateGate from './components/AppUpdateGate';
 import AppErrorBoundary from './components/AppErrorBoundary';
 import NotFoundPage from './components/NotFoundPage';
@@ -40,8 +40,9 @@ const Setup = lazyWithRetry(() => import('./pages/Setup'), 'Setup');
 let adminBundlePreload: Promise<unknown> | null = null;
 function preloadAdminBundle() {
   if (!adminBundlePreload) {
-    adminBundlePreload = import('./pages/Admin').catch(() => {
-      adminBundlePreload = null;
+    adminBundlePreload = Admin.preload().then((mod) => {
+      if (!mod) adminBundlePreload = null;
+      return mod;
     });
   }
   return adminBundlePreload;
@@ -71,18 +72,28 @@ function getInitialSetupStatusPromise(): Promise<boolean> {
 if (typeof window !== 'undefined') {
   const initialPath = window.location.pathname;
   void getInitialSetupStatusPromise();
-  const tasks: Promise<unknown>[] = [import('./components/AccountGate').catch(() => undefined)];
+  const tasks: Promise<unknown>[] = [AccountGate.preload()];
   if (initialPath === '/') {
     void prefetchRooms().catch(() => undefined);
-    tasks.push(import('./pages/Home').catch(() => undefined));
+    tasks.push(Home.preload());
   } else if (initialPath.startsWith('/room/')) {
-    tasks.push(import('./pages/Room').then((m) => m.preloadRoomShell()).catch(() => undefined));
+    tasks.push(
+      Room.preload()
+        .then(() => import('./pages/Room'))
+        .then((m) => m.preloadRoomShell())
+        .catch(() => undefined),
+    );
   } else if (initialPath.startsWith('/tv/')) {
-    tasks.push(import('./pages/TvDisplay').catch(() => undefined));
+    tasks.push(TvDisplay.preload());
   }
   initialRoutePreloadPromise = Promise.all(tasks).finally(() => {
     initialRouteBundleReady = true;
   });
+}
+
+function KeyedRoom() {
+  const { roomId } = useParams<{ roomId: string }>();
+  return <Room key={roomId} />;
 }
 
 function RouteFallback() {
@@ -199,15 +210,26 @@ export default function App() {
       {showStartup && <StartupSplash ready={homeReady} onEnter={handleStartupEnter} />}
       <div className="h-full">
         {setupRequired === false && startupSettled && <AppUpdateGate />}
-        <AppErrorBoundary key={location.pathname} onError={handleStartupEnter}>
+        <AppErrorBoundary resetKey={location.pathname} onError={handleStartupEnter}>
           <Suspense fallback={<RouteFallback />}>
             {setupRequired === null ? <RouteFallback /> : setupRequired ? (
               <Setup />
             ) : (
               <Routes>
-                <Route path="/" element={<AccountGate allowPreview onReady={handleHomeReady}><Home entryReady={startupSettled} entranceActive={showStartup} onReady={handleHomeReady} /></AccountGate>} />
-                <Route path="/room/:roomId" element={<AccountGate><Room /></AccountGate>} />
-                <Route path="/tv/:roomId" element={<AccountGate><TvDisplay /></AccountGate>} />
+                <Route
+                  element={
+                    <AccountGate
+                      allowPreview={location.pathname === '/'}
+                      onReady={location.pathname === '/' ? handleHomeReady : undefined}
+                    >
+                      <Outlet />
+                    </AccountGate>
+                  }
+                >
+                  <Route path="/" element={<Home entryReady={startupSettled} entranceActive={showStartup} onReady={handleHomeReady} />} />
+                  <Route path="/room/:roomId" element={<KeyedRoom />} />
+                  <Route path="/tv/:roomId" element={<TvDisplay />} />
+                </Route>
                 <Route path="*" element={<AdminGate />} />
               </Routes>
             )}

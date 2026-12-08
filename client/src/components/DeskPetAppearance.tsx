@@ -2,6 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { isHostPageHidden, subscribeHostVisibility } from '../hooks/useVisualRenderPolicy';
 import { getDeskPetCharacter, resolveDeskPetAction, type DeskPetCharacterId } from '../lib/deskPetCharacters';
+import {
+  isRuntimeWebmAlphaResolved,
+  markTransparentWebmSupported,
+  markTransparentWebmUnsupported,
+  probeVideoHasTransparentCorners,
+  supportsTransparentWebmVideo,
+} from '../lib/deskPetMediaSupport';
 import { UPSTREAM_SPRITE } from '../lib/deskPetUpstream';
 import './RoomAiDesktopPet.css';
 
@@ -19,6 +26,7 @@ export default function DeskPetAppearance({ character, animation = 'idle', facin
   preview = false, loop = true, playKey = 0, onComplete }: Props) {
   const config = getDeskPetCharacter(character);
   const [failedAsset, setFailedAsset] = useState('');
+  const [webmAlphaSupported, setWebmAlphaSupported] = useState(() => supportsTransparentWebmVideo());
   const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   // 朝向变化只更新镜像，不重新随机动作素材，避免漫游或拖拽转向时频繁重载视频产生闪烁
   const random = useMemo(() => Math.random(), [character, animation, playKey]);
@@ -26,13 +34,14 @@ export default function DeskPetAppearance({ character, animation = 'idle', facin
     random: () => preview ? 0 : random, baseIdle: !preview, facingLeft,
   }), [character, animation, preview, random, facingLeft]);
   const animate = !preview && !reduceMotion;
+  const useStaticVideoFallback = config.kind === 'video' && (!animate || !webmAlphaSupported);
   const videoRef = useRef<HTMLVideoElement>(null);
   const completed = useRef(onComplete);
   completed.current = onComplete;
 
   // 循环视频在页面或桌面端托盘隐藏时暂停解码，恢复可见后继续播放
   useEffect(() => {
-    if (config.kind !== 'video' || !animate || !loop) return;
+    if (config.kind !== 'video' || useStaticVideoFallback || !animate || !loop) return;
     const syncVideoPlayback = () => {
       const video = videoRef.current;
       if (!video) return;
@@ -44,7 +53,7 @@ export default function DeskPetAppearance({ character, animation = 'idle', facin
     };
     syncVideoPlayback();
     return subscribeHostVisibility(syncVideoPlayback);
-  }, [action.src, animate, config.kind, loop]);
+  }, [action.src, animate, config.kind, loop, useStaticVideoFallback]);
 
   // 对齐 playOnce：视频等待真实 ended，元数据到达后重设兜底，立绘与图集使用源码时长
   useEffect(() => {
@@ -57,13 +66,13 @@ export default function DeskPetAppearance({ character, animation = 'idle', facin
       window.clearTimeout(timer);
       completed.current?.();
     };
-    const video = videoRef.current;
+    const video = useStaticVideoFallback ? null : videoRef.current;
     const arm = () => {
       if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(back, Math.min(15000, video.duration * 1000 + 400));
     };
-    timer = window.setTimeout(back, action.kind === 'pose' ? 2600
+    timer = window.setTimeout(back, (action.kind === 'pose' || useStaticVideoFallback) ? 2600
       : action.kind === 'sprite' ? Math.min(8000, spriteDuration(action.sprite) + 220) : 13000);
     if (video) {
       video.addEventListener('ended', back);
@@ -78,33 +87,48 @@ export default function DeskPetAppearance({ character, animation = 'idle', facin
       video?.removeEventListener('ended', back);
       video?.removeEventListener('loadedmetadata', arm);
     };
-  }, [action.kind, action.src, action.sprite, loop, preview, playKey]);
+  }, [action.kind, action.src, action.sprite, loop, preview, playKey, useStaticVideoFallback]);
+
+  const usePoseMotion = animate && (config.kind !== 'video' || useStaticVideoFallback);
 
   return (
-    <div className={`room-pet-animation${config.kind !== 'video' && animate ? ' room-pet-animation--pose' : ''}`}
-      style={{ transform: action.mirror ? 'scaleX(-1)' : undefined }}
+    <div className={`room-pet-animation${usePoseMotion ? ' room-pet-animation--pose' : ''}`}
       data-pet-character={config.id} data-pet-animation={animation} data-upstream-action={action.name}>
-      {failedAsset === action.src ? (
-        <img className="room-pet-animation__video" src="/desk-pet/idle.png" alt={`${config.label}素材加载失败，显示原版大肥鱼`} draggable={false} />
-      ) : config.kind === 'sprite' ? (
-        <SpriteCharacter mode={action.sprite} animate={animate} loop={loop} playKey={playKey} onError={() => setFailedAsset(action.src)} />
-      ) : config.kind === 'pose' ? (
-        <img key={action.src} className={`room-pet-animation__video${animate ? ' room-pet-animation__pose-pop' : ''}`}
-          src={action.src} alt={`${config.label}原版立绘`} draggable={false} loading={preview ? 'lazy' : 'eager'}
-          decoding="async" onError={() => setFailedAsset(action.src)} />
-      ) : !animate ? (
-        <img className="room-pet-animation__video" src="/desk-pet/idle.png" alt={`${config.label}原版形象`} draggable={false} />
-      ) : (
-        <VideoCharacter src={action.src} videoRef={videoRef} loop={loop}
-          onError={() => setFailedAsset(action.src)} label={`${config.label}原版动画`} />
-      )}
+      <div className="room-pet-animation__mirror" style={{ transform: action.mirror ? 'scaleX(-1)' : undefined }}>
+        {failedAsset === action.src ? (
+          <img className="room-pet-animation__video" src="/desk-pet/idle.png" alt={`${config.label}素材加载失败，显示原版大肥鱼`} draggable={false} />
+        ) : config.kind === 'sprite' ? (
+          <SpriteCharacter mode={action.sprite} animate={animate} loop={loop} playKey={playKey} onError={() => setFailedAsset(action.src)} />
+        ) : config.kind === 'pose' ? (
+          <img key={action.src} className={`room-pet-animation__video${animate ? ' room-pet-animation__pose-pop' : ''}`}
+            src={action.src} alt={`${config.label}原版立绘`} draggable={false} loading={preview ? 'lazy' : 'eager'}
+            decoding="async" onError={() => setFailedAsset(action.src)} />
+        ) : useStaticVideoFallback ? (
+          <img
+            key={animate ? `${action.name}:${playKey}` : 'static'}
+            className={`room-pet-animation__video${animate ? ' room-pet-animation__pose-pop' : ''}`}
+            src="/desk-pet/idle.png"
+            alt={`${config.label}原版形象`}
+            draggable={false}
+          />
+        ) : (
+          <VideoCharacter
+            src={action.src}
+            videoRef={videoRef}
+            loop={loop}
+            onError={() => setFailedAsset(action.src)}
+            onAlphaUnsupported={() => setWebmAlphaSupported(false)}
+            label={`${config.label}原版动画`}
+          />
+        )}
+      </div>
     </div>
   );
 }
 
-function VideoCharacter({ src, videoRef, loop, onError, label }: {
+function VideoCharacter({ src, videoRef, loop, onError, onAlphaUnsupported, label }: {
   src: string; videoRef: React.MutableRefObject<HTMLVideoElement | null>;
-  loop: boolean; onError: () => void; label: string;
+  loop: boolean; onError: () => void; onAlphaUnsupported: () => void; label: string;
 }) {
   const [displayedSrc, setDisplayedSrc] = useState(src);
   const [readySrc, setReadySrc] = useState('');
@@ -115,6 +139,21 @@ function VideoCharacter({ src, videoRef, loop, onError, label }: {
     if (source === src) {
       setDisplayedSrc(source);
     }
+  };
+  const handleFrameReady = (video: HTMLVideoElement, source: string) => {
+    if (video.readyState < 2) return;
+    if (!isRuntimeWebmAlphaResolved()) {
+      const alphaOk = probeVideoHasTransparentCorners(video);
+      if (alphaOk === false) {
+        markTransparentWebmUnsupported();
+        onAlphaUnsupported();
+        return;
+      }
+      if (alphaOk === true) {
+        markTransparentWebmSupported();
+      }
+    }
+    markReady(source);
   };
   return (
     <>
@@ -138,12 +177,8 @@ function VideoCharacter({ src, videoRef, loop, onError, label }: {
             }}
             autoPlay muted loop={source === src && loop} playsInline preload="auto"
             disablePictureInPicture disableRemotePlayback tabIndex={-1} draggable={false}
-            onLoadedData={event => {
-              if (event.currentTarget.readyState >= 2) markReady(source);
-            }}
-            onPlaying={event => {
-              if (event.currentTarget.readyState >= 2) markReady(source);
-            }}
+            onLoadedData={event => handleFrameReady(event.currentTarget, source)}
+            onPlaying={event => handleFrameReady(event.currentTarget, source)}
             onError={source === src ? onError : undefined}
             aria-hidden={!isCurrentVisible} aria-label={label} />
         );

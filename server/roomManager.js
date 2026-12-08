@@ -655,6 +655,7 @@ function pruneRoomUserMetadata(room) {
     || (room.chatClearedAtByUserId?.size || 0) > MAX_ROOM_USER_METADATA_ENTRIES
     || (room.userNicknames?.size || 0) > MAX_ROOM_USER_METADATA_ENTRIES
     || (room.userAvatarUrls?.size || 0) > MAX_ROOM_USER_METADATA_ENTRIES
+    || (room.userLastOnlineAt?.size || 0) > MAX_ROOM_USER_METADATA_ENTRIES
     || (room.ownerLastJoinedAtByUserId?.size || 0) > MAX_ROOM_OWNER_JOIN_ENTRIES
     || (room.lastJoinNoticeAt?.size || 0) > MAX_ROOM_THROTTLE_ENTRIES
     || (room.lastSongRequestAt?.size || 0) > MAX_ROOM_THROTTLE_ENTRIES;
@@ -665,6 +666,7 @@ function pruneRoomUserMetadata(room) {
   trimBoundedMap(room.chatClearedAtByUserId, MAX_ROOM_USER_METADATA_ENTRIES, protectedIds);
   trimBoundedMap(room.userNicknames, MAX_ROOM_USER_METADATA_ENTRIES, protectedIds);
   trimBoundedMap(room.userAvatarUrls, MAX_ROOM_USER_METADATA_ENTRIES, protectedIds);
+  trimBoundedMap(room.userLastOnlineAt, MAX_ROOM_USER_METADATA_ENTRIES, protectedIds);
   trimBoundedMap(room.ownerLastJoinedAtByUserId, MAX_ROOM_OWNER_JOIN_ENTRIES, protectedIds);
   trimBoundedMap(room.lastJoinNoticeAt, MAX_ROOM_THROTTLE_ENTRIES, protectedIds);
   trimBoundedMap(room.lastSongRequestAt, MAX_ROOM_THROTTLE_ENTRIES, protectedIds);
@@ -918,6 +920,7 @@ export function snapshotRoomForStorage(room) {
     maxAdmins: getRoomMaxAdmins(room),
     userNicknames: Object.fromEntries(room.userNicknames || []),
     userAvatarUrls: Object.fromEntries(room.userAvatarUrls || []),
+    userLastOnlineAt: Object.fromEntries(room.userLastOnlineAt || []),
     audioQuality: room.audioQuality ?? { netease: "jyeffect", tencent: "lossless", kugou: "exhigh" },
     neteaseFmMode: normalizeFmMode(room.neteaseFmMode),
     fmSource: normalizeFmSource(room.fmSource),
@@ -977,7 +980,7 @@ export function snapshotRoomForStorage(room) {
   };
 }
 
-function restoreRoomFromStorage(data) {
+export function restoreRoomFromStorage(data) {
   const room = createEmptyRoom(data.id, data.name, data.passwordHash ?? null);
   const legacyPassword = typeof data.passwordPlain === 'string' ? data.passwordPlain : '';
   const storedCiphertext = String(data.passwordEncrypted || '');
@@ -1034,6 +1037,15 @@ function restoreRoomFromStorage(data) {
   room.maxAdmins = normalizeMaxAdmins(data.maxAdmins);
   room.userNicknames = new Map(Object.entries(data.userNicknames || {}));
   room.userAvatarUrls = new Map(Object.entries(data.userAvatarUrls || {}));
+  room.userLastOnlineAt = new Map(
+    Object.entries(data.userLastOnlineAt || {})
+      .map(([id, at]) => [id, Math.floor(Number(at) || 0)])
+      .filter(([id, at]) => Boolean(id) && Number.isFinite(at) && at > 0),
+  );
+  // 兼容旧 Redis 快照：已有 ownerLastJoinedAtByUserId 记录的历史贵宾无需等待重新进房即可看到上次在线时间
+  for (const [id, at] of room.ownerLastJoinedAtByUserId.entries()) {
+    rememberUserLastOnline(room, id, at);
+  }
   room.audioQuality = normalizeRoomAudioQuality(data.audioQuality);
   room.neteaseFmMode = normalizeFmMode(data.neteaseFmMode);
   room.fmSource = normalizeFmSource(data.fmSource);
@@ -1515,6 +1527,7 @@ function createEmptyRoom(roomId, name, passwordHash = null) {
     maxAdmins: MAX_ADMINS_DEFAULT,
     userNicknames: new Map(),
     userAvatarUrls: new Map(),
+    userLastOnlineAt: new Map(),
     audioQuality: {
       netease: "jyeffect",
       tencent: "lossless",
@@ -1739,6 +1752,15 @@ function rememberUserNickname(room, userId, nickname) {
   room.userNicknames.set(userId, nick);
 }
 
+function rememberUserLastOnline(room, userId, at = Date.now()) {
+  const id = String(userId || "").trim();
+  const ts = Math.floor(Number(at) || 0);
+  if (!id || !Number.isFinite(ts) || ts <= 0) return;
+  if (!room.userLastOnlineAt) room.userLastOnlineAt = new Map();
+  const prev = Number(room.userLastOnlineAt.get(id)) || 0;
+  room.userLastOnlineAt.set(id, Math.max(prev, ts));
+}
+
 /** base64 头像（客户端已压到 128px）上限，与客户端 avatarImage.ts 保持一致 */
 const MAX_AVATAR_DATA_URL_LENGTH = 200 * 1024;
 /** 房间封面轻度压缩（约 512px / q≈0.96），与客户端 roomCoverImage.ts 保持一致 */
@@ -1835,6 +1857,35 @@ function serializeUserNicknamesForViewer(room) {
   for (const id of needed) {
     const nick = map.get(id);
     if (nick) out[id] = nick;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** 管理端广播/进房 ACK 仅下发当前相关成员（在线、管理员、房主、贵宾）的最近在线时间 */
+function serializeUserLastOnlineAtForViewer(room) {
+  const map = room.userLastOnlineAt;
+  const legacyMap = room.ownerLastJoinedAtByUserId;
+  if (!map?.size && !legacyMap?.size) return undefined;
+
+  const needed = new Set();
+  for (const user of room.users.values()) {
+    if (user?.id) needed.add(user.id);
+  }
+  for (const id of getOrderedAdminIds(room)) needed.add(id);
+  if (room.creatorId) needed.add(room.creatorId);
+  if (room.ownerId) needed.add(room.ownerId);
+  if (room.memberTiers instanceof Map) {
+    for (const id of room.memberTiers.keys()) needed.add(id);
+  } else if (room.memberTiers && typeof room.memberTiers === "object") {
+    for (const id of Object.keys(room.memberTiers)) needed.add(id);
+  }
+
+  const out = {};
+  for (const id of needed) {
+    const primary = Number(map?.get(id)) || 0;
+    const fallback = Number(legacyMap?.get(id)) || 0;
+    const ts = Math.max(primary, fallback);
+    if (ts > 0) out[id] = ts;
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -3193,7 +3244,9 @@ export function addUser(roomId, userId, nickname, options = {}) {
   const readOnly = Boolean(options.readOnly);
   const chatVisibleSince = resolveChatVisibleSince(room, userId, existing);
   if (!readOnly) {
-    room.ownerLastJoinedAtByUserId.set(userId, Date.now());
+    const now = Date.now();
+    room.ownerLastJoinedAtByUserId.set(userId, now);
+    rememberUserLastOnline(room, userId, now);
   }
 
   // 非 TV 进房刷新「最后进房时间」（含重连重进；多标签同会话也刷新无妨）
@@ -3757,6 +3810,10 @@ export function setRoomMemberTier(roomId, actorId, targetUserId, payload = {}, c
 
   if (!room.memberTiers) room.memberTiers = new Map();
   const normalized = normalizeIncomingMemberTier(payload);
+  const existingUser = room.users.get(userId);
+  if (existingUser && !existingUser.readOnly) {
+    rememberUserLastOnline(room, userId);
+  }
   room.memberTiers.set(
     userId,
     serializeMemberTier(userId, {
@@ -4540,6 +4597,9 @@ export async function kickUser(roomId, actorId, targetUserId, connectionId = nul
     room.bannedDeviceIds.add(did);
   }
 
+  if (!target.readOnly) {
+    rememberUserLastOnline(room, targetId);
+  }
   room.users.delete(targetId);
   const favoriteShuffleEnded = releaseFavoriteShuffle(room, targetId);
   removeUserFromAdmins(room, targetId);
@@ -4769,6 +4829,9 @@ export function removeUser(roomId, userId, connectionId = null) {
 
   if (!user) return { unchanged: true };
 
+  if (!user.readOnly) {
+    rememberUserLastOnline(room, userId);
+  }
   room.users.delete(userId);
   const favoriteShuffleEnded = releaseFavoriteShuffle(room, userId);
   // 管理员身份在主动离房时保留，重进后恢复；仅踢人时清除（见 kickUser）
@@ -7387,6 +7450,7 @@ function serializeRoom(room, options = {}) {
     maxAdmins: getRoomMaxAdmins(room),
     autoPromotedAdminIds: getOrderedAutoPromotedAdminIds(room),
     userNicknames: viewerCanModerate ? serializeUserNicknamesForViewer(room) : undefined,
+    userLastOnlineAt: viewerCanModerate ? serializeUserLastOnlineAtForViewer(room) : undefined,
     userAvatarUrls: serializeUserAvatarUrlsForViewer(room),
     queue: room.queue.map(serializeQueueItemForRoom).filter(Boolean),
     current: serializeQueueItemForRoom(room.current),
@@ -7540,6 +7604,7 @@ export function prepareRoomBroadcast(roomId) {
   const moderatorExtras = {
     mutedUserIds: Array.from(room.mutedUserIds || []),
     userNicknames: serializeUserNicknamesForViewer(room),
+    userLastOnlineAt: serializeUserLastOnlineAtForViewer(room),
     bannedSongs: serializeBannedSongs(room.bannedSongs),
     forbiddenWords: serializeForbiddenWords(ensureForbiddenWords(room)),
   };
@@ -7590,6 +7655,7 @@ export function prepareRoomPresence(roomId) {
       skipRequests: room.skipRequests,
     },
     moderatorUserNicknames: null,
+    moderatorUserLastOnlineAt: null,
   };
 }
 
@@ -7600,9 +7666,15 @@ export function roomPresenceForViewer(prepared, viewerUserId = null) {
   if (viewerCanModerate && !prepared.moderatorUserNicknames) {
     prepared.moderatorUserNicknames = serializeUserNicknamesForViewer(room);
   }
+  if (viewerCanModerate && !prepared.moderatorUserLastOnlineAt) {
+    prepared.moderatorUserLastOnlineAt = serializeUserLastOnlineAtForViewer(room);
+  }
   return {
     ...shared,
-    ...(viewerCanModerate ? { userNicknames: prepared.moderatorUserNicknames } : {}),
+    ...(viewerCanModerate ? {
+      userNicknames: prepared.moderatorUserNicknames,
+      userLastOnlineAt: prepared.moderatorUserLastOnlineAt,
+    } : {}),
   };
 }
 

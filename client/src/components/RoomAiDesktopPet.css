@@ -67,6 +67,12 @@
   pointer-events: none;
 }
 
+.room-pet-animation__mirror {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 .room-pet-animation__video {
   position: absolute;
   left: 50%;

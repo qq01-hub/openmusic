@@ -1,6 +1,6 @@
 import RiskHumanVerificationGate from './RiskHumanVerificationGate';
 import { accountSessionRetryDelay, isAccountSessionSupersededError, isExplicitAccountDenial } from '../lib/accountSessionRecovery';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Disc3 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import AccountAccess from './AccountAccess';
@@ -20,6 +20,8 @@ export default function AccountGate({ children, onReady, allowPreview = false }:
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [retrying, setRetrying] = useState(false);
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
 
   useEffect(() => {
     let active = true;
@@ -51,7 +53,7 @@ export default function AccountGate({ children, onReady, allowPreview = false }:
         setAuthenticated(allowed);
         lastVerifiedAt = Date.now();
         setError(''); setRetrying(false); attempt = 0;
-        if (!allowed) { stopSharedAudio(); onReady?.(); }
+        if (!allowed) { stopSharedAudio(); onReadyRef.current?.(); }
       } catch (reason) {
         if (!active || current !== generation) return;
         if (isAccountSessionSupersededError(reason)) {
@@ -71,7 +73,7 @@ export default function AccountGate({ children, onReady, allowPreview = false }:
           setRetrying(true);
           retryTimer = window.setTimeout(() => { retryTimer = undefined; void refresh(); }, delay + Math.floor(Math.random() * 1000));
         }
-        onReady?.();
+        onReadyRef.current?.();
       } finally {
         inFlight = false;
         if (active && queued) { queued = false; void refresh(); }
@@ -123,7 +125,7 @@ export default function AccountGate({ children, onReady, allowPreview = false }:
       window.removeEventListener('focus', onPassiveChange);
       window.removeEventListener('online', onOnline);
     };
-  }, [onReady, revision]);
+  }, [revision]);
 
   const connectionNotice = error && <div role="status" aria-live="polite" className="om-glass-popover fixed bottom-5 left-1/2 z-[180] w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl border px-4 py-3 text-sm text-white">
     <span>{retrying ? error : '服务暂不可用，可稍后重试连接'}</span>

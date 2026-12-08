@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { DESK_PET_CHARACTERS } from '../lib/deskPetCharacters';
+import { supportsTransparentWebmVideo } from '../lib/deskPetMediaSupport';
 import { useDeskPetStore } from '../stores/deskPetStore';
 import DeskPetAppearance from './DeskPetAppearance';
 import './RoomAiDesktopPet.css';
@@ -7,6 +8,7 @@ import './RoomAiDesktopPet.css';
 export default memo(function DeskPetCharacterPicker() {
   const character = useDeskPetStore((state) => state.character);
   const updatePref = useDeskPetStore((state) => state.updatePref);
+  const webmAlphaSupported = supportsTransparentWebmVideo();
   return (
     <div className="space-y-2.5">
       <div>
@@ -37,7 +39,11 @@ export default memo(function DeskPetCharacterPicker() {
               <span className="text-xs font-medium text-white">{option.label}</span>
               {character === option.id && <span className="text-[10px] text-netease-red">已选</span>}
             </div>
-            <p className="mt-1 text-[11px] leading-relaxed text-netease-muted">{option.description}</p>
+            <p className="mt-1 text-[11px] leading-relaxed text-netease-muted">
+              {option.id === 'v1' && !webmAlphaSupported
+                ? '当前浏览器不支持透明视频，已自动切为透明立绘（可选 v2~v6 看多表情）'
+                : option.description}
+            </p>
           </button>
         ))}
       </div>

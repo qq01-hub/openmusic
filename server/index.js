@@ -6191,7 +6191,7 @@ function doBroadcastRoomPresence(roomId) {
     }
     const payload = roomPresenceForViewer(prepared, viewerId);
     if (!payload) continue;
-    if (payload.userNicknames != null) personalized.push({ sid, payload });
+    if (payload.userNicknames != null || payload.userLastOnlineAt != null) personalized.push({ sid, payload });
   }
 
   if (personalized.length + legacy.length < sockets.size) {

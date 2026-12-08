@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import { useLoadingQuote } from '../lib/loadingQuote';
 import './MusicLoading.css';
 
@@ -29,7 +29,19 @@ const WAVE_BARS: ReadonlyArray<{ height: number; duration: number; delay: number
 
 const COMPACT_WAVE_BARS = WAVE_BARS.slice(3, 12);
 
-let initialFullscreenDone = false;
+const ORBIT_DURATION_SEC = 10.5;
+const RIPPLE_DURATION_SEC = 3.8;
+const RIPPLE_B_OFFSET_SEC = 1.9;
+const DOT_DURATION_SEC = 1.8;
+const FULLSCREEN_HANDOFF_GRACE_MS = 450;
+
+let activeFullscreenCount = 0;
+let fullscreenEpochMs = 0;
+let lastFullscreenUnmountMs = 0;
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
 
 /** Shared by route loading and room connection; no simulated progress or audio. */
 export default function MusicLoading({ label = '正在连接音乐空间', compact = false, inline = false, className = '' }: Props) {
@@ -38,10 +50,42 @@ export default function MusicLoading({ label = '正在连接音乐空间', compa
   const labelGradId = `om-vinyl-label-${uid}`;
   const labelGlossId = `om-vinyl-gloss-${uid}`;
   const fullscreen = !compact && !inline;
-  const skipEntranceAnimation = fullscreen && initialFullscreenDone;
-  if (fullscreen && !initialFullscreenDone) {
-    initialFullscreenDone = true;
+
+  // 连续全屏加载接力（如冷启动 RouteFallback → Room 连接）共享同一动画时钟，
+  // 防止反光斜光、同心涟漪与律动条从 0 重置导致白光瞬闪。
+  const sessionRef = useRef<{ isContinuation: boolean; elapsedSec: number } | null>(null);
+  if (sessionRef.current === null) {
+    if (!fullscreen) {
+      sessionRef.current = { isContinuation: false, elapsedSec: 0 };
+    } else {
+      const now = nowMs();
+      const continuing = activeFullscreenCount > 0
+        || (lastFullscreenUnmountMs > 0 && now - lastFullscreenUnmountMs <= FULLSCREEN_HANDOFF_GRACE_MS);
+      if (continuing && fullscreenEpochMs > 0) {
+        sessionRef.current = {
+          isContinuation: true,
+          elapsedSec: Math.max(0, (now - fullscreenEpochMs) / 1000),
+        };
+      } else {
+        fullscreenEpochMs = now;
+        sessionRef.current = { isContinuation: false, elapsedSec: 0 };
+      }
+    }
   }
+
+  useLayoutEffect(() => {
+    if (!fullscreen) return undefined;
+    activeFullscreenCount += 1;
+    return () => {
+      activeFullscreenCount = Math.max(0, activeFullscreenCount - 1);
+      if (activeFullscreenCount === 0) {
+        lastFullscreenUnmountMs = nowMs();
+      }
+    };
+  }, [fullscreen]);
+
+  const { isContinuation, elapsedSec } = sessionRef.current;
+  const skipEntranceAnimation = fullscreen && isContinuation;
   const bars = compact ? COMPACT_WAVE_BARS : WAVE_BARS;
 
   return (
@@ -64,8 +108,14 @@ export default function MusicLoading({ label = '正在连接音乐空间', compa
         <div className="om-music-loading__stage" aria-hidden="true">
           {!compact && (
             <>
-              <span className="om-music-loading__ripple om-music-loading__ripple--a" />
-              <span className="om-music-loading__ripple om-music-loading__ripple--b" />
+              <span
+                className="om-music-loading__ripple om-music-loading__ripple--a"
+                style={elapsedSec > 0 ? { animationDelay: `${-(elapsedSec % RIPPLE_DURATION_SEC)}s` } : undefined}
+              />
+              <span
+                className="om-music-loading__ripple om-music-loading__ripple--b"
+                style={elapsedSec > 0 ? { animationDelay: `${-((elapsedSec + RIPPLE_B_OFFSET_SEC) % RIPPLE_DURATION_SEC)}s` } : undefined}
+              />
             </>
           )}
           {/* 烟熏玻璃唱盘托圈 */}
@@ -73,7 +123,10 @@ export default function MusicLoading({ label = '正在连接音乐空间', compa
             <div className="om-music-loading__disc">
               <span className="om-music-loading__grooves" />
               <span className="om-music-loading__bands" />
-              <span className="om-music-loading__sheen" />
+              <span
+                className="om-music-loading__sheen"
+                style={elapsedSec > 0 ? { animationDelay: `${-(elapsedSec % ORBIT_DURATION_SEC)}s` } : undefined}
+              />
               <svg className="om-music-loading__center" viewBox="0 0 72 72" fill="none">
                 <defs>
                   <linearGradient id={labelGradId} x1="12" y1="8" x2="60" y2="64" gradientUnits="userSpaceOnUse">
@@ -118,14 +171,20 @@ export default function MusicLoading({ label = '正在连接音乐空间', compa
               style={{
                 height: compact ? `${Math.max(5, Math.round(bar.height * 0.56))}px` : `${bar.height}px`,
                 animationDuration: `${bar.duration}s`,
-                animationDelay: `${bar.delay}s`,
+                animationDelay: `${-((Math.abs(bar.delay) + elapsedSec) % (bar.duration * 2))}s`,
               }}
             />
           ))}
         </div>
 
         <p className="om-music-loading__label">
-          {!compact && <span className="om-music-loading__dot" aria-hidden="true" />}
+          {!compact && (
+            <span
+              className="om-music-loading__dot"
+              aria-hidden="true"
+              style={elapsedSec > 0 ? { animationDelay: `${-(elapsedSec % DOT_DURATION_SEC)}s` } : undefined}
+            />
+          )}
           <span>{label}</span>
         </p>
         <p className="om-music-loading__quote">{quote}</p>

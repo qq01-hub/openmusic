@@ -139,9 +139,9 @@ export function memberTiersEqual(
   return true;
 }
 
-function recordShallowEqual(
-  a: Record<string, string> | undefined,
-  b: Record<string, string> | undefined,
+function recordShallowEqual<T extends string | number>(
+  a: Record<string, T> | undefined,
+  b: Record<string, T> | undefined,
 ): boolean {
   const left = a || {};
   const right = b || {};
@@ -184,6 +184,7 @@ export function isRoomStateEquivalent(a: RoomState, b: RoomState): boolean {
     && a.maxAdmins === b.maxAdmins
     && stringArraysEqual(a.autoPromotedAdminIds, b.autoPromotedAdminIds)
     && recordShallowEqual(a.userNicknames, b.userNicknames)
+    && recordShallowEqual(a.userLastOnlineAt, b.userLastOnlineAt)
     && a.ownerConnectionId === b.ownerConnectionId
     && roomQueueEqual(a.queue, b.queue)
     && currentSongEqual(a.current, b.current)

@@ -93,7 +93,7 @@
   align-items: center;
   text-align: center;
   width: min(100%, 400px);
-  animation: om-loading-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: om-loading-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .om-music-loading__content--instant {
@@ -411,8 +411,8 @@
 
 @keyframes om-loading-in {
   from {
-    opacity: 0;
-    transform: translateY(6px);
+    opacity: 0.48;
+    transform: translateY(4px);
   }
   to {
     opacity: 1;

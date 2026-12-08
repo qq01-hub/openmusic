@@ -4,6 +4,8 @@ import { RefreshCw } from 'lucide-react';
 interface Props {
   children: ReactNode;
   onError?: () => void;
+  /** 路由变更时自动复位错误态，避免通过 key 卸载整棵路由/鉴权子树 */
+  resetKey?: string;
 }
 
 interface State {
@@ -20,6 +22,12 @@ export default class AppErrorBoundary extends Component<Props, State> {
 
   static getDerivedStateFromError(): State {
     return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: Props) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {

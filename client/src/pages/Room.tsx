@@ -174,13 +174,18 @@ export function preloadRoomShell() {
   if (roomShellReadyLoaded) return Promise.resolve();
   if (!roomShellPreload) {
     roomShellPreload = Promise.all([
-      import('../components/ChatPanel'),
-      import('../components/MiniPlayer'),
-      import('../components/OnlineUsers'),
-      import('../components/QueuePanel'),
-      import('../components/RoomAmbientBackground'),
-    ]).then(() => {
-      roomShellReadyLoaded = true;
+      ChatPanel.preload(),
+      MiniPlayer.preload(),
+      OnlineUsers.preload(),
+      QueuePanel.preload(),
+      RoomAmbientBackground.preload(),
+      HotSongPanel.preload(),
+    ]).then((results) => {
+      if (results.every(Boolean)) {
+        roomShellReadyLoaded = true;
+      } else {
+        roomShellPreload = null;
+      }
     }).catch((error) => {
       roomShellPreload = null;
       throw error;
@@ -855,6 +860,7 @@ export default function Room() {
     return {
       users: r.users,
       userNicknames: r.userNicknames,
+      userLastOnlineAt: r.userLastOnlineAt,
       adminIds: r.adminIds,
       memberTiers: r.memberTiers,
       memberSettings: r.memberSettings,
@@ -4033,6 +4039,7 @@ export default function Room() {
         open={memberOpen}
         users={modalRoomData?.users ?? []}
         userNicknames={modalRoomData?.userNicknames ?? {}}
+        userLastOnlineAt={modalRoomData?.userLastOnlineAt ?? {}}
         creatorId={room?.creatorId ?? undefined}
         adminIds={modalRoomData?.adminIds ?? []}
         isOwner={isOwner}
@@ -5171,7 +5178,11 @@ export default function Room() {
         )
       )}
 
-      {pureMode && isLgUp && <PureModeChatDock />}
+      {pureMode && isLgUp && (
+        <Suspense fallback={null}>
+          <PureModeChatDock />
+        </Suspense>
+      )}
       </div>
 
       {clearQueueConfirmOpen && (

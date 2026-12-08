@@ -54,6 +54,14 @@ import { fetchAccountSession, persistAccountNickname } from '../lib/accountAuth'
 import { ensureFreshAccountAccess, hasAnonymousAccess } from '../lib/accountAccessSession';
 import MyRoomsAccess from '../components/MyRoomsAccess';
 import MusicLoading from '../components/MusicLoading';
+import { preloadLazyChunk } from '../lib/lazyWithRetry';
+
+function preloadRoomRouteAndShell() {
+  void preloadLazyChunk('Room')
+    .then(() => import('../pages/Room'))
+    .then(({ preloadRoomShell }) => preloadRoomShell())
+    .catch(() => undefined);
+}
 
 /** 大厅优先使用 CDN 直链，未解析的封面通过公开图片接口加载 */
 function lobbyDirectCoverUrl(pic?: string): string | null {
@@ -621,9 +629,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
           void ensureFreshAccountAccess()
             .then((authenticated) => authenticated && !cancelled ? import('../api/music/toplist').then((m) => m.getNeteaseHotToplist(200)) : undefined)
             .catch(() => {});
-          void import('../pages/Room')
-            .then(({ preloadRoomShell }) => preloadRoomShell())
-            .catch(() => undefined);
+          preloadRoomRouteAndShell();
         };
         if (ric) {
           idleId = ric(run, { timeout: 3500 });
@@ -749,6 +755,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
   }, [siteAnnouncement?.id]);
 
   const goToRoom = (roomId: string, password?: string) => {
+    preloadRoomRouteAndShell();
     const currentRoom = useRoomStore.getState().room;
     if (currentRoom && currentRoom.id.toUpperCase() !== roomId.toUpperCase()) {
       void leaveRoom();
@@ -757,6 +764,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
   };
 
   const handleCreate = async () => {
+    preloadRoomRouteAndShell();
     if (!await requireHomeAccount()) return;
     setActionLoading(true);
     setError('');
@@ -791,6 +799,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
 
   const handleRandomMatch = async () => {
     if (matchLoading) return;
+    preloadRoomRouteAndShell();
     if (!await requireHomeAccount()) return;
     setMatchLoading(true);
     setError('');
@@ -809,6 +818,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
   };
 
   const handleJoinByCode = async () => {
+    preloadRoomRouteAndShell();
     if (!await requireHomeAccount()) return;
     const code = joinCode.trim().toUpperCase();
     if (!code) {
@@ -837,6 +847,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
   };
 
   const handleRoomCardClick = useCallback(async (room: RoomSummary) => {
+    preloadRoomRouteAndShell();
     if (!await requireHomeAccount()) return;
     setError('');
     setMatchError('');

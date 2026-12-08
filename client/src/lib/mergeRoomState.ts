@@ -87,5 +87,23 @@ export function mergeRoomState(incoming: RoomState, current: RoomState | null): 
     merged.userNicknames = current.userNicknames;
   }
 
+  if (incoming.userLastOnlineAt && current.userLastOnlineAt) {
+    const nextMap: Record<string, number> = { ...current.userLastOnlineAt };
+    let changed = false;
+    for (const [uid, rawAt] of Object.entries(incoming.userLastOnlineAt)) {
+      const at = Number(rawAt) || 0;
+      if (at <= 0) continue;
+      const prev = Number(nextMap[uid]) || 0;
+      const best = Math.max(prev, at);
+      if (best !== prev) {
+        nextMap[uid] = best;
+        changed = true;
+      }
+    }
+    merged.userLastOnlineAt = changed ? nextMap : current.userLastOnlineAt;
+  } else if (!incoming.userLastOnlineAt && current.userLastOnlineAt) {
+    merged.userLastOnlineAt = current.userLastOnlineAt;
+  }
+
   return merged;
 }
