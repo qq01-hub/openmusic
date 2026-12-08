@@ -340,11 +340,14 @@ export default function RuntimeConfigPanel({
 }: {
   onError: (message: string) => void;
   securityTab?: ReactNode;
-  initialTab?: 'identity';
+  initialTab?: 'security' | 'music' | 'identity' | 'ai' | 'integration' | 'room' | 'upgrade';
 }) {
   const { message } = App.useApp();
   const [draft, setDraft] = useState<RuntimeConfig | null>(null);
-  const [activeTab, setActiveTab] = useState(initialTab || (securityTab ? 'security' : 'music'));
+  const [activeTab, setActiveTab] = useState<string>(initialTab || (securityTab ? 'security' : 'music'));
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
   const [dirtySecrets, setDirtySecrets] = useState<Set<string>>(new Set());
   const [dirtyMetingAuth, setDirtyMetingAuth] = useState<Set<number>>(new Set());
   const [baselineSecrets, setBaselineSecrets] = useState<Record<string, string>>({});

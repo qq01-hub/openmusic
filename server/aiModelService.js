@@ -9,6 +9,7 @@ import { riskControl } from './riskControl.js';
 import { searchWeb } from './aiWebSearch.js';
 import { DEFAULT_ROOM_AI_PERSONA } from './roomAiDefaultPersona.js';
 import { buildDeskPetTools } from './roomAiDeskPet.js';
+import { recordRuntimeEvent } from './adminRuntimeLog.js';
 export { resolveQqFaceToken } from './qqFaces.js';
 
 export { AI_BOT_USER_ID };
@@ -91,16 +92,97 @@ function markAiPoolFailure(poolId, error) {
     ? AI_POOL_BACKOFF_MAX_MS
     : Math.min(AI_POOL_BACKOFF_BASE_MS * (2 ** (failures - 1)), AI_POOL_BACKOFF_MAX_MS);
   const normalizedId = String(poolId);
+  const safeError = String(error?.message || '调用失败').slice(0, 200);
   aiPoolHealth.delete(normalizedId);
   aiPoolHealth.set(normalizedId, {
     consecutiveFailures: failures,
     cooldownUntil: now + backoffMs,
-    lastError: String(error?.message || '调用失败').slice(0, 200),
+    lastError: safeError,
   });
+  recordRuntimeEvent({
+    level: 'error',
+    scope: 'ai',
+    code: String(error?.code || (error?.status ? `HTTP_${error.status}` : 'AI_POOL_FAIL')),
+    message: `AI 模型池 ${normalizedId} 调用失败（连续 ${failures} 次，退避 ${Math.ceil(backoffMs / 1000)}s）`,
+    detail: safeError,
+  });
+}
+
+/** 管理后台手动清除 AI 模型池失败冷却退避（传空或 * 表示全量重置） */
+export function resetAiPoolCooldown(poolId = '') {
+  const target = String(poolId || '').trim();
+  let clearedCount = 0;
+  if (!target || target === '*') {
+    clearedCount = aiPoolHealth.size;
+    aiPoolHealth.clear();
+  } else if (aiPoolHealth.delete(target)) {
+    clearedCount = 1;
+  }
+  return {
+    clearedCount,
+    aiStatus: getAiPoolStatusSummary(),
+  };
 }
 
 function isAiPoolCoolingDown(pool) {
   return getAiPoolHealth(pool?.poolId).cooldownUntil > Date.now();
+}
+
+/** 供管理后台概览展示的脱敏 AI 模型池健康摘要（严禁包含 API Key 等敏感字段） */
+export function getAiPoolStatusSummary() {
+  const cfg = getAiModelConfig();
+  const now = Date.now();
+  pruneAiPoolHealth(now);
+  const rawPools = Array.isArray(cfg.pools) && cfg.pools.length
+    ? cfg.pools
+    : (cfg.apiKey && cfg.apiBaseUrl
+      ? [{
+          id: 'default-text',
+          name: cfg.textModel || DEFAULT_AI_TEXT_MODEL,
+          model: cfg.textModel || DEFAULT_AI_TEXT_MODEL,
+          type: 'text',
+          enabled: true,
+          apiProtocol: cfg.apiProtocol || 'chat_completions',
+        }]
+      : []);
+  const pools = rawPools.map((pool) => {
+    const poolId = String(pool.poolId || pool.id || '');
+    const health = getAiPoolHealth(poolId);
+    const cooldownRemainingSec = health.cooldownUntil > now
+      ? Math.ceil((health.cooldownUntil - now) / 1000)
+      : 0;
+    return {
+      id: poolId || `${pool.type || 'text'}:${pool.model || ''}`,
+      name: String(pool.name || pool.model || '未命名模型'),
+      providerName: String(pool.providerName || ''),
+      model: String(pool.model || ''),
+      type: pool.type === 'vision' ? 'vision' : 'text',
+      enabled: pool.enabled !== false,
+      enableThinking: Boolean(pool.enableThinking),
+      thinkingEffort: String(pool.thinkingEffort || 'auto'),
+      protocol: String(pool.apiProtocol || 'chat_completions'),
+      healthy: pool.enabled !== false && cooldownRemainingSec <= 0,
+      cooldownRemainingSec,
+      consecutiveFailures: health.consecutiveFailures || 0,
+      lastError: health.lastError || '',
+      activeRequests: siliconFlowActiveByPool.get(poolId) || 0,
+    };
+  });
+  const enabledPools = pools.filter((p) => p.enabled);
+  const coolingPools = enabledPools.filter((p) => p.cooldownRemainingSec > 0);
+  return {
+    enabled: Boolean(cfg.enabled),
+    configured: isAiModelConfigured(cfg),
+    botName: cfg.botName || '小肥鱼',
+    activeRequests: siliconFlowActiveRequests,
+    queuedRequests: siliconFlowQueue.length,
+    concurrencyLimit: getAiRequestConcurrencyLimit(),
+    totalPools: pools.length,
+    enabledPools: enabledPools.length,
+    healthyPools: enabledPools.length - coolingPools.length,
+    coolingPools: coolingPools.length,
+    pools,
+  };
 }
 
 function isAiPoolFailoverError(error) {

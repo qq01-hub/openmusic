@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import {
   GithubOutlined,
   LockOutlined,
   SafetyCertificateOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { App, Button, Card, Divider, Form, Input, Layout, Space, Typography } from 'antd';
+import { App, Button, Divider, Form, Input, Space, Typography } from 'antd';
 import { adminFetch } from './utils';
 import { LinuxDoIcon } from './brandIcons';
 
@@ -25,6 +26,7 @@ const GITHUB_LOGIN_ERRORS: Record<string, string> = {
 
 export default function LoginForm({ onLoggedIn }: { onLoggedIn: () => void }) {
   const { message } = App.useApp();
+  const reduced = useReducedMotion();
   const [busy, setBusy] = useState(false);
   const [linuxdoEnabled, setLinuxdoEnabled] = useState(false);
   const [githubEnabled, setGithubEnabled] = useState(false);
@@ -69,75 +71,89 @@ export default function LoginForm({ onLoggedIn }: { onLoggedIn: () => void }) {
   };
 
   return (
-    <Layout style={{ minHeight: '100vh', background: '#f5f7fa' }}>
-      <Layout.Content
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: 24,
-        }}
+    <div className="admin-login-scene">
+      <div className="admin-login-orb admin-login-orb--a" aria-hidden="true" />
+      <div className="admin-login-orb admin-login-orb--b" aria-hidden="true" />
+      <motion.div
+        className="admin-login-card"
+        initial={reduced ? false : { opacity: 0, y: 18, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
       >
-        <Card style={{ width: '100%', maxWidth: 400 }} variant="borderless">
-          <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
-            <Space>
-              <SafetyCertificateOutlined style={{ fontSize: 22, color: '#1677ff' }} />
-              <Typography.Title level={4} style={{ margin: 0 }}>
-                OpenMusic管理后台
-              </Typography.Title>
-            </Space>
-            <Typography.Text type="secondary">输入管理员账号密码登录</Typography.Text>
-            <Form layout="vertical" onFinish={submit} requiredMark={false}>
-              <Form.Item
-                name="username"
-                rules={[{ required: true, message: '请输入管理员账号' }]}
-              >
-                <Input
-                  prefix={<UserOutlined />}
-                  placeholder="管理员账号"
-                  autoFocus
-                  autoComplete="username"
-                  spellCheck={false}
-                />
-              </Form.Item>
-              <Form.Item
-                name="password"
-                rules={[{ required: true, message: '请输入密码' }]}
-              >
-                <Input.Password
-                  prefix={<LockOutlined />}
-                  placeholder="密码"
-                  autoComplete="current-password"
-                />
-              </Form.Item>
-              <Form.Item style={{ marginBottom: (linuxdoEnabled || githubEnabled) ? 0 : undefined }}>
-                <Button type="primary" htmlType="submit" block loading={busy}>
-                  登录
+        <div className="admin-login-brand">
+          <span className="admin-login-brand__icon">
+            <SafetyCertificateOutlined />
+          </span>
+          <div>
+            <Typography.Title level={4} style={{ margin: 0, color: '#0f172a', letterSpacing: -0.4 }}>
+              OpenMusic 运维控制台
+            </Typography.Title>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              受保护的管理员安全入口
+            </Typography.Text>
+          </div>
+        </div>
+
+        <Form layout="vertical" onFinish={submit} requiredMark={false} size="large">
+          <Form.Item
+            name="username"
+            rules={[{ required: true, message: '请输入管理员账号' }]}
+            style={{ marginBottom: 14 }}
+          >
+            <Input
+              prefix={<UserOutlined style={{ color: '#94a3b8' }} />}
+              placeholder="管理员账号"
+              autoFocus
+              autoComplete="username"
+              spellCheck={false}
+            />
+          </Form.Item>
+          <Form.Item
+            name="password"
+            rules={[{ required: true, message: '请输入密码' }]}
+            style={{ marginBottom: 20 }}
+          >
+            <Input.Password
+              prefix={<LockOutlined style={{ color: '#94a3b8' }} />}
+              placeholder="密码"
+              autoComplete="current-password"
+            />
+          </Form.Item>
+          <Form.Item style={{ marginBottom: (linuxdoEnabled || githubEnabled) ? 14 : 0 }}>
+            <Button type="primary" htmlType="submit" block loading={busy} style={{ height: 42, fontWeight: 600 }}>
+              安全登录
+            </Button>
+          </Form.Item>
+        </Form>
+
+        {(linuxdoEnabled || githubEnabled) && (
+          <>
+            <Divider style={{ margin: '8px 0 16px', fontSize: 12, color: '#94a3b8' }}>或使用已绑定账号</Divider>
+            <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+              {linuxdoEnabled && (
+                <Button
+                  block
+                  size="large"
+                  icon={<LinuxDoIcon />}
+                  onClick={() => { window.location.href = '/api/admin/linuxdo/login/start'; }}
+                >
+                  使用 Linux.do 登录
                 </Button>
-              </Form.Item>
-            </Form>
-            {(linuxdoEnabled || githubEnabled) && <Divider style={{ margin: 0 }}>或</Divider>}
-            {linuxdoEnabled && (
-              <Button
-                block
-                icon={<LinuxDoIcon />}
-                onClick={() => { window.location.href = '/api/admin/linuxdo/login/start'; }}
-              >
-                使用 Linux.do 登录
-              </Button>
-            )}
-            {githubEnabled && (
-              <Button
-                block
-                icon={<GithubOutlined />}
-                onClick={() => { window.location.href = '/api/admin/github/login/start'; }}
-              >
-                使用 GitHub 登录
-              </Button>
-            )}
-          </Space>
-        </Card>
-      </Layout.Content>
-    </Layout>
+              )}
+              {githubEnabled && (
+                <Button
+                  block
+                  size="large"
+                  icon={<GithubOutlined />}
+                  onClick={() => { window.location.href = '/api/admin/github/login/start'; }}
+                >
+                  使用 GitHub 登录
+                </Button>
+              )}
+            </Space>
+          </>
+        )}
+      </motion.div>
+    </div>
   );
 }

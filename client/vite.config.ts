@@ -222,6 +222,9 @@ export default defineConfig({
           if (id.includes('/echarts/') || id.includes('/zrender/')) {
             return 'admin-charts';
           }
+          if (id.includes('/framer-motion/') || id.includes('/motion-dom/') || id.includes('/motion-utils/')) {
+            return 'admin-motion';
+          }
           if (id.includes('@ant-design/icons')) {
             return 'antd-icons';
           }

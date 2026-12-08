@@ -9,6 +9,7 @@ import { createRoomChatStore, roomChatKey, ROOM_CHAT_STORAGE_VERSION } from './r
 import { appendMissingFavoriteSongs } from './favoritesSync.js';
 import { expireMigratedFavoriteSource } from './favoriteRetention.js';
 import { invalidateUserFavoritesCache } from './roomBlend.js';
+import { recordRuntimeEvent } from './adminRuntimeLog.js';
 
 export const ROOM_IDS_KEY = 'openmusic:room_ids';
 export const roomKey = (id) => `openmusic:room:${id}`;
@@ -27,7 +28,16 @@ const roomStorageOperations = new Map();
 const roomWriteQueue = createLatestWriteQueue({
   idleDelayMs: 100,
   write: (id, snapshot) => enqueueRoomStorageOperation(id, () => saveRoomToStorageNow(snapshot)),
-  onError: () => incrementMetric('room_storage_retry_total'),
+  onError: (err) => {
+    incrementMetric('room_storage_retry_total');
+    recordRuntimeEvent({
+      level: 'warn',
+      scope: 'redis',
+      code: 'ROOM_WRITE_RETRY',
+      message: '房间状态异步落盘失败，已进入队列重试',
+      detail: err?.message || '',
+    });
+  },
 });
 
 function parseRedisDb(value) {
@@ -139,6 +149,12 @@ async function initializeRoomStorage() {
     redisClient.on('error', (err) => {
       incrementMetric('redis_error_total', { phase: 'runtime' });
       log.error('redis_runtime_error', { error: err });
+      recordRuntimeEvent({
+        level: 'error',
+        scope: 'redis',
+        code: 'REDIS_RUNTIME',
+        message: `Redis 运行期错误：${err?.message || '连接异常'}`,
+      });
     });
     await redisClient.connect();
     enabled = true;
@@ -147,6 +163,12 @@ async function initializeRoomStorage() {
   } catch (err) {
     incrementMetric('redis_error_total', { phase: 'connect' });
     log.error('redis_connect_failed', { error: err });
+    recordRuntimeEvent({
+      level: 'error',
+      scope: 'redis',
+      code: 'REDIS_CONNECT',
+      message: `Redis 连接失败：${err?.message || '无法连接'}`,
+    });
     redisClient = null;
     enabled = false;
     return false;
@@ -268,6 +290,33 @@ export function cancelQueuedRoomSave(roomId) {
 
 export function getRoomWriteQueueStats() {
   return { pendingRooms: roomWriteQueue.pendingCount, activeRooms: roomWriteQueue.activeCount, serializedRoomOperations: roomStorageOperations.size };
+}
+
+/** 供后台概览展示的轻量 Redis 健康与内存水位摘要（安全降级，绝不阻塞接口） */
+export async function getRedisHealthSummary() {
+  if (!enabled || !redisClient) {
+    return { enabled: false, usedMemoryMb: 0, maxMemoryMb: 0, dbSize: 0, usagePercent: null };
+  }
+  try {
+    const [infoText, dbSize] = await Promise.all([
+      redisClient.info('memory'),
+      redisClient.dbSize(),
+    ]);
+    const usedBytes = Number(infoText.match(/used_memory:(\d+)/)?.[1] || 0);
+    const maxBytes = Number(infoText.match(/maxmemory:(\d+)/)?.[1] || 0);
+    const usedMemoryMb = Number((usedBytes / (1024 * 1024)).toFixed(1));
+    const maxMemoryMb = maxBytes > 0 ? Number((maxBytes / (1024 * 1024)).toFixed(1)) : 0;
+    const usagePercent = maxBytes > 0 ? Number(((usedBytes / maxBytes) * 100).toFixed(1)) : null;
+    return {
+      enabled: true,
+      usedMemoryMb,
+      maxMemoryMb,
+      dbSize: Number(dbSize) || 0,
+      usagePercent,
+    };
+  } catch {
+    return { enabled: true, usedMemoryMb: 0, maxMemoryMb: 0, dbSize: 0, usagePercent: null };
+  }
 }
 
 export async function flushRoomStorageWrites() {

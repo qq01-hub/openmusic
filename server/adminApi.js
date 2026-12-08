@@ -22,8 +22,15 @@ import {
 import {
   listPendingPermanentNoticesForUser,
   ackPermanentDecisionNotice,
+  getPermanentApplicationStats,
+  pruneOrphanPermanentApplications,
 } from './permanentApplication.js';
-import { getRedisClient, getRoomWriteQueueStats } from './roomStorage.js';
+import {
+  listRuntimeEvents,
+  getRuntimeEventStats,
+  clearRuntimeEvents,
+} from './adminRuntimeLog.js';
+import { getRedisClient, getRoomWriteQueueStats, getRedisHealthSummary } from './roomStorage.js';
 import { riskControl, RiskControlError } from './riskControl.js';
 import {
   getMetingUpstreamStatus,
@@ -55,7 +62,8 @@ import {
 } from './errorReports.js';
 import { sanitizeDeviceId } from './deviceIdentity.js';
 import { getRuntimeConfigForAdmin, setRuntimeConfig, getRuntimeConfig } from './runtimeConfig.js';
-import { testAiModelChat, testAiModelVision, fetchAiProviderModels, getAiModelConfig, isAiModelConfigured } from './aiModelService.js';
+import { testAiModelChat, testAiModelVision, fetchAiProviderModels, getAiModelConfig, isAiModelConfigured, getAiPoolStatusSummary, resetAiPoolCooldown } from './aiModelService.js';
+import fs from 'fs';
 import { patchClientIndexHtml } from './seoIndexHtml.js';
 import { mountSystemUpgradeApi } from './systemUpgrade.js';
 import path from 'path';
@@ -274,6 +282,9 @@ const AUDIT_ACTION_GROUPS = {
     'meting_reset_cooldown',
     'meting_set_disabled',
     'ai_test',
+    'ai_pool_reset_cooldown',
+    'diagnostics_prune_orphans',
+    'runtime_events_clear',
   ],
   notify: ['set_announcement', 'broadcast'],
   donation: ['donation_add', 'donation_update', 'donation_delete'],
@@ -902,6 +913,17 @@ export function mountAdminApi(app, {
     const rooms = listRoomsForAdmin();
     const mem = process.memoryUsage();
     const setup = getAdminSetupStatus();
+    const [redisInfo, riskSummary] = await Promise.all([
+      getRedisHealthSummary(),
+      riskControl.getSummary().catch(() => null),
+    ]);
+    let deployTag = '';
+    try {
+      const verPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'deployment-version.json');
+      if (fs.existsSync(verPath)) {
+        deployTag = String(JSON.parse(fs.readFileSync(verPath, 'utf8'))?.tag || '');
+      }
+    } catch { /* ignore */ }
     res.json({
       roomCount: rooms.length,
       onlineUsers: rooms.reduce((sum, r) => sum + r.userCount, 0),
@@ -910,15 +932,264 @@ export function mountAdminApi(app, {
       uptimeSec: Math.floor(process.uptime()),
       memoryRssMb: Math.round(mem.rss / 1024 / 1024),
       redisEnabled: isRedisEnabled(),
+      redisInfo,
       redisWriteQueue: getRoomWriteQueueStats(),
+      aiStatus: getAiPoolStatusSummary(),
+      riskSummary,
+      deployTag,
       metingUpstreams: getMetingUpstreamStatus(),
       customMusicApis: getCustomMusicApiStatus(),
+      runtimeEventStats: getRuntimeEventStats(),
       entryPath: getAdminEntryPath(),
       adminUsername: getAdminUsername(),
       credentialsPersisted: isAdminCredentialsPersisted(),
       ...setup,
       auditStoredIn: 'redis',
     });
+  });
+
+  app.get('/api/admin/diagnostics', requireAdmin, async (_req, res) => {
+    const lagStart = process.hrtime.bigint();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const eventLoopLagMs = Number((Number(process.hrtime.bigint() - lagStart) / 1e6).toFixed(2));
+
+    const rooms = listRoomsForAdmin();
+    const activeRoomIds = rooms.map((r) => r.id);
+    const mem = process.memoryUsage();
+    const setup = getAdminSetupStatus();
+    const credentialsPersisted = isAdminCredentialsPersisted();
+    const redisEnabled = isRedisEnabled();
+    const writeQueue = getRoomWriteQueueStats();
+    const [redisInfo, riskSummary, permanentApplications] = await Promise.all([
+      getRedisHealthSummary(),
+      riskControl.getSummary().catch(() => null),
+      getPermanentApplicationStats(activeRoomIds).catch(() => ({
+        total: 0,
+        activePending: 0,
+        orphanCount: 0,
+        orphanRoomIds: [],
+      })),
+    ]);
+    const aiStatus = getAiPoolStatusSummary();
+    const metingUpstreams = getMetingUpstreamStatus();
+    const customMusicApis = getCustomMusicApiStatus();
+    const runtimeEventStats = getRuntimeEventStats();
+    const runtimeEvents = listRuntimeEvents({ limit: 80 });
+
+    const enabledUpstreams = metingUpstreams.filter((u) => !u.disabled);
+    const healthyUpstreams = enabledUpstreams.filter((u) => u.healthy);
+    const customRoutes = Array.isArray(customMusicApis?.routes) ? customMusicApis.routes : [];
+    const openCustomRoutes = customRoutes.filter((r) => r.enabled && r.circuitState === 'open');
+
+    const checks = [];
+    let score = 100;
+
+    if (!redisEnabled) {
+      score -= 35;
+      checks.push({
+        id: 'redis',
+        label: 'Redis 持久化存储',
+        status: 'error',
+        summary: '未连接（数据无法持久化）',
+      });
+    } else if ((redisInfo?.usagePercent ?? 0) >= 85 || writeQueue.retryingRooms > 0) {
+      score -= 12;
+      checks.push({
+        id: 'redis',
+        label: 'Redis 持久化存储',
+        status: 'warn',
+        summary: writeQueue.retryingRooms > 0
+          ? `存在 ${writeQueue.retryingRooms} 个房间落盘重试`
+          : `内存使用率 ${redisInfo.usagePercent}%`,
+      });
+    } else {
+      checks.push({
+        id: 'redis',
+        label: 'Redis 持久化存储',
+        status: 'ok',
+        summary: `运行正常 · ${redisInfo?.usedMemoryMb ?? 0} MB / ${redisInfo?.dbSize ?? 0} Keys`,
+      });
+    }
+
+    if (enabledUpstreams.length === 0 || healthyUpstreams.length === 0) {
+      score -= 25;
+      checks.push({
+        id: 'meting',
+        label: 'Meting 音源上游',
+        status: 'error',
+        summary: enabledUpstreams.length === 0 ? '无可用启用节点' : `全部 ${enabledUpstreams.length} 个节点异常冷却中`,
+      });
+    } else if (healthyUpstreams.length < enabledUpstreams.length || openCustomRoutes.length > 0) {
+      score -= 10;
+      checks.push({
+        id: 'meting',
+        label: '音源上游与自定义路由',
+        status: 'warn',
+        summary: `Meting ${healthyUpstreams.length}/${enabledUpstreams.length} 健康${openCustomRoutes.length > 0 ? ` · ${openCustomRoutes.length} 条自定义路由熔断` : ''}`,
+      });
+    } else {
+      checks.push({
+        id: 'meting',
+        label: '音源上游与自定义路由',
+        status: 'ok',
+        summary: `${healthyUpstreams.length}/${enabledUpstreams.length} Meting 节点健康`,
+      });
+    }
+
+    if (!aiStatus.enabled) {
+      checks.push({
+        id: 'ai',
+        label: 'AI 模型池调度',
+        status: 'ok',
+        summary: '当前未启用房间 AI',
+      });
+    } else if (aiStatus.healthyPools === 0) {
+      score -= 18;
+      checks.push({
+        id: 'ai',
+        label: 'AI 模型池调度',
+        status: 'error',
+        summary: aiStatus.enabledPools === 0 ? '未配置可用模型池' : `${aiStatus.coolingPools} 个模型池均处于冷却退避`,
+      });
+    } else if (aiStatus.coolingPools > 0) {
+      score -= 8;
+      checks.push({
+        id: 'ai',
+        label: 'AI 模型池调度',
+        status: 'warn',
+        summary: `${aiStatus.healthyPools}/${aiStatus.enabledPools} 健康 · ${aiStatus.coolingPools} 个冷却中`,
+      });
+    } else {
+      checks.push({
+        id: 'ai',
+        label: 'AI 模型池调度',
+        status: 'ok',
+        summary: `${aiStatus.healthyPools}/${aiStatus.enabledPools} 健康 · 并发 ${aiStatus.activeRequests}/${aiStatus.concurrencyLimit}`,
+      });
+    }
+
+    if (permanentApplications.orphanCount > 0) {
+      score -= 6;
+      checks.push({
+        id: 'orphans',
+        label: '常驻申请数据一致性',
+        status: 'warn',
+        summary: `发现 ${permanentApplications.orphanCount} 条已解散房间的孤儿常驻申请`,
+        action: 'prune_orphans',
+      });
+    } else {
+      checks.push({
+        id: 'orphans',
+        label: '常驻申请数据一致性',
+        status: 'ok',
+        summary: permanentApplications.activePending > 0
+          ? `${permanentApplications.activePending} 条有效待审，无孤儿残留`
+          : '数据干净，无孤儿记录',
+      });
+    }
+
+    if (setup.setupRequired || !credentialsPersisted) {
+      score -= 10;
+      checks.push({
+        id: 'security',
+        label: '管理后台安全基线',
+        status: 'warn',
+        summary: setup.setupRequired ? '尚未完成默认凭据/入口初始化' : '管理员凭据未落盘至 Redis',
+      });
+    } else {
+      checks.push({
+        id: 'security',
+        label: '管理后台安全基线',
+        status: 'ok',
+        summary: '凭据已持久化，自定义入口已启用',
+      });
+    }
+
+    if ((riskSummary?.highRiskCount ?? 0) > 0 || (riskSummary?.blockedCount ?? 0) > 0) {
+      score -= 4;
+      checks.push({
+        id: 'risk',
+        label: '全站账户风控态势',
+        status: 'warn',
+        summary: `限制 ${riskSummary?.blockedCount ?? 0} · 高风险 ${riskSummary?.highRiskCount ?? 0} · 关注 ${riskSummary?.watchCount ?? 0}`,
+      });
+    } else {
+      checks.push({
+        id: 'risk',
+        label: '全站账户风控态势',
+        status: 'ok',
+        summary: `已纳管 ${riskSummary?.totalAccounts ?? 0} 个账户，暂无高危告警`,
+      });
+    }
+
+    if (eventLoopLagMs > 120) {
+      score -= 8;
+    }
+
+    const healthScore = Math.max(0, Math.min(100, score));
+    const healthLevel = healthScore >= 90 ? 'healthy' : healthScore >= 70 ? 'warning' : 'danger';
+
+    res.json({
+      checkedAt: Date.now(),
+      healthScore,
+      healthLevel,
+      checks,
+      process: {
+        nodeVersion: process.version,
+        platform: process.platform,
+        pid: process.pid,
+        uptimeSec: Math.floor(process.uptime()),
+        rssMb: Math.round(mem.rss / 1024 / 1024),
+        heapUsedMb: Math.round(mem.heapUsed / 1024 / 1024),
+        heapTotalMb: Math.round(mem.heapTotal / 1024 / 1024),
+        externalMb: Math.round(mem.external / 1024 / 1024),
+        eventLoopLagMs,
+      },
+      redis: {
+        enabled: redisEnabled,
+        info: redisInfo,
+        writeQueue,
+      },
+      permanentApplications,
+      aiStatus,
+      metingSummary: {
+        total: metingUpstreams.length,
+        enabled: enabledUpstreams.length,
+        healthy: healthyUpstreams.length,
+        unhealthy: enabledUpstreams.length - healthyUpstreams.length,
+      },
+      customMusicApiSummary: {
+        configured: Boolean(customMusicApis?.configured),
+        totalRoutes: customRoutes.length,
+        openCircuits: openCustomRoutes.length,
+      },
+      runtimeEventStats,
+      runtimeEvents,
+    });
+  });
+
+  app.post('/api/admin/diagnostics/prune-orphans', requireAdminOrigin, requireAdmin, requireAdminSetupComplete, async (req, res) => {
+    const ip = getClientIp?.(req) || req.ip || '';
+    const activeRoomIds = listRoomsForAdmin().map((r) => r.id);
+    const result = await pruneOrphanPermanentApplications(activeRoomIds);
+    const stats = await getPermanentApplicationStats(activeRoomIds);
+    audit('diagnostics_prune_orphans', { prunedCount: result.prunedCount }, ip);
+    res.json({ ok: true, prunedCount: result.prunedCount, permanentApplications: stats });
+  });
+
+  app.post('/api/admin/diagnostics/runtime-events/clear', requireAdminOrigin, requireAdmin, requireAdminSetupComplete, (req, res) => {
+    const ip = getClientIp?.(req) || req.ip || '';
+    const cleared = clearRuntimeEvents();
+    audit('runtime_events_clear', { cleared }, ip);
+    res.json({ ok: true, cleared, runtimeEventStats: getRuntimeEventStats() });
+  });
+
+  app.post('/api/admin/ai/pools/reset-cooldown', requireAdminOrigin, requireAdmin, requireAdminSetupComplete, (req, res) => {
+    const ip = getClientIp?.(req) || req.ip || '';
+    const poolId = String(req.body?.id || '').trim().slice(0, 128);
+    const result = resetAiPoolCooldown(poolId);
+    audit('ai_pool_reset_cooldown', { id: poolId || '*', clearedCount: result.clearedCount }, ip);
+    res.json({ ok: true, ...result });
   });
 
   const riskHandler = (handler) => async (req, res) => {

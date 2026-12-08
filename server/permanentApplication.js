@@ -268,6 +268,50 @@ export async function clearPermanentApplicationForRoom(roomId) {
   await persistApplication(id, null);
 }
 
+/** 统计当前常驻申请总数、有效待审数及已失效房间的孤儿记录数（只读） */
+export async function getPermanentApplicationStats(activeRoomIds) {
+  await ensureHydrated();
+  const validSet = new Set(
+    Array.from(activeRoomIds || [], (id) => normalizeRoomId(id)).filter(Boolean),
+  );
+  let activePending = 0;
+  const orphanRoomIds = [];
+  for (const [roomId, app] of applications.entries()) {
+    if (app?.status !== 'pending') continue;
+    if (validSet.has(roomId)) activePending += 1;
+    else orphanRoomIds.push(roomId);
+  }
+  return {
+    total: activePending + orphanRoomIds.length,
+    activePending,
+    orphanCount: orphanRoomIds.length,
+    orphanRoomIds: orphanRoomIds.slice(0, 20),
+  };
+}
+
+/** 清理已不存在房间的孤儿常驻申请，防止 Redis Hash 随时间无限积压 */
+export async function pruneOrphanPermanentApplications(activeRoomIds) {
+  await ensureHydrated();
+  const validSet = new Set(
+    Array.from(activeRoomIds || [], (id) => normalizeRoomId(id)).filter(Boolean),
+  );
+  const orphanIds = [];
+  for (const roomId of applications.keys()) {
+    if (!validSet.has(roomId)) orphanIds.push(roomId);
+  }
+  if (!orphanIds.length) return { prunedCount: 0 };
+  for (const id of orphanIds) applications.delete(id);
+  const redis = getRedisClient();
+  if (redis) {
+    try {
+      await redis.hDel(APPLICATIONS_REDIS_KEY, orphanIds);
+    } catch (err) {
+      console.error('permanent-application: 清理孤儿申请失败:', err?.message || err);
+    }
+  }
+  return { prunedCount: orphanIds.length };
+}
+
 export function toPublicPermanentApplication(application) {
   if (!application) return null;
   return {

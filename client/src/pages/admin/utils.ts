@@ -1,7 +1,7 @@
 import type { AdminAuditEntry, AdminRoom, AdminTabId } from './types';
 
 export function shouldAutoRefreshAdminTab(loggedIn: boolean, activeTab: AdminTabId): boolean {
-  return loggedIn && activeTab === 'overview';
+  return loggedIn && (activeTab === 'overview' || activeTab === 'music' || activeTab === 'health');
 }
 
 export async function adminFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -190,9 +190,17 @@ export function formatAuditAction(entry: AdminAuditEntry) {
     case 'meting_set_disabled':
       return `${entry.disabled ? '禁用' : '启用'}上游 ${entry.url || ''}`;
     case 'ai_test':
-      return `测试硅基流动 AI${entry.model ? `（${entry.model}）` : ''}${
+      return `测试 AI 模型${entry.model ? `（${entry.model}）` : ''}${
         entry.success === false ? ` 失败${entry.error ? `：${entry.error}` : ''}` : ' 成功'
       }`;
+    case 'ai_pool_reset_cooldown':
+      return `重置 AI 模型池冷却 ${entry.id === '*' || !entry.id ? '（全部）' : entry.id}${
+        typeof entry.clearedCount === 'number' ? ` · 恢复 ${entry.clearedCount} 项` : ''
+      }`;
+    case 'diagnostics_prune_orphans':
+      return `清理孤儿常驻申请${typeof entry.prunedCount === 'number' ? ` · 清理 ${entry.prunedCount} 条` : ''}`;
+    case 'runtime_events_clear':
+      return `清空运行告警缓存${typeof entry.cleared === 'number' ? ` · ${entry.cleared} 条` : ''}`;
     case 'broadcast':
       return `全局广播（${entry.roomCount ?? 0} 个房间）`;
     case 'site_ban_add':
@@ -348,4 +356,68 @@ export function filterAdminRooms(
       return statusFilters.some((tag) => roomMatchesStatusFilter(room, tag));
     })
     .sort(compareAdminRooms);
+}
+
+/** 审计操作动作语义标签分类（用于审计列表颜色辨识） */
+export function getAuditActionMeta(action: string): { label: string; color: string } {
+  const key = String(action || '');
+  if (key.includes('fail') || key.includes('denied') || key.includes('blocked') || key.includes('mismatch') || key.includes('delete')) {
+    return { label: '拦截 / 高危', color: 'error' };
+  }
+  if (key.startsWith('site_ban_') || key.startsWith('risk_')) {
+    return { label: '安全风控', color: 'warning' };
+  }
+  if (key.startsWith('login_') || key === 'logout' || key.includes('linuxdo') || key.includes('github') || key.includes('oauth') || key.includes('credentials') || key.includes('entry_path')) {
+    return { label: '身份鉴权', color: 'blue' };
+  }
+  if (key.includes('room') || key.includes('permanent')) {
+    return { label: '房间治理', color: 'cyan' };
+  }
+  if (key.includes('meting') || key.includes('music_api') || key.includes('ai_') || key.includes('diagnostics') || key.includes('runtime_events') || key.includes('upgrade') || key.includes('runtime_config')) {
+    return { label: '运维配置', color: 'purple' };
+  }
+  if (key === 'broadcast' || key === 'set_announcement' || key.startsWith('donation_')) {
+    return { label: '内容运营', color: 'geekblue' };
+  }
+  if (key.startsWith('error_report_')) {
+    return { label: '反馈处理', color: 'gold' };
+  }
+  return { label: '常规操作', color: 'default' };
+}
+
+/** 导出审计记录为 CSV 或 JSON（带 UTF-8 BOM 方便 Excel 直接打开） */
+export function exportAuditEntries(entries: AdminAuditEntry[], format: 'csv' | 'json') {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  if (format === 'json') {
+    const blob = new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json;charset=utf-8' });
+    triggerDownload(blob, `openmusic-audit-${stamp}.json`);
+    return;
+  }
+  const escapeCsv = (val: unknown) => {
+    const s = String(val ?? '');
+    if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+    return s;
+  };
+  const header = ['时间', '分类', '操作摘要', '动作标识', 'IP'];
+  const rows = entries.map((entry) => [
+    formatAuditTime(entry.at),
+    getAuditActionMeta(entry.action).label,
+    formatAuditAction(entry),
+    entry.action,
+    entry.ip || '',
+  ].map(escapeCsv).join(','));
+  const csv = `\uFEFF${[header.join(','), ...rows].join('\r\n')}`;
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  triggerDownload(blob, `openmusic-audit-${stamp}.csv`);
+}
+
+function triggerDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

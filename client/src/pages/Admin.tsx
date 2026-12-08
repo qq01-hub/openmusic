@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
 import {
@@ -7,14 +7,19 @@ import {
   CloseOutlined,
   CopyOutlined,
   DeleteOutlined,
+  DownloadOutlined,
   EditOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
+  HeartOutlined,
   LogoutOutlined,
   MenuOutlined,
+  NotificationOutlined,
   ReloadOutlined,
   RightOutlined,
   SafetyCertificateOutlined,
+  SearchOutlined,
+  SendOutlined,
   StopOutlined,
   SyncOutlined,
 } from '@ant-design/icons';
@@ -38,12 +43,14 @@ import {
   Modal,
   Popconfirm,
   Row,
+  Segmented,
   Select,
   Space,
   Switch,
   Table,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -55,13 +62,15 @@ import CredentialsPanel from './admin/CredentialsPanel';
 import InitialSetupGate from './admin/InitialSetupGate';
 import LoginForm from './admin/LoginForm';
 import OverviewDashboard from './admin/OverviewDashboard';
-import RuntimeConfigPanel from './admin/RuntimeConfigPanel';
-import RiskControlPanel from './admin/RiskControlPanel';
 import SettingsSection from './admin/SettingsSection';
+import { AdminCommandPalette, AdminTabTransition, StatusBeacon } from './admin/AdminMotionPrimitives';
 import type {
   AdminAuditEntry,
+  AdminOperationsSubTab,
   AdminOverview,
   AdminRoom,
+  AdminSecuritySubTab,
+  AdminSettingsSubTab,
   AdminTabId,
   ErrorReportDetail,
   ErrorReportSummary,
@@ -74,15 +83,37 @@ import {
   adminFetch,
   ADMIN_ROOM_STATUS_FILTERS,
   createRandomEntryPath,
+  exportAuditEntries,
   filterAdminRooms,
   formatAuditAction,
   formatAuditTime,
   formatRelativeTime,
+  getAuditActionMeta,
   shouldAutoRefreshAdminTab,
   type AdminRoomStatusFilter,
 } from './admin/utils';
 import { SOFT_BLOCK_CODE_HELP } from '../lib/softBlock';
 import './admin/AdminShell.css';
+
+const RuntimeConfigPanel = lazy(() => import('./admin/RuntimeConfigPanel'));
+const RiskControlPanel = lazy(() => import('./admin/RiskControlPanel'));
+const MusicAiMonitorPanel = lazy(() => import('./admin/MusicAiMonitorPanel'));
+const DiagnosticsPanel = lazy(() => import('./admin/DiagnosticsPanel'));
+
+const BROADCAST_TEMPLATES = [
+  {
+    label: '例行维护通知',
+    text: '【站点维护通知】系统将于 10 分钟后进行例行平滑重启，预计耗时 30 秒，届时播放会自动重连恢复，感谢理解。',
+  },
+  {
+    label: '新版本上线',
+    text: '【版本更新】OpenMusic 已发布全新版本，刷新页面即可体验最新优化与修复！',
+  },
+  {
+    label: '社区听歌活动',
+    text: '【一起听歌】欢迎各位来到音乐空间！点击左侧菜单即可点歌、开启私人漫游或与房间 AI 聊天互动。',
+  },
+];
 
 const { Header, Sider, Content } = Layout;
 
@@ -188,8 +219,15 @@ function AdminPage() {
   const navigate = useNavigate();
   const [loggedIn, setLoggedIn] = useState<boolean | null>(null);
   const [activeTab, setActiveTab] = useState<AdminTabId>('overview');
+  const [securitySubTab, setSecuritySubTab] = useState<AdminSecuritySubTab>('risk');
+  const [operationsSubTab, setOperationsSubTab] = useState<AdminOperationsSubTab>('announcement');
+  const [settingsSubTab, setSettingsSubTab] = useState<AdminSettingsSubTab | undefined>(undefined);
+  const [diagnosticsRefreshSignal, setDiagnosticsRefreshSignal] = useState(0);
   const [riskReturnAccountId, setRiskReturnAccountId] = useState('');
-  const [settingsIdentityEntry, setSettingsIdentityEntry] = useState(false);
+  const [bansKeyword, setBansKeyword] = useState('');
+  const [reportsStatusFilter, setReportsStatusFilter] = useState<'all' | 'open' | 'resolved'>('all');
+  const [reportsTypeFilter, setReportsTypeFilter] = useState<'all' | 'error' | 'feedback'>('all');
+  const [reportsKeyword, setReportsKeyword] = useState('');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [rooms, setRooms] = useState<AdminRoom[]>([]);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -245,6 +283,7 @@ function AdminPage() {
   const [auditKeywordApplied, setAuditKeywordApplied] = useState('');
   const [auditAction, setAuditAction] = useState<string | undefined>(undefined);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [roomsPage, setRoomsPage] = useState(1);
   const [roomsPageSize, setRoomsPageSize] = useState(10);
   const [roomsKeyword, setRoomsKeyword] = useState('');
@@ -300,6 +339,7 @@ function AdminPage() {
         if (banRes) setBans(banRes.bans);
         if (reportRes) setErrorReports(reportRes.reports);
         setLastRefreshedAt(Date.now());
+        setDiagnosticsRefreshSignal((prev) => prev + 1);
         setRefreshError('');
         if (ov.entryPath) {
           setEntryPathDraft((draft) => {
@@ -461,7 +501,7 @@ function AdminPage() {
   }, []);
 
   useEffect(() => {
-    if (!loggedIn || activeTab !== 'donations') return;
+    if (!loggedIn || activeTab !== 'operations') return;
     void loadDonations().catch(() => {});
   }, [activeTab, loadDonations, loggedIn]);
 
@@ -1005,38 +1045,180 @@ function AdminPage() {
     () => rooms.filter((room) => room.permanentApplication?.status === 'pending').length,
     [rooms],
   );
+  const unhealthyUpstreamCount = useMemo(
+    () => (overview?.metingUpstreams || []).filter((u) => !u.healthy && !u.disabled).length,
+    [overview?.metingUpstreams],
+  );
+  const aiCoolingCount = overview?.aiStatus?.coolingPools || 0;
+  const openCustomCircuitCount = useMemo(
+    () => (overview?.customMusicApis?.routes || []).filter((r) => r.enabled && r.circuitState === 'open').length,
+    [overview?.customMusicApis?.routes],
+  );
+  const musicAiAlertCount = unhealthyUpstreamCount + aiCoolingCount + openCustomCircuitCount;
+  const runtimeErrorCount = overview?.runtimeEventStats?.errorCount || 0;
+  const riskAttentionCount = (overview?.riskSummary?.watchCount || 0) + (overview?.riskSummary?.blockedCount || 0);
+  const overviewAlertCount = (!overview?.redisEnabled && overview ? 1 : 0) + musicAiAlertCount;
+
+  const filteredBans = useMemo(() => {
+    const q = bansKeyword.trim().toLowerCase();
+    if (!q) return bans;
+    return bans.filter((b) => (
+      b.value.toLowerCase().includes(q)
+      || (b.reason || '').toLowerCase().includes(q)
+      || b.type.toLowerCase().includes(q)
+    ));
+  }, [bans, bansKeyword]);
+
+  const banStats = useMemo(() => {
+    let ipCount = 0;
+    let deviceCount = 0;
+    for (const b of bans) {
+      if (b.type === 'ip') ipCount += 1;
+      else deviceCount += 1;
+    }
+    return { total: bans.length, ipCount, deviceCount };
+  }, [bans]);
+
+  const filteredReports = useMemo(() => {
+    const q = reportsKeyword.trim().toLowerCase();
+    return errorReports.filter((r) => {
+      if (reportsStatusFilter !== 'all' && r.status !== reportsStatusFilter) return false;
+      if (reportsTypeFilter !== 'all' && r.type !== reportsTypeFilter) return false;
+      if (!q) return true;
+      return (
+        r.description.toLowerCase().includes(q)
+        || (r.note || '').toLowerCase().includes(q)
+        || (r.ip || '').toLowerCase().includes(q)
+        || (r.meta?.roomId || '').toLowerCase().includes(q)
+        || (r.meta?.nickname || '').toLowerCase().includes(q)
+        || (r.meta?.trackName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [errorReports, reportsKeyword, reportsStatusFilter, reportsTypeFilter]);
+
+  const reportStats = useMemo(() => {
+    let open = 0;
+    let resolved = 0;
+    let feedback = 0;
+    for (const r of errorReports) {
+      if (r.status === 'open') open += 1;
+      else resolved += 1;
+      if (r.type === 'feedback') feedback += 1;
+    }
+    return { total: errorReports.length, open, resolved, feedback };
+  }, [errorReports]);
+
+  const roomQuickStats = useMemo(() => {
+    let playing = 0;
+    let online = 0;
+    let locked = 0;
+    let protectedCount = 0;
+    for (const r of rooms) {
+      if (r.isPlaying) playing += 1;
+      online += r.userCount || 0;
+      if (r.isLocked) locked += 1;
+      if (r.protectedFromDestroy) protectedCount += 1;
+    }
+    return { total: rooms.length, playing, online, locked, protectedCount };
+  }, [rooms]);
+
+  const donationStats = useMemo(() => {
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    let totalAmount = 0;
+    let monthCount = 0;
+    for (const item of donations) {
+      totalAmount += Number(item.amount || 0);
+      if (String(item.date || '').startsWith(currentMonth)) monthCount += 1;
+    }
+    return { count: donations.length, totalAmount, monthCount };
+  }, [donations]);
+
+  useEffect(() => {
+    setBansPage(1);
+  }, [bansKeyword]);
+
+  useEffect(() => {
+    setReportsPage(1);
+  }, [reportsKeyword, reportsStatusFilter, reportsTypeFilter]);
+
+  useEffect(() => {
+    if (!loggedIn) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [loggedIn]);
+
   const reportDebugTabItems = useMemo(
     () => (reportDetail ? buildReportDebugTabItems(reportDetail) : []),
     [reportDetail],
   );
 
   const handleTabChange = (tab: AdminTabId) => {
-    if (tab !== 'settings') setSettingsIdentityEntry(false);
+    if (tab !== 'settings') setSettingsSubTab(undefined);
     setActiveTab(tab);
     setMobileMenuOpen(false);
   };
 
+  const handleQuickJump = ({ tab, subTab }: { tab: AdminTabId; subTab?: string }) => {
+    if (tab === 'security' && (subTab === 'risk' || subTab === 'bans')) {
+      setSecuritySubTab(subTab);
+    }
+    if (tab === 'operations' && (subTab === 'announcement' || subTab === 'broadcast' || subTab === 'donations')) {
+      setOperationsSubTab(subTab);
+    }
+    if (tab === 'settings') {
+      setSettingsSubTab((subTab as AdminSettingsSubTab | undefined) || undefined);
+    } else {
+      setSettingsSubTab(undefined);
+    }
+    if (tab === 'rooms') setRiskReturnAccountId('');
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+  };
+
+  const toggleRoomQuickFilter = (tag: AdminRoomStatusFilter) => {
+    setRoomsStatusFilter((prev) => (
+      prev.length === 1 && prev[0] === tag ? [] : [tag]
+    ));
+  };
+
+  const renderNavLabel = (label: string, count: number, danger = false) => (
+    <span className="admin-nav-item-label">
+      <span>{label}</span>
+      {count > 0 ? (
+        <span className={`admin-nav-pill ${danger ? 'admin-nav-pill--danger' : ''}`}>
+          {count > 99 ? '99+' : count}
+        </span>
+      ) : null}
+    </span>
+  );
+
   const tabMenuItems = ADMIN_TABS.map((tab) => ({
     key: tab.id,
     icon: tab.icon,
-    label: tab.id === 'reports' && openReportCount > 0
-      ? (
-        <Badge count={openReportCount} size="small" offset={[8, 0]}>
-          {tab.label}
-        </Badge>
-      )
-      : tab.id === 'rooms' && pendingPermanentCount > 0
-        ? (
-          <Badge count={pendingPermanentCount} size="small" offset={[8, 0]}>
-            {tab.label}
-          </Badge>
-        )
-        : tab.label,
+    label: tab.id === 'overview'
+      ? renderNavLabel(tab.label, overviewAlertCount, true)
+      : tab.id === 'music'
+        ? renderNavLabel(tab.label, musicAiAlertCount, true)
+        : tab.id === 'health'
+          ? renderNavLabel(tab.label, runtimeErrorCount, true)
+          : tab.id === 'reports'
+            ? renderNavLabel(tab.label, openReportCount)
+            : tab.id === 'rooms'
+              ? renderNavLabel(tab.label, pendingPermanentCount)
+              : tab.id === 'security'
+                ? renderNavLabel(tab.label, riskAttentionCount + bans.length, Boolean(overview?.riskSummary?.blockedCount))
+                : tab.label,
   }));
   const menuItems = [
-    { type: 'group' as const, label: '工作台', children: tabMenuItems.filter((item) => ['overview', 'rooms'].includes(item.key)) },
-    { type: 'group' as const, label: '安全与反馈', children: tabMenuItems.filter((item) => ['risk', 'bans', 'reports'].includes(item.key)) },
-    { type: 'group' as const, label: '运营与系统', children: tabMenuItems.filter((item) => ['notify', 'donations', 'settings', 'audit'].includes(item.key)) },
+    { type: 'group' as const, label: '运行监控', children: tabMenuItems.filter((item) => ['overview', 'music', 'rooms', 'health'].includes(item.key)) },
+    { type: 'group' as const, label: '安全治理', children: tabMenuItems.filter((item) => ['security', 'reports', 'audit'].includes(item.key)) },
+    { type: 'group' as const, label: '运营配置', children: tabMenuItems.filter((item) => ['operations', 'settings'].includes(item.key)) },
   ];
 
   useEffect(() => {
@@ -1432,7 +1614,7 @@ function AdminPage() {
   const auditColumns: ColumnsType<AdminAuditEntry> = [
     {
       title: '时间',
-      width: 160,
+      width: 162,
       render: (_, entry) => (
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           {formatAuditTime(entry.at)}
@@ -1440,20 +1622,26 @@ function AdminPage() {
       ),
     },
     {
-      title: '操作',
+      title: '分类',
+      width: 108,
+      render: (_, entry) => {
+        const meta = getAuditActionMeta(entry.action);
+        return <Tag color={meta.color} style={{ margin: 0 }}>{meta.label}</Tag>;
+      },
+    },
+    {
+      title: '操作详情',
       render: (_, entry) => formatAuditAction(entry),
     },
     {
       title: 'IP',
-      width: 130,
+      width: 132,
       render: (_, entry) => entry.ip ? <Typography.Text code style={{ fontSize: 11 }}>{entry.ip}</Typography.Text> : '—',
     },
   ];
 
   const renderTabContent = () => {
     switch (activeTab) {
-      case 'risk':
-        return <RiskControlPanel onOpenSecurity={() => { setSettingsIdentityEntry(true); handleTabChange('settings'); }} initialAccountId={riskReturnAccountId} onOpenRoom={(roomId, accountId) => { setRiskReturnAccountId(accountId); setRoomsKeyword(roomId); setRoomsStatusFilter([]); setRoomsPage(1); handleTabChange('rooms'); }} />;
       case 'overview':
         if (!overview && refreshError) return null;
         return (
@@ -1467,31 +1655,113 @@ function AdminPage() {
             onToggleDisabled={(up) => void toggleUpstreamDisabled(up)}
             onGoReports={() => handleTabChange('reports')}
             onGoRooms={() => handleTabChange('rooms')}
+            onGoRisk={() => handleQuickJump({ tab: 'security', subTab: 'risk' })}
+            onGoMusic={() => handleTabChange('music')}
+            onGoHealth={() => handleTabChange('health')}
+            onGoSettings={() => handleTabChange('settings')}
           />
+        );
+
+      case 'music':
+        return (
+          <Suspense fallback={<AdminLoading minHeight={360} tip="正在加载音源与 AI 调度台…" />}>
+            <MusicAiMonitorPanel
+              overview={overview}
+              upstreamBusyUrl={upstreamBusyUrl}
+              onResetMetingCooldown={(url) => void resetUpstreamCooldown(url)}
+              onToggleMetingDisabled={(up) => void toggleUpstreamDisabled(up)}
+              onRefresh={() => void refresh({ force: true })}
+              onGoSettings={(subTab) => handleQuickJump({ tab: 'settings', subTab })}
+            />
+          </Suspense>
+        );
+
+      case 'health':
+        return (
+          <Suspense fallback={<AdminLoading minHeight={360} tip="正在加载全站运维诊断…" />}>
+            <DiagnosticsPanel
+              refreshSignal={diagnosticsRefreshSignal}
+              onRefreshParent={() => void refresh({ force: true })}
+              onJump={handleQuickJump}
+              onGoSettings={(subTab) => handleQuickJump({ tab: 'settings', subTab })}
+            />
+          </Suspense>
         );
 
       case 'rooms':
         return (
-          <Card
-            title="房间列表"
-            size="small"
-            extra={(
-              <Space size={8} wrap>
-                {riskReturnAccountId && <Button onClick={() => handleTabChange('risk')}>返回账户画像</Button>}
-                {pendingPermanentCount > 0 && (
-                  <Badge
-                    status="warning"
-                    text={`${pendingPermanentCount} 个待审常驻`}
-                  />
-                )}
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {roomsKeyword || roomsStatusFilter.length > 0
-                    ? `${filteredRooms.length} / ${rooms.length}`
-                    : `${rooms.length} 个房间`}
-                </Typography.Text>
-              </Space>
-            )}
-          >
+          <Space orientation="vertical" size={14} style={{ width: '100%' }}>
+            <div className="admin-quick-kpi-strip" role="group" aria-label="房间状态速览筛选">
+              <button
+                type="button"
+                className={`admin-quick-kpi ${roomsStatusFilter.length === 0 ? 'is-active' : ''}`}
+                onClick={() => setRoomsStatusFilter([])}
+              >
+                <small>全站房间</small>
+                <strong>{roomQuickStats.total}</strong>
+                <span>在线 {roomQuickStats.online} 人</span>
+              </button>
+              <button
+                type="button"
+                className={`admin-quick-kpi ${roomsStatusFilter.length === 1 && roomsStatusFilter[0] === 'playing' ? 'is-active' : ''}`}
+                onClick={() => toggleRoomQuickFilter('playing')}
+              >
+                <small>播放中</small>
+                <strong className="is-green">{roomQuickStats.playing}</strong>
+                <span>点击筛选播放中</span>
+              </button>
+              <button
+                type="button"
+                className={`admin-quick-kpi ${roomsStatusFilter.length === 1 && roomsStatusFilter[0] === 'protected' ? 'is-active' : ''}`}
+                onClick={() => toggleRoomQuickFilter('protected')}
+              >
+                <small>常驻保活</small>
+                <strong className="is-blue">{roomQuickStats.protectedCount}</strong>
+                <span>免清理常驻房</span>
+              </button>
+              <button
+                type="button"
+                className={`admin-quick-kpi ${roomsStatusFilter.length === 1 && roomsStatusFilter[0] === 'locked' ? 'is-active' : ''}`}
+                onClick={() => toggleRoomQuickFilter('locked')}
+              >
+                <small>已加锁</small>
+                <strong>{roomQuickStats.locked}</strong>
+                <span>仅持密可入</span>
+              </button>
+              <button
+                type="button"
+                className={`admin-quick-kpi ${roomsStatusFilter.length === 1 && roomsStatusFilter[0] === 'pending_permanent' ? 'is-active' : ''} ${pendingPermanentCount > 0 ? 'is-alert' : ''}`}
+                onClick={() => toggleRoomQuickFilter('pending_permanent')}
+              >
+                <small>待审常驻</small>
+                <strong className={pendingPermanentCount > 0 ? 'is-amber' : ''}>{pendingPermanentCount}</strong>
+                <span>{pendingPermanentCount > 0 ? '点击立即审批' : '暂无待审申请'}</span>
+              </button>
+            </div>
+            <Card
+              title="房间列表"
+              size="small"
+              extra={(
+                <Space size={8} wrap>
+                  {riskReturnAccountId && (
+                    <Button onClick={() => handleQuickJump({ tab: 'security', subTab: 'risk' })}>
+                      返回账户画像
+                    </Button>
+                  )}
+                  {pendingPermanentCount > 0 && (
+                    <Badge
+                      status="warning"
+                      text={`${pendingPermanentCount} 个待审常驻`}
+                    />
+                  )}
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {roomsKeyword || roomsStatusFilter.length > 0
+                      ? `${filteredRooms.length} / ${rooms.length}`
+                      : `${rooms.length} 个房间`}
+                  </Typography.Text>
+                </Space>
+              )}
+            >
             <Space orientation="vertical" size={12} style={{ width: '100%' }}>
               <Space wrap size={8} style={{ width: '100%' }}>
                 <Input.Search
@@ -1773,287 +2043,508 @@ function AdminPage() {
               />
             </Space>
           </Card>
-        );
-
-      case 'bans':
-        return (
-          <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-            <Card title="添加封禁" size="small">
-              <Form layout="vertical" style={{ marginBottom: 0 }}>
-                <Row gutter={16}>
-                  <Col xs={24} sm={6} md={4}>
-                    <Form.Item label="类型" style={{ marginBottom: 12 }}>
-                      <Select
-                        value={banType}
-                        aria-label="封禁类型"
-                        options={[
-                          { value: 'ip', label: 'IP' },
-                          { value: 'device', label: '设备' },
-                        ]}
-                        onChange={setBanType}
-                      />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={24} sm={10} md={8}>
-                    <Form.Item
-                      label={banType === 'ip' ? 'IP 地址' : '设备 ID'}
-                      style={{ marginBottom: 12 }}
-                    >
-                      <Input
-                        value={banValue}
-                        onChange={(e) => setBanValue(e.target.value)}
-                        placeholder={banType === 'ip' ? '例如 1.2.3.4、2001:db8::1 或 2001:db8::/64' : '客户端设备 ID'}
-                        style={{ fontFamily: 'monospace' }}
-                      />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={24} sm={8} md={6}>
-                    <Form.Item label="原因（可选）" style={{ marginBottom: 12 }}>
-                      <Input
-                        value={banReason}
-                        onChange={(e) => setBanReason(e.target.value)}
-                        placeholder="简要说明"
-                        maxLength={120}
-                      />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={24} sm={24} md={6}>
-                    <Form.Item label=" " colon={false} style={{ marginBottom: 12 }}>
-                      <Button
-                        type="primary"
-                        loading={banSaving}
-                        disabled={!banValue.trim()}
-                        onClick={() => void addBan()}
-                        block
-                      >
-                        添加封禁
-                      </Button>
-                    </Form.Item>
-                  </Col>
-                </Row>
-              </Form>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                封禁后无法进房 / 建房；房间成员可一键拉黑
-              </Typography.Text>
-              <Collapse
-                ghost
-                size="small"
-                style={{ marginTop: 8 }}
-                items={[
-                  {
-                    key: 'soft-block-codes',
-                    label: (
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        用户反馈错误码对照
-                      </Typography.Text>
-                    ),
-                    children: (
-                      <div style={{ display: 'grid', gap: 6 }}>
-                        {SOFT_BLOCK_CODE_HELP.map((item) => (
-                          <div key={item.code} style={{ fontSize: 12, lineHeight: 1.5 }}>
-                            <Typography.Text code copyable={{ text: item.code }}>
-                              {item.code}
-                            </Typography.Text>
-                            <Typography.Text strong style={{ margin: '0 6px' }}>
-                              {item.label}
-                            </Typography.Text>
-                            <Typography.Text type="secondary">{item.hint}</Typography.Text>
-                          </div>
-                        ))}
-                      </div>
-                    ),
-                  },
-                ]}
-              />
-            </Card>
-            <Card title={`封禁记录（${bans.length}）`}>
-              <Table
-                rowKey="id"
-                size="middle"
-                columns={banColumns}
-                dataSource={bans}
-                pagination={{
-                  current: bansPage,
-                  pageSize: LIST_PAGE_SIZE,
-                  total: bans.length,
-                  onChange: setBansPage,
-                  showTotal: (total) => `共 ${total} 条`,
-                  showSizeChanger: false,
-                }}
-                locale={{ emptyText: '暂无封禁记录' }}
-              />
-            </Card>
           </Space>
         );
 
-      case 'reports':
+      case 'security':
         return (
-          <Card
-            title="错误上报"
-            extra={(
-              <Space size={12}>
-                <Typography.Text type="secondary">共 {errorReports.length} 条</Typography.Text>
-                {errorReports.some((r) => r.status === 'open') && (
-                  <Tag color="warning">
-                    待处理 {errorReports.filter((r) => r.status === 'open').length}
-                  </Tag>
-                )}
-              </Space>
-            )}
-          >
-            <Table
-              rowKey="id"
-              size="middle"
-              columns={reportColumns}
-              dataSource={errorReports}
-              scroll={{ x: 760 }}
-              pagination={{
-                current: reportsPage,
-                pageSize: LIST_PAGE_SIZE,
-                total: errorReports.length,
-                onChange: setReportsPage,
-                showTotal: (total) => `共 ${total} 条`,
-                showSizeChanger: false,
-              }}
-              locale={{ emptyText: '暂无用户上报' }}
+          <Card className="admin-merged-card" styles={{ body: { paddingTop: 10 } }}>
+            <Tabs
+              activeKey={securitySubTab}
+              onChange={(key) => setSecuritySubTab(key as AdminSecuritySubTab)}
+              items={[
+                {
+                  key: 'risk',
+                  label: (
+                    <Space size={6}>
+                      <SafetyCertificateOutlined />
+                      <span>账户风控</span>
+                      {riskAttentionCount > 0 ? <Tag color="warning" style={{ margin: 0 }}>{riskAttentionCount}</Tag> : null}
+                    </Space>
+                  ),
+                  children: (
+                    <Suspense fallback={<AdminLoading minHeight={360} tip="正在加载账户风控面板…" />}>
+                      <RiskControlPanel
+                        onOpenSecurity={() => handleQuickJump({ tab: 'settings', subTab: 'identity' })}
+                        initialAccountId={riskReturnAccountId}
+                        onOpenRoom={(roomId, accountId) => {
+                          setRiskReturnAccountId(accountId);
+                          setRoomsKeyword(roomId);
+                          setRoomsStatusFilter([]);
+                          setRoomsPage(1);
+                          handleTabChange('rooms');
+                        }}
+                      />
+                    </Suspense>
+                  ),
+                },
+                {
+                  key: 'bans',
+                  label: (
+                    <Space size={6}>
+                      <StopOutlined />
+                      <span>全站封禁</span>
+                      {bans.length > 0 ? <Tag color="error" style={{ margin: 0 }}>{bans.length}</Tag> : null}
+                    </Space>
+                  ),
+                  children: (
+                    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+                      <div className="admin-mini-stat-strip">
+                        <div className="admin-mini-stat">
+                          <small>生效封禁总计</small>
+                          <strong>{banStats.total}</strong>
+                        </div>
+                        <div className="admin-mini-stat">
+                          <small>IP / 网段封禁</small>
+                          <strong>{banStats.ipCount}</strong>
+                        </div>
+                        <div className="admin-mini-stat">
+                          <small>设备 ID 封禁</small>
+                          <strong>{banStats.deviceCount}</strong>
+                        </div>
+                      </div>
+                      <Card title="添加封禁" size="small">
+                        <Form layout="vertical" style={{ marginBottom: 0 }}>
+                          <Row gutter={16}>
+                            <Col xs={24} sm={6} md={4}>
+                              <Form.Item label="类型" style={{ marginBottom: 12 }}>
+                                <Select
+                                  value={banType}
+                                  aria-label="封禁类型"
+                                  options={[
+                                    { value: 'ip', label: 'IP' },
+                                    { value: 'device', label: '设备' },
+                                  ]}
+                                  onChange={setBanType}
+                                />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={10} md={8}>
+                              <Form.Item
+                                label={banType === 'ip' ? 'IP 地址' : '设备 ID'}
+                                style={{ marginBottom: 12 }}
+                              >
+                                <Input
+                                  value={banValue}
+                                  onChange={(e) => setBanValue(e.target.value)}
+                                  placeholder={banType === 'ip' ? '例如 1.2.3.4、2001:db8::1 或 2001:db8::/64' : '客户端设备 ID'}
+                                  style={{ fontFamily: 'monospace' }}
+                                />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={8} md={6}>
+                              <Form.Item label="原因（可选）" style={{ marginBottom: 12 }}>
+                                <Input
+                                  value={banReason}
+                                  onChange={(e) => setBanReason(e.target.value)}
+                                  placeholder="简要说明"
+                                  maxLength={120}
+                                />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={24} md={6}>
+                              <Form.Item label=" " colon={false} style={{ marginBottom: 12 }}>
+                                <Button
+                                  type="primary"
+                                  loading={banSaving}
+                                  disabled={!banValue.trim()}
+                                  onClick={() => void addBan()}
+                                  block
+                                >
+                                  添加封禁
+                                </Button>
+                              </Form.Item>
+                            </Col>
+                          </Row>
+                        </Form>
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          封禁后无法进房 / 建房；房间成员列表中也可一键拉黑
+                        </Typography.Text>
+                        <Collapse
+                          ghost
+                          size="small"
+                          style={{ marginTop: 8 }}
+                          items={[
+                            {
+                              key: 'soft-block-codes',
+                              label: (
+                                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                  用户反馈错误码对照
+                                </Typography.Text>
+                              ),
+                              children: (
+                                <div style={{ display: 'grid', gap: 6 }}>
+                                  {SOFT_BLOCK_CODE_HELP.map((item) => (
+                                    <div key={item.code} style={{ fontSize: 12, lineHeight: 1.5 }}>
+                                      <Typography.Text code copyable={{ text: item.code }}>
+                                        {item.code}
+                                      </Typography.Text>
+                                      <Typography.Text strong style={{ margin: '0 6px' }}>
+                                        {item.label}
+                                      </Typography.Text>
+                                      <Typography.Text type="secondary">{item.hint}</Typography.Text>
+                                    </div>
+                                  ))}
+                                </div>
+                              ),
+                            },
+                          ]}
+                        />
+                      </Card>
+                      <Card
+                        title={`封禁记录（${filteredBans.length}${bansKeyword ? ` / ${bans.length}` : ''}）`}
+                        size="small"
+                        extra={(
+                          <Input.Search
+                            size="small"
+                            allowClear
+                            placeholder="搜索 IP、设备 ID 或原因…"
+                            value={bansKeyword}
+                            onChange={(e) => setBansKeyword(e.target.value)}
+                            style={{ width: 220 }}
+                          />
+                        )}
+                      >
+                        <Table
+                          rowKey="id"
+                          size="middle"
+                          columns={banColumns}
+                          dataSource={filteredBans}
+                          pagination={{
+                            current: bansPage,
+                            pageSize: LIST_PAGE_SIZE,
+                            total: filteredBans.length,
+                            onChange: setBansPage,
+                            showTotal: (total) => `共 ${total} 条`,
+                            showSizeChanger: false,
+                          }}
+                          locale={{ emptyText: bans.length === 0 ? '暂无封禁记录' : '没有匹配的封禁记录' }}
+                        />
+                      </Card>
+                    </Space>
+                  ),
+                },
+              ]}
             />
           </Card>
         );
 
-      case 'notify':
+      case 'reports':
         return (
-          <Space orientation="vertical" size="large" style={{ width: '100%' }}>
+          <Space orientation="vertical" size={14} style={{ width: '100%' }}>
+            <div className="admin-mini-stat-strip admin-mini-stat-strip--4">
+              <div className="admin-mini-stat">
+                <small>累计上报</small>
+                <strong>{reportStats.total}</strong>
+              </div>
+              <div className="admin-mini-stat">
+                <small>待处理</small>
+                <strong className={reportStats.open > 0 ? 'is-amber' : 'is-green'}>{reportStats.open}</strong>
+              </div>
+              <div className="admin-mini-stat">
+                <small>已解决</small>
+                <strong className="is-green">{reportStats.resolved}</strong>
+              </div>
+              <div className="admin-mini-stat">
+                <small>意见建议</small>
+                <strong className="is-blue">{reportStats.feedback}</strong>
+              </div>
+            </div>
             <Card
-              title="首页站点公告"
-              extra={<Switch checked={annEnabled} onChange={setAnnEnabled} checkedChildren="启用" unCheckedChildren="停用" />}
-            >
-              <Form layout="vertical">
-                <Form.Item label="公告标题">
-                  <Input value={annTitle} onChange={(e) => setAnnTitle(e.target.value)} maxLength={40} />
-                </Form.Item>
-                <Form.Item label="公告内容">
-                  <Input.TextArea value={annText} onChange={(e) => setAnnText(e.target.value)} maxLength={4000} rows={4} />
-                </Form.Item>
-                <Space wrap style={{ justifyContent: 'space-between', width: '100%' }}>
-                  <Checkbox checked={annBumpId} onChange={(e) => setAnnBumpId(e.target.checked)}>
-                    作为新公告发布（已读用户重新弹窗）
-                  </Checkbox>
-                  <Button
-                    type="primary"
-                    loading={annSaving}
-                    disabled={annEnabled && !annText.trim()}
-                    onClick={() => void saveAnnouncement()}
-                  >
-                    保存公告
-                  </Button>
-                </Space>
-              </Form>
-            </Card>
-            <Card title="广播">
-              <Form layout="vertical">
-                <Form.Item label="广播内容">
-                  <Input.TextArea
-                    value={broadcastText}
-                    onChange={(e) => setBroadcastText(e.target.value)}
-                    maxLength={300}
-                    rows={2}
-                    placeholder="维护 / 活动预告"
+              title="用户反馈与故障上报"
+              size="small"
+              extra={(
+                <Space size={8} wrap>
+                  <Segmented
+                    size="small"
+                    value={reportsStatusFilter}
+                    onChange={(val) => setReportsStatusFilter(val as 'all' | 'open' | 'resolved')}
+                    options={[
+                      { value: 'all', label: `全部 (${reportStats.total})` },
+                      { value: 'open', label: `待处理 (${reportStats.open})` },
+                      { value: 'resolved', label: `已解决 (${reportStats.resolved})` },
+                    ]}
                   />
-                </Form.Item>
-                <Form.Item label="发送范围">
                   <Select
-                    mode="multiple"
-                    allowClear
-                    placeholder="全部房间（留空 = 全站广播）"
-                    value={broadcastRoomIds}
-                    onChange={(v) => setBroadcastRoomIds(v)}
-                    options={rooms.map((r) => ({ label: `${r.name} (${r.id})`, value: r.id }))}
-                    filterOption={(input, option) =>
-                      String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-                    }
-                    style={{ width: '100%' }}
-                    maxTagCount="responsive"
+                    size="small"
+                    value={reportsTypeFilter}
+                    onChange={(val) => setReportsTypeFilter(val)}
+                    style={{ width: 108 }}
+                    options={[
+                      { value: 'all', label: '全部类型' },
+                      { value: 'error', label: '错误上报' },
+                      { value: 'feedback', label: '意见反馈' },
+                    ]}
                   />
-                </Form.Item>
-                <Space wrap style={{ justifyContent: 'space-between', width: '100%' }}>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {broadcastRoomIds.length > 0 ? `发送到 ${broadcastRoomIds.length} 个房间` : '全站广播'}
-                  </Typography.Text>
-                  <Button
-                    type="primary"
-                    loading={broadcasting}
-                    disabled={!broadcastText.trim()}
-                    onClick={() => void sendBroadcast()}
-                  >
-                    发送广播
-                  </Button>
+                  <Input.Search
+                    size="small"
+                    allowClear
+                    placeholder="搜索描述、房间、用户、IP…"
+                    value={reportsKeyword}
+                    onChange={(e) => setReportsKeyword(e.target.value)}
+                    style={{ width: 210 }}
+                  />
                 </Space>
-              </Form>
+              )}
+            >
+              <Table
+                rowKey="id"
+                size="middle"
+                columns={reportColumns}
+                dataSource={filteredReports}
+                scroll={{ x: 760 }}
+                pagination={{
+                  current: reportsPage,
+                  pageSize: LIST_PAGE_SIZE,
+                  total: filteredReports.length,
+                  onChange: setReportsPage,
+                  showTotal: (total) => `共 ${total} 条`,
+                  showSizeChanger: false,
+                }}
+                locale={{ emptyText: errorReports.length === 0 ? '暂无用户上报' : '没有匹配的上报记录' }}
+              />
             </Card>
           </Space>
         );
 
-      case 'donations':
+      case 'operations':
         return (
-          <Space orientation="vertical" size="large" style={{ width: '100%' }}>
-            <Card title="添加捐赠记录" extra={<Typography.Text type="secondary">金额仅后台可见，用于同日排序</Typography.Text>}>
-              <Form layout="vertical" onFinish={() => void addDonationRecord()}>
-                <Row gutter={12}>
-                  <Col xs={24} md={10}>
-                    <Form.Item label="付款备注署名" required>
-                      <Input value={donationName} onChange={(e) => setDonationName(e.target.value)} maxLength={40} placeholder="从微信 / 支付宝到账备注中填写" />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={12} md={7}>
-                    <Form.Item label="捐赠日期">
-                      <DatePicker value={dayjs(donationDate, 'YYYY-MM-DD')} format="YYYY-MM-DD" style={{ width: '100%' }} onChange={(_, value) => setDonationDate(String(value || ''))} />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={12} md={7}>
-                    <Form.Item label="捐赠金额">
-                      <InputNumber min={0} step={0.01} prefix="¥" value={donationAmount} onChange={(value) => setDonationAmount(typeof value === 'number' ? value : null)} placeholder="仅后台可见" style={{ width: '100%' }} />
-                    </Form.Item>
-                  </Col>
-                </Row>
-                <Button type="primary" htmlType="submit" loading={donationSaving} disabled={!donationName.trim()}>
-                  添加到名单
-                </Button>
-              </Form>
-            </Card>
-            <Card title={`已录入名单（${donations.length}）`}>
-              <Table
-                rowKey="id"
-                size="middle"
-                dataSource={[...donations].sort((a, b) => String(a.date).localeCompare(String(b.date)) || Number(b.amount || 0) - Number(a.amount || 0))}
-                locale={{ emptyText: '暂无捐赠名单' }}
-                pagination={{
-                  current: donationsPage,
-                  pageSize: donationsPageSize,
-                  total: donations.length,
-                  hideOnSinglePage: false,
-                  showQuickJumper: true,
-                  showSizeChanger: true,
-                  pageSizeOptions: [10, 15, 30, 50, 100],
-                  showTotal: (total) => `共 ${total} 条`,
-                  onChange: (page, pageSize) => {
-                    setDonationsPage(page);
-                    if (pageSize !== donationsPageSize) {
-                      setDonationsPageSize(pageSize);
-                      setDonationsPage(1);
-                    }
-                  },
-                }}
-                columns={[
-                  { title: '署名', dataIndex: 'name' },
-                  { title: '日期', dataIndex: 'date', width: 140 },
-                  { title: '金额', dataIndex: 'amount', width: 130, render: (amount) => `¥${Number(amount || 0).toFixed(2)}` },
+          <Space orientation="vertical" size={14} style={{ width: '100%' }}>
+            <div className="admin-mini-stat-strip">
+              <div className="admin-mini-stat">
+                <small>首页站点公告</small>
+                <strong className={annEnabled ? 'is-green' : ''}>{annEnabled ? '已启用展示' : '已停用'}</strong>
+              </div>
+              <div className="admin-mini-stat">
+                <small>可广播活跃房间</small>
+                <strong className="is-blue">{rooms.length} 间</strong>
+              </div>
+              <div className="admin-mini-stat">
+                <small>捐赠名单（仅后台见金额）</small>
+                <strong>{donationStats.count} 笔 · ¥{donationStats.totalAmount.toFixed(2)}</strong>
+              </div>
+            </div>
+            <Card className="admin-merged-card" styles={{ body: { paddingTop: 10 } }}>
+              <Tabs
+                activeKey={operationsSubTab}
+                onChange={(key) => setOperationsSubTab(key as AdminOperationsSubTab)}
+                items={[
                   {
-                    title: '操作',
-                    width: 150,
-                    render: (_, entry: DonationEntry) => (
-                      <Space size={4}>
-                        <Button size="small" icon={<EditOutlined />} onClick={() => editDonationRecord(entry)}>编辑</Button>
-                        <Button size="small" danger icon={<DeleteOutlined />} onClick={() => deleteDonationRecord(entry)}>删除</Button>
+                    key: 'announcement',
+                    label: (
+                      <Space size={6}>
+                        <NotificationOutlined />
+                        <span>站点公告</span>
+                        <Tag color={annEnabled ? 'success' : 'default'} style={{ margin: 0 }}>
+                          {annEnabled ? '启用' : '停用'}
+                        </Tag>
+                      </Space>
+                    ),
+                    children: (
+                      <div className="admin-ops-split">
+                        <Card
+                          title="编辑首页弹窗公告"
+                          size="small"
+                          extra={<Switch checked={annEnabled} onChange={setAnnEnabled} checkedChildren="启用" unCheckedChildren="停用" />}
+                        >
+                          <Form layout="vertical">
+                            <Form.Item label="公告标题">
+                              <Input value={annTitle} onChange={(e) => setAnnTitle(e.target.value)} maxLength={40} />
+                            </Form.Item>
+                            <Form.Item label="公告内容">
+                              <Input.TextArea value={annText} onChange={(e) => setAnnText(e.target.value)} maxLength={4000} rows={6} placeholder="支持多行文本，留空且启用时无法保存" />
+                            </Form.Item>
+                            <Space wrap style={{ justifyContent: 'space-between', width: '100%' }}>
+                              <Checkbox checked={annBumpId} onChange={(e) => setAnnBumpId(e.target.checked)}>
+                                作为新公告发布（已读用户重新弹窗）
+                              </Checkbox>
+                              <Button
+                                type="primary"
+                                loading={annSaving}
+                                disabled={annEnabled && !annText.trim()}
+                                onClick={() => void saveAnnouncement()}
+                              >
+                                保存公告
+                              </Button>
+                            </Space>
+                          </Form>
+                        </Card>
+
+                        <Card title="前台效果实时预览" size="small" className="admin-ann-preview-card">
+                          <div className={`admin-ann-preview ${annEnabled ? 'is-live' : 'is-off'}`}>
+                            <div className="admin-ann-preview__header">
+                              <StatusBeacon size="sm" tone={annEnabled ? 'healthy' : 'idle'} />
+                              <strong>{annTitle.trim() || '站点公告'}</strong>
+                              <Tag color={annEnabled ? 'blue' : 'default'} style={{ marginLeft: 'auto', marginRight: 0 }}>
+                                {annEnabled ? '前台可见' : '未启用'}
+                              </Tag>
+                            </div>
+                            <div className="admin-ann-preview__body">
+                              {annText.trim() ? annText : '在左侧输入公告内容后，这里会实时展示用户进入首页时看到的弹窗正文排版。'}
+                            </div>
+                            <div className="admin-ann-preview__footer">
+                              <span>我知道了</span>
+                            </div>
+                          </div>
+                        </Card>
+                      </div>
+                    ),
+                  },
+                  {
+                    key: 'broadcast',
+                    label: (
+                      <Space size={6}>
+                        <SendOutlined />
+                        <span>房间广播</span>
+                      </Space>
+                    ),
+                    children: (
+                      <Card title="实时系统广播（推送至房间聊天流）" size="small">
+                        <div className="admin-tpl-bar">
+                          <Typography.Text type="secondary" style={{ fontSize: 12 }}>快捷模板：</Typography.Text>
+                          {BROADCAST_TEMPLATES.map((tpl) => (
+                            <Button
+                              key={tpl.label}
+                              size="small"
+                              onClick={() => setBroadcastText(tpl.text)}
+                            >
+                              {tpl.label}
+                            </Button>
+                          ))}
+                        </div>
+                        <Form layout="vertical">
+                          <Form.Item label="广播内容">
+                            <Input.TextArea
+                              value={broadcastText}
+                              onChange={(e) => setBroadcastText(e.target.value)}
+                              maxLength={300}
+                              showCount
+                              rows={3}
+                              placeholder="维护提醒 / 版本更新 / 社区活动预告"
+                            />
+                          </Form.Item>
+                          <Form.Item label="发送范围">
+                            <Select
+                              mode="multiple"
+                              allowClear
+                              placeholder="全部房间（留空 = 全站广播）"
+                              value={broadcastRoomIds}
+                              onChange={(v) => setBroadcastRoomIds(v)}
+                              options={rooms.map((r) => ({ label: `${r.name} (${r.id}) · ${r.userCount}人`, value: r.id }))}
+                              filterOption={(input, option) =>
+                                String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())
+                              }
+                              style={{ width: '100%' }}
+                              maxTagCount="responsive"
+                            />
+                          </Form.Item>
+                          <Space wrap style={{ justifyContent: 'space-between', width: '100%' }}>
+                            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                              {broadcastRoomIds.length > 0 ? `定向发送到 ${broadcastRoomIds.length} 个房间` : `全站广播（覆盖当前 ${rooms.length} 个房间）`}
+                            </Typography.Text>
+                            <Button
+                              type="primary"
+                              icon={<SendOutlined />}
+                              loading={broadcasting}
+                              disabled={!broadcastText.trim()}
+                              onClick={() => void sendBroadcast()}
+                            >
+                              发送广播
+                            </Button>
+                          </Space>
+                        </Form>
+                      </Card>
+                    ),
+                  },
+                  {
+                    key: 'donations',
+                    label: (
+                      <Space size={6}>
+                        <HeartOutlined />
+                        <span>捐赠名单</span>
+                        <Tag style={{ margin: 0 }}>{donations.length}</Tag>
+                      </Space>
+                    ),
+                    children: (
+                      <Space orientation="vertical" size={16} style={{ width: '100%' }}>
+                        <div className="admin-mini-stat-strip">
+                          <div className="admin-mini-stat">
+                            <small>累计致谢名单</small>
+                            <strong>{donationStats.count} 人次</strong>
+                          </div>
+                          <div className="admin-mini-stat">
+                            <small>累计支持金额（仅后台可见）</small>
+                            <strong className="is-green">¥{donationStats.totalAmount.toFixed(2)}</strong>
+                          </div>
+                          <div className="admin-mini-stat">
+                            <small>本月新增</small>
+                            <strong className="is-blue">{donationStats.monthCount} 笔</strong>
+                          </div>
+                        </div>
+                        <Card title="添加捐赠记录" size="small" extra={<Typography.Text type="secondary" style={{ fontSize: 12 }}>首页仅公开署名与日期，不展示金额</Typography.Text>}>
+                          <Form layout="vertical" onFinish={() => void addDonationRecord()}>
+                            <Row gutter={12}>
+                              <Col xs={24} md={10}>
+                                <Form.Item label="付款备注署名" required>
+                                  <Input value={donationName} onChange={(e) => setDonationName(e.target.value)} maxLength={40} placeholder="从微信 / 支付宝到账备注中填写" />
+                                </Form.Item>
+                              </Col>
+                              <Col xs={12} md={7}>
+                                <Form.Item label="捐赠日期">
+                                  <DatePicker value={dayjs(donationDate, 'YYYY-MM-DD')} format="YYYY-MM-DD" style={{ width: '100%' }} onChange={(_, value) => setDonationDate(String(value || ''))} />
+                                </Form.Item>
+                              </Col>
+                              <Col xs={12} md={7}>
+                                <Form.Item label="捐赠金额">
+                                  <InputNumber min={0} step={0.01} prefix="¥" value={donationAmount} onChange={(value) => setDonationAmount(typeof value === 'number' ? value : null)} placeholder="仅后台可见" style={{ width: '100%' }} />
+                                </Form.Item>
+                              </Col>
+                            </Row>
+                            <Button type="primary" htmlType="submit" loading={donationSaving} disabled={!donationName.trim()}>
+                              添加到名单
+                            </Button>
+                          </Form>
+                        </Card>
+                        <Card title={`已录入名单（${donations.length}）`} size="small">
+                          <Table
+                            rowKey="id"
+                            size="middle"
+                            dataSource={[...donations].sort((a, b) => String(a.date).localeCompare(String(b.date)) || Number(b.amount || 0) - Number(a.amount || 0))}
+                            locale={{ emptyText: '暂无捐赠名单' }}
+                            pagination={{
+                              current: donationsPage,
+                              pageSize: donationsPageSize,
+                              total: donations.length,
+                              hideOnSinglePage: false,
+                              showQuickJumper: true,
+                              showSizeChanger: true,
+                              pageSizeOptions: [10, 15, 30, 50, 100],
+                              showTotal: (total) => `共 ${total} 条`,
+                              onChange: (page, pageSize) => {
+                                setDonationsPage(page);
+                                if (pageSize !== donationsPageSize) {
+                                  setDonationsPageSize(pageSize);
+                                  setDonationsPage(1);
+                                }
+                              },
+                            }}
+                            columns={[
+                              { title: '署名', dataIndex: 'name' },
+                              { title: '日期', dataIndex: 'date', width: 140 },
+                              { title: '金额', dataIndex: 'amount', width: 130, render: (amount) => `¥${Number(amount || 0).toFixed(2)}` },
+                              {
+                                title: '操作',
+                                width: 150,
+                                render: (_, entry: DonationEntry) => (
+                                  <Space size={4}>
+                                    <Button size="small" icon={<EditOutlined />} onClick={() => editDonationRecord(entry)}>编辑</Button>
+                                    <Button size="small" danger icon={<DeleteOutlined />} onClick={() => deleteDonationRecord(entry)}>删除</Button>
+                                  </Space>
+                                ),
+                              },
+                            ]}
+                          />
+                        </Card>
                       </Space>
                     ),
                   },
@@ -2076,85 +2567,113 @@ function AdminPage() {
               borderBottomRightRadius: 0,
             }}
           >
-            <RuntimeConfigPanel
-              initialTab={settingsIdentityEntry ? 'identity' : undefined}
-              onError={(text) => message.error(text)}
-              securityTab={(
-                <>
-                  <SettingsSection title="登录地址" description="修改后旧地址失效，请收藏新链接">
-                    <Space orientation="vertical" style={{ width: '100%' }}>
-                      <Space.Compact style={{ width: '100%' }}>
-                        <Typography.Text
-                          type="secondary"
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            padding: '0 11px',
-                            background: '#fafafa',
-                            border: '1px solid #d9d9d9',
-                            borderRight: 0,
-                            whiteSpace: 'nowrap',
-                          }}
+            <Suspense fallback={<AdminLoading minHeight={360} tip="正在加载系统设置…" />}>
+              <RuntimeConfigPanel
+                initialTab={settingsSubTab}
+                onError={(text) => message.error(text)}
+                securityTab={(
+                  <>
+                    <SettingsSection title="登录地址" description="修改后旧地址失效，请收藏新链接">
+                      <Space orientation="vertical" style={{ width: '100%' }}>
+                        <Space.Compact style={{ width: '100%' }}>
+                          <Typography.Text
+                            type="secondary"
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              padding: '0 11px',
+                              background: '#fafafa',
+                              border: '1px solid #d9d9d9',
+                              borderRight: 0,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {typeof window !== 'undefined' ? window.location.origin : ''}
+                          </Typography.Text>
+                          <Input
+                            value={entryPathDraft}
+                            onChange={(e) => {
+                              setEntryPathDraft(e.target.value);
+                            }}
+                            spellCheck={false}
+                            placeholder="/随机路径"
+                            suffix={(
+                              <Tooltip title="随机生成登录地址">
+                                <Button
+                                  type="text"
+                                  size="small"
+                                  icon={<ReloadOutlined />}
+                                  onClick={randomizeEntryPath}
+                                  aria-label="随机生成登录地址"
+                                />
+                              </Tooltip>
+                            )}
+                            style={{ fontFamily: 'monospace' }}
+                          />
+                        </Space.Compact>
+                        <Button
+                          type="primary"
+                          loading={savingPath}
+                          disabled={!entryPathDraft.trim() || entryPathDraft === overview?.entryPath}
+                          onClick={() => void saveEntryPath()}
                         >
-                          {typeof window !== 'undefined' ? window.location.origin : ''}
-                        </Typography.Text>
-                        <Input
-                          value={entryPathDraft}
-                          onChange={(e) => {
-                            setEntryPathDraft(e.target.value);
-                          }}
-                          spellCheck={false}
-                          placeholder="/随机路径"
-                          suffix={(
-                            <Button
-                              type="text"
-                              size="small"
-                              icon={<ReloadOutlined />}
-                              onClick={randomizeEntryPath}
-                              title="随机生成登录地址"
-                              aria-label="随机生成登录地址"
-                            />
-                          )}
-                          style={{ fontFamily: 'monospace' }}
-                        />
-                      </Space.Compact>
-                      <Button
-                        type="primary"
-                        loading={savingPath}
-                        disabled={!entryPathDraft.trim() || entryPathDraft === overview?.entryPath}
-                        onClick={() => void saveEntryPath()}
-                      >
-                        保存
-                      </Button>
-                    </Space>
-                  </SettingsSection>
-                  <Divider style={{ margin: 0 }} />
-                  <SettingsSection
-                    title="管理员账号"
-                    badge={(
-                      <Tag color={(overview?.credentialsPersisted ?? true) ? 'success' : 'error'}>
-                        {(overview?.credentialsPersisted ?? true) ? 'Redis 持久化' : 'Redis 未就绪'}
-                      </Tag>
-                    )}
-                    description="新密码至少 8 位；修改后其它会话立即失效"
-                  >
-                    <CredentialsPanel
-                      bare
-                      adminUsername={overview?.adminUsername || ''}
-                      persisted={overview?.credentialsPersisted ?? true}
-                      onError={(text) => message.error(text)}
-                      onSaved={() => void refresh()}
-                    />
-                  </SettingsSection>
-                </>
-              )}
-            />
+                          保存
+                        </Button>
+                      </Space>
+                    </SettingsSection>
+                    <Divider style={{ margin: 0 }} />
+                    <SettingsSection
+                      title="管理员账号"
+                      badge={(
+                        <Tag color={(overview?.credentialsPersisted ?? true) ? 'success' : 'error'}>
+                          {(overview?.credentialsPersisted ?? true) ? 'Redis 持久化' : 'Redis 未就绪'}
+                        </Tag>
+                      )}
+                      description="新密码至少 8 位；修改后其它会话立即失效"
+                    >
+                      <CredentialsPanel
+                        bare
+                        adminUsername={overview?.adminUsername || ''}
+                        persisted={overview?.credentialsPersisted ?? true}
+                        onError={(text) => message.error(text)}
+                        onSaved={() => void refresh()}
+                      />
+                    </SettingsSection>
+                  </>
+                )}
+              />
+            </Suspense>
           </Card>
         );
 
       case 'audit':
         return (
-          <Card title="操作审计">
+          <Card
+            title="操作审计日志"
+            extra={(
+              <Space size={8} wrap>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  共 {auditTotal} 条留痕
+                </Typography.Text>
+                <Button
+                  size="small"
+                  icon={<DownloadOutlined />}
+                  disabled={auditItems.length === 0}
+                  onClick={() => exportAuditEntries(auditItems, 'csv')}
+                >
+                  导出本页 CSV
+                </Button>
+                <Button
+                  size="small"
+                  icon={<DownloadOutlined />}
+                  disabled={auditItems.length === 0}
+                  onClick={() => exportAuditEntries(auditItems, 'json')}
+                >
+                  导出 JSON
+                </Button>
+              </Space>
+            )}
+          >
             <Space orientation="vertical" size={12} style={{ width: '100%' }}>
               <Space wrap size={8} style={{ width: '100%' }}>
                 <Input.Search
@@ -2172,14 +2691,14 @@ function AdminPage() {
                 />
                 <Select
                   allowClear
-                  placeholder="类型"
+                  placeholder="操作分类"
                   value={auditAction}
                   options={AUDIT_ACTION_OPTIONS}
                   onChange={(value) => {
                     setAuditAction(value || undefined);
                     setAuditPage(1);
                   }}
-                  style={{ width: 140 }}
+                  style={{ width: 160 }}
                   showSearch
                   optionFilterProp="label"
                 />
@@ -2230,13 +2749,9 @@ function AdminPage() {
       )}
 
       <Sider
-        width={240}
-        breakpoint="md"
-        collapsedWidth={0}
+        width={248}
         style={{
-          background: '#fff',
-          borderRight: '1px solid #f0f0f0',
-          height: '100vh',
+          height: '100dvh',
           overflow: 'auto',
           position: 'sticky',
           top: 0,
@@ -2253,8 +2768,13 @@ function AdminPage() {
           }}
         >
           <div className="admin-brand">
-            <SafetyCertificateOutlined />
-            <div><strong>OpenMusic</strong><small>管理控制台</small></div>
+            <span className="admin-brand__badge">
+              <SafetyCertificateOutlined />
+            </span>
+            <div>
+              <strong>OpenMusic</strong>
+              <small>实时运维控制台</small>
+            </div>
           </div>
           <Menu
             className="admin-navigation"
@@ -2267,7 +2787,17 @@ function AdminPage() {
             }}
             style={{ borderInlineEnd: 'none', flex: 1, overflow: 'auto' }}
           />
-          <div style={{ padding: '12px 16px', borderTop: '1px solid #f0f0f0', flexShrink: 0 }}>
+          <div className="admin-sider-footer">
+            {overview ? (
+              <div className="admin-sider-meta">
+                <StatusBeacon
+                  size="sm"
+                  tone={overviewAlertCount > 0 ? 'danger' : 'healthy'}
+                  label={overviewAlertCount > 0 ? `${overviewAlertCount} 项告警` : '服务健康'}
+                />
+                {overview.deployTag ? <code>{overview.deployTag}</code> : <span>{overview.adminUsername || 'admin'}</span>}
+              </div>
+            ) : null}
             <Button type="text" danger icon={<LogoutOutlined />} block onClick={() => void logout()}>
               退出登录
             </Button>
@@ -2276,47 +2806,34 @@ function AdminPage() {
       </Sider>
 
       <Drawer
-        title="OpenMusic管理后台"
+        title="OpenMusic 运维控制台"
         placement="left"
         open={mobileMenuOpen}
         onClose={() => setMobileMenuOpen(false)}
-        styles={{ body: { padding: 0 } }}
-        size={260}
+        styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column', height: '100%' } }}
+        size={268}
       >
         <Menu
           className="admin-navigation"
           mode="inline"
           selectedKeys={[activeTab]}
           items={menuItems}
+          style={{ flex: 1, borderInlineEnd: 'none' }}
           onClick={({ key }) => {
             if (key === 'rooms') setRiskReturnAccountId('');
             handleTabChange(key as AdminTabId);
           }}
         />
-        <div style={{ padding: 12 }}>
+        <div className="admin-sider-footer">
           <Button type="text" danger icon={<LogoutOutlined />} block onClick={() => void logout()}>
             退出登录
           </Button>
         </div>
       </Drawer>
 
-      <Layout style={{ height: '100vh', overflow: 'hidden', minWidth: 0 }}>
-        <Header
-          className="admin-page-header"
-          style={{
-            background: '#fff',
-            padding: '0 24px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 16,
-            borderBottom: '1px solid #f0f0f0',
-            height: 56,
-            lineHeight: '56px',
-            flexShrink: 0,
-          }}
-        >
-          <Space align="center" style={{ minWidth: 0, flex: 1 }}>
+      <Layout style={{ height: '100dvh', overflow: 'hidden', minWidth: 0 }}>
+        <Header className="admin-page-header">
+          <div className="admin-header-left">
             <Button
               className="admin-mobile-menu-btn"
               type="text"
@@ -2324,18 +2841,82 @@ function AdminPage() {
               onClick={() => setMobileMenuOpen(true)}
               aria-label="打开菜单"
             />
-            <div style={{ minWidth: 0 }}>
-              <Typography.Title
-                level={5}
-                style={{ margin: 0, lineHeight: 1.35 }}
-                ellipsis
-              >
+            <div className="admin-header-heading">
+              <Typography.Title level={5} ellipsis>
                 {TAB_META[activeTab].title}
               </Typography.Title>
+              {TAB_META[activeTab].description ? (
+                <small>{TAB_META[activeTab].description}</small>
+              ) : null}
             </div>
-          </Space>
-          <Space size={12}>
-            {activeTab === 'overview' && lastRefreshedAt && <span className="admin-freshness">更新于 {new Date(lastRefreshedAt).toLocaleTimeString('zh-CN', { hour12: false })}</span>}
+          </div>
+          <div className="admin-header-right">
+            {overview ? (
+              <div className="admin-health-strip" aria-label="核心服务状态">
+                <Tooltip title="查看 Redis 与全站运维诊断">
+                  <button
+                    type="button"
+                    className="admin-beacon-btn"
+                    onClick={() => handleTabChange('health')}
+                  >
+                    <StatusBeacon
+                      size="sm"
+                      tone={overview.redisEnabled ? 'healthy' : 'danger'}
+                      label="Redis"
+                    />
+                  </button>
+                </Tooltip>
+                <Tooltip title="查看 AI 模型池实时并发与冷却状态">
+                  <button
+                    type="button"
+                    className="admin-beacon-btn"
+                    onClick={() => handleTabChange('music')}
+                  >
+                    <StatusBeacon
+                      size="sm"
+                      tone={
+                        !overview.aiStatus?.enabled
+                          ? 'idle'
+                          : aiCoolingCount > 0
+                            ? 'danger'
+                            : 'healthy'
+                      }
+                      label="AI"
+                    />
+                  </button>
+                </Tooltip>
+                <Tooltip title="查看 Meting 与自定义音源上游监控">
+                  <button
+                    type="button"
+                    className="admin-beacon-btn"
+                    onClick={() => handleTabChange('music')}
+                  >
+                    <StatusBeacon
+                      size="sm"
+                      tone={unhealthyUpstreamCount > 0 || openCustomCircuitCount > 0 ? 'warning' : 'healthy'}
+                      label="音源"
+                    />
+                  </button>
+                </Tooltip>
+              </div>
+            ) : null}
+            <Tooltip title="快捷跳转与房间搜索 (Ctrl+K)">
+              <button
+                type="button"
+                className="admin-cmd-trigger"
+                onClick={() => setCommandOpen(true)}
+                aria-label="打开快捷命令面板"
+              >
+                <SearchOutlined />
+                <span className="admin-cmd-trigger__text">快速跳转</span>
+                <kbd className="admin-kbd">⌘K</kbd>
+              </button>
+            </Tooltip>
+            {lastRefreshedAt ? (
+              <span className="admin-freshness">
+                {new Date(lastRefreshedAt).toLocaleTimeString('zh-CN', { hour12: false })}
+              </span>
+            ) : null}
             <Button
               icon={<SyncOutlined spin={refreshing} />}
               onClick={() => void refresh({ force: true })}
@@ -2344,14 +2925,12 @@ function AdminPage() {
             >
               刷新
             </Button>
-          </Space>
+          </div>
         </Header>
 
         <Content
           className={activeTab === 'settings' ? 'admin-content admin-content--settings' : 'admin-content'}
           style={{
-            padding: activeTab === 'settings' ? '20px 24px 0' : '20px 24px 32px',
-            background: '#f5f7fa',
             overflow: 'auto',
             flex: 1,
             minHeight: 0,
@@ -2360,27 +2939,42 @@ function AdminPage() {
               : null),
           }}
         >
-          {refreshError && <Alert className="admin-refresh-error" type="warning" showIcon title={`数据刷新失败：${refreshError}`} description={lastRefreshedAt ? '当前保留上次成功加载的数据，可点击右上角刷新重试' : '尚未加载到数据，可点击右上角刷新重试'} />}
-          {TAB_META[activeTab].description ? (
-            <Typography.Paragraph
-              type="secondary"
-              style={{ marginTop: 0, marginBottom: 16, flexShrink: 0 }}
-            >
-              {TAB_META[activeTab].description}
-            </Typography.Paragraph>
-          ) : null}
-          <div
+          {refreshError && (
+            <Alert
+              className="admin-refresh-error"
+              type="warning"
+              showIcon
+              title={`数据刷新失败：${refreshError}`}
+              description={lastRefreshedAt ? '当前保留上次成功加载的数据，可点击右上角刷新重试' : '尚未加载到数据，可点击右上角刷新重试'}
+            />
+          )}
+          <AdminTabTransition
+            tabKey={activeTab}
             className={activeTab === 'settings' ? 'admin-settings-fill' : undefined}
-            style={
-              activeTab === 'settings'
-                ? { flex: '1 0 auto', display: 'flex', flexDirection: 'column' }
-                : undefined
-            }
           >
             {renderTabContent()}
-          </div>
+          </AdminTabTransition>
         </Content>
       </Layout>
+
+      <AdminCommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        rooms={rooms}
+        onSelectTab={(tab) => {
+          if (tab === 'rooms') setRiskReturnAccountId('');
+          handleTabChange(tab);
+        }}
+        onQuickJump={handleQuickJump}
+        onJumpRoom={(roomId) => {
+          setRiskReturnAccountId('');
+          setRoomsKeyword(roomId);
+          setRoomsStatusFilter([]);
+          setRoomsPage(1);
+          handleTabChange('rooms');
+        }}
+        onRefresh={() => void refresh({ force: true })}
+      />
 
       <Modal
         open={Boolean(reportDetail) || reportDetailLoading}
@@ -2597,100 +3191,6 @@ function AdminPage() {
         </Space>
       </Modal>
 
-      <style>{`
-        .admin-room-row-pending > td {
-          background: #fff !important;
-        }
-        .admin-room-row-pending > td:first-child {
-          box-shadow: inset 3px 0 0 #faad14;
-        }
-        .admin-room-row-pending:hover > td {
-          background: #fafafa !important;
-        }
-        .admin-room-status .ant-badge-status-text {
-          font-size: 13px;
-          color: rgba(0, 0, 0, 0.88);
-        }
-        .admin-room-status__attrs {
-          margin-top: 2px;
-          padding-left: 14px;
-          font-size: 12px;
-          color: rgba(0, 0, 0, 0.45);
-          letter-spacing: 0.01em;
-        }
-        .admin-room-review {
-          display: flex;
-          align-items: flex-start;
-          justify-content: space-between;
-          gap: 16px;
-          padding: 12px 14px;
-          border: 1px solid #f0f0f0;
-          border-left: 3px solid #faad14;
-          border-radius: 6px;
-          background: #fafafa;
-        }
-        .admin-room-review__main {
-          min-width: 0;
-          flex: 1;
-        }
-        .admin-room-review__title .ant-badge-status-text {
-          font-size: 13px;
-          font-weight: 500;
-          color: rgba(0, 0, 0, 0.88);
-        }
-        .admin-room-expand {
-          padding: 4px 8px 8px 28px;
-        }
-        .admin-room-expand .ant-table {
-          background: transparent;
-        }
-        .admin-room-expand .ant-table-thead > tr > th {
-          background: rgba(0, 0, 0, 0.02);
-          font-size: 12px;
-        }
-        .admin-page-header.ant-layout-header {
-          height: 56px !important;
-          line-height: 56px !important;
-        }
-        .admin-page-header .ant-typography {
-          line-height: 1.35 !important;
-        }
-        .admin-metric-card:hover {
-          transform: translateY(-2px);
-          box-shadow: 0 8px 28px rgba(15, 23, 42, 0.08) !important;
-        }
-        .admin-content--settings .admin-settings-fill {
-          flex: 1 0 auto;
-          display: flex;
-          flex-direction: column;
-        }
-        .admin-content--settings .admin-settings-card.ant-card {
-          flex: 1 0 auto;
-          display: flex;
-          flex-direction: column;
-        }
-        .admin-content--settings .admin-settings-card .ant-card-body {
-          flex: 1 0 auto;
-          display: flex;
-          flex-direction: column;
-        }
-        /* 表格 / 嵌套 Spin 水平垂直居中 */
-        .admin-content .ant-spin-nested-loading > div > .ant-spin {
-          max-height: none;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        }
-        .admin-content .ant-spin-nested-loading .ant-spin-container::after {
-          background: rgba(255, 255, 255, 0.55);
-        }
-        @media (min-width: 768px) {
-          .admin-mobile-menu-btn { display: none !important; }
-        }
-        @media (max-width: 767px) {
-          .admin-desktop-sider { display: none !important; }
-        }
-      `}</style>
     </Layout>
   );
 }

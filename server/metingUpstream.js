@@ -8,6 +8,7 @@ import { filterSongPayloadByArtist } from './songArtistFilter.js';
 import { incrementMetric } from './logger.js';
 import { createMetingAssertion } from './metingAssertion.js';
 import { isMetingBusinessFailure, normalizeMetingFailure } from './metingError.js';
+import { recordRuntimeEvent } from './adminRuntimeLog.js';
 
 // METING_API_URL 支持英文逗号分隔多个上游；METING_API_AUTH 同样支持逗号分隔：
 // 与 URL 一一对应；只填一个则应用到所有上游。
@@ -128,6 +129,13 @@ function pushRecentError(upstream, message, query = {}) {
   }
   upstream.lastError = entry.message;
   upstream.lastErrorAt = entry.at;
+  recordRuntimeEvent({
+    level: 'warn',
+    scope: 'meting',
+    code: entry.type ? `METING_${entry.type.toUpperCase()}` : 'METING_ERR',
+    message: `Meting 上游 ${upstream.hostname || 'unknown'} 异常：${entry.message}`,
+    detail: [entry.server, entry.type, entry.roomId ? `房间 ${entry.roomId}` : ''].filter(Boolean).join(' · '),
+  });
 }
 
 function syncUpstreams() {

@@ -1571,7 +1571,26 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
     }
   }
 
-  return { humanChallengeStatus, completeHumanChallenge, forceHumanChallenge, setHumanChallengeBypass, getPolicy, setPolicy, sessionStatus, assertAllowed, recordLogin, consume, consumeMediaContinuation, recordAiCall, recordMusicResponse, recordOutcome, recordRoomVisit, recordNickname, recordAuthFailure, list, detail, setDecision, resetRisk, events, clearHistory };
+  async function getSummary() {
+    try {
+      const [totalAccounts, watchCount, blockedCount, highRiskCount] = await run(client => Promise.all([
+        client.zCard(`${prefix}accounts`),
+        client.zCard(`${prefix}status:watch`),
+        client.zCard(`${prefix}status:blocked`),
+        client.zCount(`${prefix}main-scores`, 60, '+inf'),
+      ]));
+      return {
+        totalAccounts: Number(totalAccounts) || 0,
+        watchCount: Number(watchCount) || 0,
+        blockedCount: Number(blockedCount) || 0,
+        highRiskCount: Number(highRiskCount) || 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  return { humanChallengeStatus, completeHumanChallenge, forceHumanChallenge, setHumanChallengeBypass, getPolicy, setPolicy, sessionStatus, assertAllowed, recordLogin, consume, consumeMediaContinuation, recordAiCall, recordMusicResponse, recordOutcome, recordRoomVisit, recordNickname, recordAuthFailure, list, detail, setDecision, resetRisk, events, clearHistory, getSummary };
 }
 
 export const riskControl = createRiskControl();

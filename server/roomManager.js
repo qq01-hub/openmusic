@@ -69,6 +69,7 @@ import {
   getPermanentApplication,
   listPermanentApplications,
   peekPermanentApplication,
+  pruneOrphanPermanentApplications,
   reviewPermanentApplication,
   toPublicPermanentApplication,
 } from "./permanentApplication.js";
@@ -1246,6 +1247,10 @@ export async function initRooms() {
 
   if (stored.length > 0) {
     console.log(`已从 Redis 恢复 ${stored.length} 个房间（保留 ${preservedCount} 个空闲房间不因重启解散）`);
+  }
+  const prunedApps = await pruneOrphanPermanentApplications(rooms.keys()).catch(() => ({ prunedCount: 0 }));
+  if (prunedApps.prunedCount > 0) {
+    console.log(`已自动清理 ${prunedApps.prunedCount} 条已销毁房间的历史孤儿常驻申请`);
   }
 
   // 每分钟兜底清扫超时空房（含「播放中但无人」的僵尸房）

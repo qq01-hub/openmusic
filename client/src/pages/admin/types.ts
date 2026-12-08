@@ -87,6 +87,9 @@ export interface AdminAuditEntry {
   displayMode?: string;
   quotaMb?: number | null;
   usageMb?: number | null;
+  prunedCount?: number;
+  clearedCount?: number;
+  cleared?: number;
 }
 
 export interface SiteAnnouncementConfig {
@@ -369,6 +372,125 @@ export interface ErrorReportDetail extends ErrorReportSummary {
   meta: Record<string, string | number | boolean | null>;
 }
 
+export interface AdminAiPoolRuntimeItem {
+  id: string;
+  name: string;
+  providerName?: string;
+  model: string;
+  type: 'text' | 'vision';
+  enabled: boolean;
+  enableThinking: boolean;
+  thinkingEffort: string;
+  protocol: string;
+  healthy: boolean;
+  cooldownRemainingSec: number;
+  consecutiveFailures: number;
+  lastError: string;
+  activeRequests: number;
+}
+
+export interface AdminAiStatusSummary {
+  enabled: boolean;
+  configured: boolean;
+  botName: string;
+  activeRequests: number;
+  queuedRequests: number;
+  concurrencyLimit: number;
+  totalPools: number;
+  enabledPools: number;
+  healthyPools: number;
+  coolingPools: number;
+  pools: AdminAiPoolRuntimeItem[];
+}
+
+export interface AdminRedisHealthSummary {
+  enabled: boolean;
+  usedMemoryMb: number;
+  maxMemoryMb: number;
+  dbSize: number;
+  usagePercent: number | null;
+}
+
+export interface AdminRiskSummary {
+  totalAccounts: number;
+  watchCount: number;
+  blockedCount: number;
+  highRiskCount: number;
+}
+
+export interface AdminRuntimeEvent {
+  id: string;
+  at: number;
+  level: 'error' | 'warn' | 'info';
+  scope: string;
+  code: string;
+  message: string;
+  detail: string;
+}
+
+export interface AdminRuntimeEventStats {
+  total: number;
+  errorCount: number;
+  warnCount: number;
+  lastEventAt: number;
+}
+
+export interface AdminDiagnosticCheck {
+  id: string;
+  label: string;
+  status: 'ok' | 'warn' | 'error';
+  summary: string;
+  action?: string;
+}
+
+export interface AdminDiagnosticsResponse {
+  checkedAt: number;
+  healthScore: number;
+  healthLevel: 'healthy' | 'warning' | 'danger';
+  checks: AdminDiagnosticCheck[];
+  process: {
+    nodeVersion: string;
+    platform: string;
+    pid: number;
+    uptimeSec: number;
+    rssMb: number;
+    heapUsedMb: number;
+    heapTotalMb: number;
+    externalMb: number;
+    eventLoopLagMs: number;
+  };
+  redis: {
+    enabled: boolean;
+    info?: AdminRedisHealthSummary;
+    writeQueue: {
+      pendingRooms: number;
+      activeRooms: number;
+      retryingRooms?: number;
+      serializedRoomOperations: number;
+    };
+  };
+  permanentApplications: {
+    total: number;
+    activePending: number;
+    orphanCount: number;
+    orphanRoomIds: string[];
+  };
+  aiStatus: AdminAiStatusSummary;
+  metingSummary: {
+    total: number;
+    enabled: number;
+    healthy: number;
+    unhealthy: number;
+  };
+  customMusicApiSummary: {
+    configured: boolean;
+    totalRoutes: number;
+    openCircuits: number;
+  };
+  runtimeEventStats: AdminRuntimeEventStats;
+  runtimeEvents: AdminRuntimeEvent[];
+}
+
 export interface AdminOverview {
   roomCount: number;
   onlineUsers: number;
@@ -377,7 +499,19 @@ export interface AdminOverview {
   uptimeSec: number;
   memoryRssMb: number;
   redisEnabled: boolean;
+  redisInfo?: AdminRedisHealthSummary;
+  redisWriteQueue?: {
+    pendingRooms: number;
+    activeRooms: number;
+    retryingRooms?: number;
+    serializedRoomOperations: number;
+  };
+  aiStatus?: AdminAiStatusSummary;
+  riskSummary?: AdminRiskSummary | null;
+  deployTag?: string;
   metingUpstreams: MetingUpstreamStatus[];
+  customMusicApis?: CustomMusicApiStatus;
+  runtimeEventStats?: AdminRuntimeEventStats;
   entryPath?: string;
   adminUsername?: string;
   credentialsPersisted?: boolean;
@@ -415,4 +549,17 @@ export interface AdminRoom {
   } | null;
 }
 
-export type AdminTabId = 'overview' | 'rooms' | 'bans' | 'risk' | 'reports' | 'notify' | 'donations' | 'settings' | 'audit';
+export type AdminTabId =
+  | 'overview'
+  | 'music'
+  | 'rooms'
+  | 'health'
+  | 'security'
+  | 'reports'
+  | 'audit'
+  | 'operations'
+  | 'settings';
+
+export type AdminSecuritySubTab = 'risk' | 'bans';
+export type AdminOperationsSubTab = 'announcement' | 'broadcast' | 'donations';
+export type AdminSettingsSubTab = 'security' | 'music' | 'identity' | 'ai' | 'integration' | 'room' | 'upgrade';
