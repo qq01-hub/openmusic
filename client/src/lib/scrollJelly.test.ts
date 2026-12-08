@@ -110,6 +110,24 @@ test('滚动速度监测区分单格滚轮、正常下滑与高速甩屏并在�
   assert.equal(isFlingActive(state, 1048), false);
 });
 
+test('长距离连续快速下滑及慢帧间隔下甩屏熔断保持连续不闪烁失效', () => {
+  let state = createScrollMotionState(0, 1000);
+  // 连续快速下滑进入甩屏保护
+  state = updateScrollMotionState(state, 80, 1025);
+  state = updateScrollMotionState(state, 160, 1050);
+  assert.equal(isFlingActive(state, 1050), true);
+
+  // 即使后续出现 140ms 慢帧，只要仍在持续向下滚动，甩屏保护应顺延不中断
+  let y = 160;
+  let ts = 1050;
+  for (let i = 0; i < 6; i += 1) {
+    ts += 140;
+    y += 80;
+    state = updateScrollMotionState(state, y, ts);
+    assert.equal(isFlingActive(state, ts), true);
+  }
+});
+
 test('IntersectionObserver 底部入场判定仅命中视口下半区条目', () => {
   const root = { top: 100, bottom: 600, height: 500 };
   // 视口顶部进入（向上滚回）不触发

@@ -46,6 +46,8 @@ export interface Song {
   url?: string;
   /** 歌词文本或歌词 API 地址 */
   lrc?: string;
+  /** 是否来自用户网易云音乐云盘（仅服务端按该曲 type=url 定向取链） */
+  isCloud?: boolean;
 }
 
 export interface QueueItem extends Song {

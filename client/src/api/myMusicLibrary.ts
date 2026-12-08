@@ -52,6 +52,15 @@ export interface PersonalLibraryPlaylistTracks {
   total: number;
 }
 
+export interface PersonalLibraryCloudData {
+  platform: 'netease';
+  songs: SearchResult[];
+  total: number;
+  size: number;
+  maxSize: number;
+  hasMore: boolean;
+}
+
 export class MyLibraryApiError extends Error {
   code?: string;
   status: number;
@@ -76,9 +85,13 @@ async function parseJsonOrThrow<T>(response: Response, fallbackMessage: string):
   return payload as T;
 }
 
-export async function fetchMyLibraryAccounts(roomId?: string): Promise<RoomMusicAccounts> {
+export async function fetchMyLibraryAccounts(
+  roomId?: string,
+  options?: { includeInvalid?: boolean },
+): Promise<RoomMusicAccounts> {
   const params = new URLSearchParams();
   if (roomId) params.set('roomId', roomId);
+  if (options?.includeInvalid) params.set('includeInvalid', '1');
   const query = params.toString();
   const response = await fetchWithTimeout(
     `/api/music/my-library/accounts${query ? `?${query}` : ''}`,
@@ -125,6 +138,25 @@ export async function fetchMyLibraryPlaylistTracks(
   const payload = await parseJsonOrThrow<{ data?: PersonalLibraryPlaylistTracks }>(response, '歌单曲目加载失败');
   if (!payload.data) {
     throw new MyLibraryApiError('歌单曲目响应为空', 502, 'EMPTY_RESPONSE');
+  }
+  return payload.data;
+}
+
+export async function fetchMyLibraryCloud(
+  roomId?: string,
+  signal?: AbortSignal,
+): Promise<PersonalLibraryCloudData> {
+  const params = new URLSearchParams();
+  if (roomId) params.set('roomId', roomId);
+  const query = params.toString();
+  const response = await fetchWithTimeout(
+    `/api/music/my-library/cloud${query ? `?${query}` : ''}`,
+    { cache: 'no-store', signal },
+    35_000,
+  );
+  const payload = await parseJsonOrThrow<{ data?: PersonalLibraryCloudData }>(response, '网易云云盘加载失败');
+  if (!payload.data) {
+    throw new MyLibraryApiError('网易云云盘响应为空', 502, 'EMPTY_RESPONSE');
   }
   return payload.data;
 }

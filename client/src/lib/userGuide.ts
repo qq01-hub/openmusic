@@ -118,7 +118,7 @@ export const GUIDE_STEPS: GuideStep[] = [
     id: 'room-search',
     scope: 'room',
     title: '搜索点歌',
-    body: '快速点歌：搜歌或贴链接，点「+」点歌\n歌单点歌：支持个人歌单、收藏与导入歌单',
+    body: '快速点歌：搜歌或贴链接，点「+」点歌\n歌单点歌：支持个人歌单、云盘、收藏与导入歌单',
     side: 'bottom',
   },
   {

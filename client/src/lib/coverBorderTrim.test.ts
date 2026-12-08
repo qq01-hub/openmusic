@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import {
   canUseAnonymousCorsForCover,
   detectWhiteCoverBorders,
+  isListScrollActive,
+  markListScrollActive,
   normalizeCoverTrimCacheKey,
 } from './coverBorderTrim';
 
@@ -97,4 +99,11 @@ test('CORS 白名单仅放行同源及已知支持 ACAO 的网易云/酷狗域�
     normalizeCoverTrimCacheKey('/api/media-proxy?url=https%3A%2F%2Fa.jpg&sig=111&ts=222&nonce=333'),
     normalizeCoverTrimCacheKey('/api/media-proxy?url=https%3A%2F%2Fa.jpg&sig=999&ts=888&nonce=777'),
   );
+});
+
+test('滚动繁忙窗口标记在有效期内返回 true，过期后恢复 false', () => {
+  const baseNow = performance.now();
+  markListScrollActive(200);
+  assert.equal(isListScrollActive(baseNow + 50), true);
+  assert.equal(isListScrollActive(baseNow + 500), false);
 });

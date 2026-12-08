@@ -226,7 +226,11 @@ export function createAccountMusicService({
     if (config.sharedMembershipEnabled === false) throw fail('SHARED_MEMBERSHIP_DISABLED', '共享会员功能当前已关闭', 403);
     if (!current.metadata.hasVip) throw fail('MUSIC_VIP_REQUIRED', '只有会员账号可以共享');
     const result = await share({ accountId: id, platform: plat, cookie: current.cookie, metadata: current.metadata });
-    if (!result?.ok) throw fail(result?.code || 'MUSIC_SHARE_FAILED', result?.error || '共享会员失败', result?.status || 502);
+    if (!result?.ok) {
+      const error = fail(result?.code || 'MUSIC_SHARE_FAILED', result?.error || '共享会员失败', result?.status || 502);
+      if (result?.alreadyShared) error.alreadyShared = true;
+      throw error;
+    }
     const metadata = normalizeMetadata({ ...(result.data || {}), ...current.metadata, shared: true, revokeToken: result.revokeToken || result.data?.revokeToken }, plat) || { ...current.metadata, shared: true, revokeToken: result.revokeToken || '' };
     const store = requireStore(getStore);
     await writeRecord(store, id, plat, { metadata: { ...metadata, shared: true, updatedAt: Date.now() }, cookie: encryptSensitiveValue(current.cookie, `account-music:${id}:${plat}`) });

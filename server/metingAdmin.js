@@ -470,6 +470,57 @@ async function deleteRoomRecordsFromList(cookies, roomId, platform, preferredBas
 }
 
 /**
+ * 校验并标准化个人音源账号凭证（用于普通成员个人歌单、云盘与收藏同步，不修改任何房间状态）。
+ */
+export async function preparePersonalMusicAccount({
+  accountId,
+  platform,
+  cookie,
+  kugouPlatform = '',
+  providerName = '',
+}, {
+  validate = validateMusicCookie,
+} = {}) {
+  if (!isMusicAccountPlatform(platform)) {
+    return { ok: false, error: '不支持的音源平台' };
+  }
+  const plat = platform;
+  const validation = await validate(plat, cookie, { kugouPlatform });
+  if (!validation.ok) return validation;
+  if (!validation.data.valid) {
+    return { ok: false, error: validation.data.error || '账号验证失败' };
+  }
+  const hasVip = validation.data.hasVip;
+  const userInfo = validation.data.userInfo;
+  const resolvedKugouPlatform = plat === 'kugou'
+    ? resolveKugouPlatform(null, userInfo, cookie, validation.data.kugouPlatform || kugouPlatform)
+    : '';
+  const normalizedCookie = ensureKugouCookiePlatform(plat, cookie, resolvedKugouPlatform);
+  const cleanAccountId = String(accountId || '').trim() || 'personal';
+  return {
+    ok: true,
+    cookie: normalizedCookie,
+    data: toPublicMusicAccount(
+      {
+        id: `personal-${cleanAccountId}-${plat}`,
+        platform: plat,
+        shared: false,
+        providerName: String(providerName || '').trim().slice(0, 64),
+        userInfo,
+        isValid: true,
+        updatedAt: Date.now(),
+      },
+      {
+        hasVip,
+        hasSvip: validation.data.hasSvip,
+        cookie: normalizedCookie,
+        kugouPlatform: resolvedKugouPlatform,
+      },
+    ),
+  };
+}
+
+/**
  * 扫码成功后绑定：
  * - VIP 共享 → 先校验 Meting 共享池（拦截同号重复与首页/房间互斥），通过后替换本房旧记录并写入 Meting
  * - VIP 不共享 → 仅存 OpenMusic 房间私有凭证，并清理该房旧共享记录
@@ -1489,6 +1540,53 @@ export async function fetchMetingUserPlaylistTracks(platform, cookie, playlistId
     .map((item) => normalizePersonalLibrarySong(item, platform))
     .filter(Boolean);
   return { ok: true, data: songs };
+}
+
+export async function fetchMetingUserCloud(cookie, { signal } = {}, { requestAdmin = metingAdminFetch } = {}) {
+  const credential = String(cookie || '').trim();
+  if (!credential) {
+    return { ok: false, status: 400, code: 'MUSIC_COOKIE_REQUIRED', error: '未绑定网易云音乐账号' };
+  }
+  const params = new URLSearchParams({ server: 'netease', type: 'user_cloud' });
+  const result = await requestAdmin(`/admin/openmusic?${params.toString()}`, {
+    method: 'GET',
+    timeoutMs: 30_000,
+    signal,
+    extraHeaders: { 'X-OpenMusic-Cookie': credential },
+  });
+  if (!result.ok) return classifyPersonalLibraryFailure(result, { allowUnsupported400: true });
+  const payload = result.data && typeof result.data === 'object' ? result.data : {};
+  const rawList = Array.isArray(payload.songs)
+    ? payload.songs
+    : (Array.isArray(payload.data) ? payload.data : (Array.isArray(result.data) ? result.data : []));
+  const songs = rawList
+    .slice(0, MAX_PERSONAL_LIBRARY_SONGS)
+    .map((item) => {
+      const normalized = normalizePersonalLibrarySong(item, 'netease');
+      if (!normalized) return null;
+      const fileSize = Number(item?.fileSize || 0);
+      const bitrate = Number(item?.bitrate || 0);
+      return {
+        ...normalized,
+        isCloud: true,
+        ...(Number.isFinite(fileSize) && fileSize > 0 ? { fileSize } : {}),
+        ...(Number.isFinite(bitrate) && bitrate > 0 ? { bitrate } : {}),
+      };
+    })
+    .filter(Boolean);
+  const total = Math.max(Number(payload.total ?? payload.count ?? songs.length) || 0, songs.length);
+  const size = Math.max(0, Number(payload.size || 0) || 0);
+  const maxSize = Math.max(0, Number(payload.maxSize || 0) || 0);
+  return {
+    ok: true,
+    data: {
+      songs,
+      total,
+      size,
+      maxSize,
+      hasMore: Boolean(payload.hasMore) || songs.length < total,
+    },
+  };
 }
 
 export async function syncMetingUserFavorite({

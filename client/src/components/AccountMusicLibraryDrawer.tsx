@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import {
   AlertCircle,
   ChevronLeft,
+  Cloud,
   Heart,
   Library,
   ListPlus,
@@ -18,9 +19,11 @@ import {
 import type { RoomMusicAccounts, SearchResult, Song } from '../types';
 import { songKey } from '../api/music';
 import {
+  fetchMyLibraryCloud,
   fetchMyLibraryOverview,
   fetchMyLibraryPlaylistTracks,
   MyLibraryApiError,
+  type PersonalLibraryCloudData,
   type PersonalLibraryOverview,
   type PersonalLibraryPlaylist,
   type PersonalPlaylistFilter,
@@ -45,6 +48,30 @@ import Tooltip from './Tooltip';
 const PLATFORMS: readonly MusicAccountPlatform[] = ['netease', 'tencent', 'kugou', 'qishui'];
 const TRACK_PAGE_SIZE_OPTIONS = [20, 30, 50] as const;
 type TrackPageSize = (typeof TRACK_PAGE_SIZE_OPTIONS)[number];
+const NETEASE_CLOUD_PLAYLIST_ID = '__netease_cloud__';
+
+function createNeteaseCloudPlaylist(meta?: { total?: number }): PersonalLibraryPlaylist {
+  return {
+    id: NETEASE_CLOUD_PLAYLIST_ID,
+    source: 'netease',
+    title: '我的音乐云盘',
+    author: '',
+    pic: '',
+    trackCount: meta?.total || 0,
+    category: 'created',
+    isLiked: false,
+    isPrivate: true,
+  };
+}
+
+function formatCloudBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const gb = bytes / (1024 * 1024 * 1024);
+  if (gb >= 1) return `${gb >= 100 ? Math.round(gb) : gb.toFixed(1)} GB`;
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
 
 const PLATFORM_META: Record<MusicAccountPlatform, { label: string; dotClass: string }> = {
   netease: { label: '网易云', dotClass: 'bg-rose-400' },
@@ -64,7 +91,7 @@ interface Props {
   open: boolean;
   immersive?: boolean;
   roomId?: string;
-  isOwner: boolean;
+  isOwner?: boolean;
   accounts: RoomMusicAccounts;
   enabledPlatforms?: MusicAccountPlatform[];
   initialPlatform?: MusicAccountPlatform | null;
@@ -148,7 +175,6 @@ export default function AccountMusicLibraryDrawer({
   open,
   immersive = false,
   roomId,
-  isOwner,
   accounts,
   enabledPlatforms,
   initialPlatform = null,
@@ -193,6 +219,7 @@ export default function AccountMusicLibraryDrawer({
   const [overviewErrorCode, setOverviewErrorCode] = useState('');
 
   const [selectedPlaylist, setSelectedPlaylist] = useState<PersonalLibraryPlaylist | null>(null);
+  const [cloudMeta, setCloudMeta] = useState<Pick<PersonalLibraryCloudData, 'total' | 'size' | 'maxSize' | 'hasMore'> | null>(null);
   const [tracks, setTracks] = useState<SearchResult[]>([]);
   const [tracksLoading, setTracksLoading] = useState(false);
   const [tracksError, setTracksError] = useState('');
@@ -204,6 +231,7 @@ export default function AccountMusicLibraryDrawer({
 
   const overviewCacheRef = useRef(new Map<string, PersonalLibraryOverview>());
   const tracksCacheRef = useRef(new Map<string, SearchResult[]>());
+  const cloudCacheRef = useRef<PersonalLibraryCloudData | null>(null);
   const overviewAbortRef = useRef<AbortController | null>(null);
   const tracksAbortRef = useRef<AbortController | null>(null);
   const overviewScrollRef = useRef<HTMLDivElement | null>(null);
@@ -228,6 +256,8 @@ export default function AccountMusicLibraryDrawer({
   useEffect(() => {
     overviewCacheRef.current.clear();
     tracksCacheRef.current.clear();
+    cloudCacheRef.current = null;
+    setCloudMeta(null);
   }, [accountSignature]);
 
   // 仅在抽屉打开瞬间应用 initialPlatform；后续用户手动切换平台不被强制弹回
@@ -372,8 +402,21 @@ export default function AccountMusicLibraryDrawer({
     setTrackPage(1);
     setTracksError('');
     setTracksErrorCode('');
+    const isNeteaseCloud = playlist.source === 'netease' && playlist.id === NETEASE_CLOUD_PLAYLIST_ID;
     const cacheKey = `${playlist.source}:${playlist.id}`;
     if (!force) {
+      if (isNeteaseCloud && cloudCacheRef.current) {
+        const cachedCloud = cloudCacheRef.current;
+        setCloudMeta({
+          total: cachedCloud.total,
+          size: cachedCloud.size,
+          maxSize: cachedCloud.maxSize,
+          hasMore: cachedCloud.hasMore,
+        });
+        setTracks(cachedCloud.songs);
+        setTracksLoading(false);
+        return;
+      }
       const cached = tracksCacheRef.current.get(cacheKey);
       if (cached) {
         setTracks(cached);
@@ -386,15 +429,29 @@ export default function AccountMusicLibraryDrawer({
     setTracks([]);
     setTracksLoading(true);
     try {
-      const result = await fetchMyLibraryPlaylistTracks(playlist.source, playlist.id, roomId, controller.signal);
-      if (controller.signal.aborted) return;
-      tracksCacheRef.current.set(cacheKey, result.songs);
-      setTracks(result.songs);
+      if (isNeteaseCloud) {
+        const result = await fetchMyLibraryCloud(roomId, controller.signal);
+        if (controller.signal.aborted) return;
+        cloudCacheRef.current = result;
+        setCloudMeta({
+          total: result.total,
+          size: result.size,
+          maxSize: result.maxSize,
+          hasMore: result.hasMore,
+        });
+        setSelectedPlaylist(createNeteaseCloudPlaylist({ total: result.total }));
+        setTracks(result.songs);
+      } else {
+        const result = await fetchMyLibraryPlaylistTracks(playlist.source, playlist.id, roomId, controller.signal);
+        if (controller.signal.aborted) return;
+        tracksCacheRef.current.set(cacheKey, result.songs);
+        setTracks(result.songs);
+      }
     } catch (cause) {
       if (controller.signal.aborted) return;
       const err = cause instanceof MyLibraryApiError ? cause : null;
       setTracks([]);
-      setTracksError(cause instanceof Error ? cause.message : '歌单曲目加载失败');
+      setTracksError(cause instanceof Error ? cause.message : (isNeteaseCloud ? '网易云云盘加载失败' : '歌单曲目加载失败'));
       setTracksErrorCode(err?.code || '');
       if (err?.code === 'MUSIC_ACCOUNT_INVALID') {
         onAccountsInvalidatedRef.current?.();
@@ -521,6 +578,14 @@ export default function AccountMusicLibraryDrawer({
   const activeKugouEdition = activePlatform === 'kugou' && (activeProfile?.kugouPlatform || activeAccount?.kugouPlatform)
     ? normalizeKugouEdition(activeProfile?.kugouPlatform || activeAccount?.kugouPlatform)
     : undefined;
+  const isSelectedCloud = Boolean(
+    selectedPlaylist
+    && selectedPlaylist.source === 'netease'
+    && selectedPlaylist.id === NETEASE_CLOUD_PLAYLIST_ID,
+  );
+  const showNeteaseCloudEntry = activePlatform === 'netease'
+    && !playlistKeyword.trim()
+    && (categoryFilter === 'all' || categoryFilter === 'created');
   const isBusy = selectedPlaylist ? tracksLoading : overviewLoading;
   const activeError = selectedPlaylist ? tracksError : overviewError;
   const activeErrorCode = selectedPlaylist ? tracksErrorCode : overviewErrorCode;
@@ -574,7 +639,13 @@ export default function AccountMusicLibraryDrawer({
                     我喜欢
                   </span>
                 )}
-                {selectedPlaylist?.isPrivate && (
+                {isSelectedCloud && (
+                  <span className="inline-flex flex-shrink-0 items-center gap-0.5 rounded-full bg-sky-400/20 px-1.5 py-0.5 text-[10px] text-sky-200">
+                    <Cloud className="h-2.5 w-2.5" />
+                    云盘
+                  </span>
+                )}
+                {selectedPlaylist?.isPrivate && !isSelectedCloud && (
                   <span className="inline-flex flex-shrink-0 items-center gap-0.5 rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] text-white/70">
                     <Lock className="h-2.5 w-2.5" />
                     私密
@@ -585,7 +656,9 @@ export default function AccountMusicLibraryDrawer({
                 <p className="mt-0.5 truncate text-[11px] text-netease-muted">
                   {PLATFORM_META[selectedPlaylist.source].label}
                   {tracks.length > 0 ? ` · ${tracks.length} 首` : selectedPlaylist.trackCount > 0 ? ` · ${selectedPlaylist.trackCount} 首` : ''}
-                  {selectedPlaylist.author ? ` · ${selectedPlaylist.author}` : ''}
+                  {isSelectedCloud && cloudMeta && cloudMeta.maxSize > 0
+                    ? ` · 已用 ${formatCloudBytes(cloudMeta.size)} / ${formatCloudBytes(cloudMeta.maxSize)}`
+                    : selectedPlaylist.author ? ` · ${selectedPlaylist.author}` : ''}
                 </p>
               )}
             </div>
@@ -640,7 +713,7 @@ export default function AccountMusicLibraryDrawer({
             <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-netease-muted">
               扫码绑定网易云、QQ 音乐、酷狗或汽水账号后，可直接在这里浏览你的「我喜欢」、自建与收藏歌单并一键点歌。
             </p>
-            {isOwner && onOpenBindSettings ? (
+            {onOpenBindSettings ? (
               <button
                 type="button"
                 onClick={() => {
@@ -654,7 +727,7 @@ export default function AccountMusicLibraryDrawer({
               </button>
             ) : (
               <p className="mt-4 text-[11px] text-white/45">
-                可在首页账号菜单或自己创建的房间设置中绑定音乐平台账号
+                可在房间设置「账号」分页中绑定音乐平台账号
               </p>
             )}
           </div>
@@ -691,7 +764,7 @@ export default function AccountMusicLibraryDrawer({
                   );
                 })}
               </div>
-              {isOwner && onOpenBindSettings && (
+              {onOpenBindSettings && (
                 <button
                   type="button"
                   onClick={() => {
@@ -848,7 +921,7 @@ export default function AccountMusicLibraryDrawer({
                   <p className="mt-2.5 text-sm font-medium text-amber-100">{activeError}</p>
                   <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                     {activeErrorCode === 'MUSIC_ACCOUNT_INVALID' ? (
-                      isOwner && onOpenBindSettings ? (
+                      onOpenBindSettings ? (
                         <button
                           type="button"
                           onClick={() => {
@@ -860,7 +933,7 @@ export default function AccountMusicLibraryDrawer({
                           重新扫码绑定
                         </button>
                       ) : (
-                        <span className="text-xs text-white/55">请前往首页账号菜单重新绑定该平台后刷新</span>
+                        <span className="text-xs text-white/55">请前往房间设置重新绑定该平台后刷新</span>
                       )
                     ) : (
                       <button
@@ -878,36 +951,71 @@ export default function AccountMusicLibraryDrawer({
               {/* 歌单列表内容 */}
               {!overviewLoading && !activeError && (
                 <>
-                  {/* 「我喜欢」置顶卡片 */}
-                  {featuredLikedInView && (
-                    <button
-                      type="button"
-                      onClick={() => void openPlaylist(featuredLikedInView)}
-                      className="group relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-2xl border border-rose-300/25 bg-gradient-to-r from-rose-500/[0.16] via-pink-500/[0.08] to-white/[0.03] p-3 text-left transition-all hover:border-rose-300/45 hover:from-rose-500/[0.22]"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <PlaylistThumb pic={featuredLikedInView.pic} isLiked sizeClass="h-14 w-14 rounded-xl" />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <Heart className="h-3.5 w-3.5 flex-shrink-0 fill-rose-400 text-rose-400" />
-                            <span className="truncate text-sm font-semibold text-white">
-                              {featuredLikedInView.title}
-                            </span>
-                            {featuredLikedInView.isPrivate && (
-                              <Lock className="h-3 w-3 flex-shrink-0 text-white/45" />
-                            )}
+                  {/* 「我喜欢」与网易云「音乐云盘」置顶入口 */}
+                  {(featuredLikedInView || showNeteaseCloudEntry) && (
+                    <div className={featuredLikedInView && showNeteaseCloudEntry ? 'grid grid-cols-1 gap-2.5 sm:grid-cols-2' : 'space-y-2.5'}>
+                      {featuredLikedInView && (
+                        <button
+                          type="button"
+                          onClick={() => void openPlaylist(featuredLikedInView)}
+                          className="group relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-2xl border border-rose-300/25 bg-gradient-to-r from-rose-500/[0.16] via-pink-500/[0.08] to-white/[0.03] p-3 text-left transition-all hover:border-rose-300/45 hover:from-rose-500/[0.22]"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <PlaylistThumb pic={featuredLikedInView.pic} isLiked sizeClass="h-14 w-14 rounded-xl" />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <Heart className="h-3.5 w-3.5 flex-shrink-0 fill-rose-400 text-rose-400" />
+                                <span className="truncate text-sm font-semibold text-white">
+                                  {featuredLikedInView.title}
+                                </span>
+                                {featuredLikedInView.isPrivate && (
+                                  <Lock className="h-3 w-3 flex-shrink-0 text-white/45" />
+                                )}
+                              </div>
+                              <p className="mt-1 text-xs text-rose-100/72">
+                                {featuredLikedInView.trackCount > 0
+                                  ? `共 ${featuredLikedInView.trackCount} 首 · 点击进入直接点歌`
+                                  : '点击进入浏览喜欢的音乐并点歌'}
+                              </p>
+                            </div>
                           </div>
-                          <p className="mt-1 text-xs text-rose-100/72">
-                            {featuredLikedInView.trackCount > 0
-                              ? `共 ${featuredLikedInView.trackCount} 首 · 点击进入直接点歌`
-                              : '点击进入浏览喜欢的音乐并点歌'}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-rose-400/20 text-rose-100 transition-transform group-hover:scale-105 group-hover:bg-rose-400/35">
-                        <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
-                      </span>
-                    </button>
+                          <span className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-rose-400/20 text-rose-100 transition-transform group-hover:scale-105 group-hover:bg-rose-400/35">
+                            <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                          </span>
+                        </button>
+                      )}
+                      {showNeteaseCloudEntry && (
+                        <button
+                          type="button"
+                          onClick={() => void openPlaylist(createNeteaseCloudPlaylist({ total: cloudMeta?.total }))}
+                          className="group relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-2xl border border-sky-300/25 bg-gradient-to-r from-sky-500/[0.15] via-cyan-500/[0.07] to-white/[0.03] p-3 text-left transition-all hover:border-sky-300/45 hover:from-sky-500/[0.22]"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <div className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400/35 via-cyan-500/20 to-indigo-400/15 text-sky-200">
+                              <Cloud className="h-6 w-6" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-sm font-semibold text-white">
+                                  我的音乐云盘
+                                </span>
+                                <span className="flex-shrink-0 rounded-full bg-sky-400/20 px-1.5 py-0.5 text-[10px] text-sky-200">
+                                  云盘
+                                </span>
+                              </div>
+                              <p className="mt-1 truncate text-xs text-sky-100/72">
+                                {cloudMeta
+                                  ? `共 ${cloudMeta.total} 首 · 点歌全房共享播放`
+                                  : '点播网易云个人云盘曲目，全房共享听'}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-sky-400/20 text-sky-100 transition-transform group-hover:scale-105 group-hover:bg-sky-400/35">
+                            <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   )}
 
                   {/* 自建 / 收藏歌单网格 */}
@@ -949,7 +1057,7 @@ export default function AccountMusicLibraryDrawer({
                         </button>
                       ))}
                     </div>
-                  ) : !featuredLikedInView ? (
+                  ) : !featuredLikedInView && !showNeteaseCloudEntry ? (
                     <div className="flex flex-col items-center justify-center py-12 text-center text-xs text-netease-muted">
                       <Sparkles className="mb-2 h-6 w-6 opacity-40" />
                       <p>{playlistKeyword ? '没有匹配的歌单' : '当前分类暂无歌单'}</p>
@@ -1020,7 +1128,7 @@ export default function AccountMusicLibraryDrawer({
                   <p className="mt-2.5 text-sm font-medium text-amber-100">{tracksError}</p>
                   <div className="mt-4 flex items-center gap-2">
                     {tracksErrorCode === 'MUSIC_ACCOUNT_INVALID' ? (
-                      isOwner && onOpenBindSettings ? (
+                      onOpenBindSettings ? (
                         <button
                           type="button"
                           onClick={() => {
@@ -1032,7 +1140,7 @@ export default function AccountMusicLibraryDrawer({
                           重新扫码绑定
                         </button>
                       ) : (
-                        <span className="text-xs text-white/55">请前往首页账号菜单重新绑定该平台后刷新</span>
+                        <span className="text-xs text-white/55">请前往房间设置重新绑定该平台后刷新</span>
                       )
                     ) : (
                       <button
@@ -1047,8 +1155,14 @@ export default function AccountMusicLibraryDrawer({
                 </div>
               ) : filteredTracks.length === 0 ? (
                 <div className="py-16 text-center text-sm text-netease-muted">
-                  <Music2 className="mx-auto mb-2 h-8 w-8 opacity-40" />
-                  {tracks.length === 0 ? '这个歌单暂时没有可读取的歌曲' : '没有匹配的歌曲'}
+                  {isSelectedCloud ? (
+                    <Cloud className="mx-auto mb-2 h-8 w-8 opacity-40" />
+                  ) : (
+                    <Music2 className="mx-auto mb-2 h-8 w-8 opacity-40" />
+                  )}
+                  {tracks.length === 0
+                    ? (isSelectedCloud ? '你的网易云音乐云盘暂无歌曲' : '这个歌单暂时没有可读取的歌曲')
+                    : '没有匹配的歌曲'}
                 </div>
               ) : (
                 <div className="space-y-1.5">

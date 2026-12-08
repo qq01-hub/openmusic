@@ -46,6 +46,7 @@ export default function BorderGlow({
 }: BorderGlowProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number | null>(null);
+  const rectRef = useRef<DOMRect | null>(null);
   const strengthRef = useRef(0);
 
   const paint = (strength: number, xPct: number, yPct: number) => {
@@ -57,9 +58,16 @@ export default function BorderGlow({
     el.style.setProperty('--bg-glow-y', `${yPct}%`);
   };
 
+  const handleEnter = () => {
+    if (disabled || !edgeProximity || !rootRef.current) return;
+    rectRef.current = rootRef.current.getBoundingClientRect();
+  };
+
   const handleMove: MouseEventHandler<HTMLDivElement> = (e) => {
     if (disabled || !edgeProximity || !rootRef.current) return;
-    const rect = rootRef.current.getBoundingClientRect();
+    const rect = rectRef.current ?? rootRef.current.getBoundingClientRect();
+    rectRef.current = rect;
+    if (rect.width <= 0 || rect.height <= 0) return;
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const dist = Math.min(x, y, rect.width - x, rect.height - y);
@@ -68,17 +76,31 @@ export default function BorderGlow({
     const strength = raw * raw;
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
       paint(strength, (x / rect.width) * 100, (y / rect.height) * 100);
     });
   };
 
   const handleLeave = () => {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rectRef.current = null;
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
     paint(0, 50, 50);
   };
 
-  useEffect(() => () => {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+  useEffect(() => {
+    const invalidate = () => {
+      rectRef.current = null;
+    };
+    window.addEventListener('scroll', invalidate, { passive: true, capture: true });
+    window.addEventListener('resize', invalidate, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', invalidate, true);
+      window.removeEventListener('resize', invalidate);
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -101,6 +123,7 @@ export default function BorderGlow({
       ref={rootRef}
       className={`rb-border-glow ${edgeProximity ? 'rb-border-glow--edge' : ''} ${className}`.trim()}
       style={style}
+      onMouseEnter={handleEnter}
       onMouseMove={handleMove}
       onMouseLeave={handleLeave}
     >

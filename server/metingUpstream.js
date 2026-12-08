@@ -297,6 +297,34 @@ export function buildMetingAuthHeaders(rawUrl) {
   return auth ? { Authorization: `Bearer ${auth}`, ...createMetingAssertion(auth, rawUrl, getMetingRequestContext()) } : {};
 }
 
+function resolveScopedCookieForRequest(roomId, server, type = '', songId = '') {
+  const ctx = getMetingRequestContext();
+  if (ctx.usePublicMeting === true) return { scoped: false, cookie: '', source: '' };
+  const normalizedServer = String(server || 'netease').trim().toLowerCase();
+  const normalizedType = String(type || '').trim().toLowerCase();
+  const normalizedSongId = String(songId || ctx.songId || '').trim();
+  // 网易云云盘歌曲：仅该曲目的 type=url 借用一次云盘主人 Cookie，其余请求全部维持共用通道。
+  if (
+    normalizedType === 'url'
+    && normalizedServer === 'netease'
+    && ctx.cloudUrlCookie
+    && ctx.cloudUrlSongId
+    && normalizedSongId === String(ctx.cloudUrlSongId).trim()
+  ) {
+    const cloudCookie = String(ctx.cloudUrlCookie).trim();
+    if (cloudCookie) {
+      return { scoped: true, cookie: cloudCookie, source: 'cloud' };
+    }
+  }
+  if (roomNeedsScopedProxy(roomId, normalizedServer, normalizedType, normalizedSongId)) {
+    const roomCookie = getRoomScopedAccount(roomId, normalizedServer).cookie;
+    if (roomCookie) {
+      return { scoped: true, cookie: roomCookie, source: 'room' };
+    }
+  }
+  return { scoped: false, cookie: '', source: '' };
+}
+
 function buildUpstreamRequest(upstream, query) {
   const params = new URLSearchParams(query);
   params.delete('auth');
@@ -306,9 +334,9 @@ function buildUpstreamRequest(upstream, query) {
   const ctx = getMetingRequestContext();
   const roomId = String(ctx.roomId || '').trim().toUpperCase();
   const server = String(query?.server || 'netease').trim().toLowerCase();
-  const scoped = roomNeedsScopedProxy(roomId, server, query?.type, query?.id);
+  const scopedInfo = resolveScopedCookieForRequest(roomId, server, query?.type, query?.id);
 
-  if (scoped) {
+  if (scopedInfo.scoped) {
     params.delete('auth');
     if (roomId) params.set('roomId', roomId);
     const headers = {};
@@ -316,14 +344,14 @@ function buildUpstreamRequest(upstream, query) {
       throw new Error('未配置 Meting API Token：请在管理后台填写与 Meting「API Token」一致的令牌');
     }
     headers.Authorization = `Bearer ${upstream.auth}`;
-    const privateCookie = getRoomScopedAccount(roomId, server).cookie;
-    if (privateCookie) {
-      headers['X-OpenMusic-Cookie'] = privateCookie;
+    if (scopedInfo.cookie) {
+      headers['X-OpenMusic-Cookie'] = scopedInfo.cookie;
     }
     return {
       url: `${upstream.base}/admin/openmusic?${params.toString()}`,
       headers,
       scoped: true,
+      scopedSource: scopedInfo.source,
     };
   }
 
@@ -335,12 +363,14 @@ function buildUpstreamRequest(upstream, query) {
     url: `${upstream.base}/api?${params.toString()}`,
     headers: { Authorization: `Bearer ${upstream.auth}` },
     scoped: false,
+    scopedSource: '',
   };
 }
 
 export const __test = {
   getRoomScopedAccount,
   roomNeedsScopedProxy,
+  resolveScopedCookieForRequest,
   buildUpstreamRequest,
   buildMetingCacheKey,
   resolveMetingCacheTtlMs,
@@ -368,8 +398,13 @@ function buildMetingCacheKey(query, options) {
   const type = String(query?.type || '').trim().toLowerCase();
   const roomId = String(context.roomId || '').trim().toUpperCase();
   const server = String(query?.server || 'netease').trim().toLowerCase();
-  const scoped = roomNeedsScopedProxy(roomId, server, type, query?.id);
-  const accountScope = scoped ? createHash('sha256').update(getRoomScopedAccount(roomId, server).cookie).digest('hex') : '';
+  const scopedInfo = resolveScopedCookieForRequest(roomId, server, type, query?.id);
+  const accountScope = scopedInfo.scoped
+    ? createHash('sha256').update(scopedInfo.cookie).digest('hex')
+    : '';
+  const scopedRoomKey = scopedInfo.scoped || type === 'fm'
+    ? (roomId || (scopedInfo.source === 'cloud' ? `cloud:${String(context.cloudUrlScope || context.userId || '').trim()}` : ''))
+    : '';
   const sanitizedQuery = {};
   for (const [key, value] of Object.entries(query && typeof query === 'object' ? query : {})) {
     const lower = key.toLowerCase();
@@ -381,7 +416,7 @@ function buildMetingCacheKey(query, options) {
     // URL 缓存必须按音质隔离，避免低音质结果复用到高音质请求
     quality,
     options: { method: options?.method || 'GET', redirect: options?.redirect || '' },
-    roomId: scoped || type === 'fm' ? roomId : '',
+    roomId: scopedRoomKey,
     accountScope,
   })}`;
 }
@@ -499,6 +534,15 @@ async function requestUpstream(upstream, query, options, timeoutMs) {
         try { payload = await response.json(); } catch { payload = null; }
         if (payload?.code === 'MUSIC_ACCOUNT_INVALID') {
           const ctx = getMetingRequestContext();
+          if (built.scopedSource === 'cloud') {
+            if (typeof ctx.onCloudCookieInvalid === 'function') {
+              await ctx.onCloudCookieInvalid(built.headers['X-OpenMusic-Cookie']);
+            }
+            return runWithMetingRequestContext(
+              { usePublicMeting: true, cloudUrlCookie: '', cloudUrlSongId: '', onCloudCookieInvalid: null },
+              () => requestUpstream(upstream, query, options, timeoutMs),
+            );
+          }
           if (invalidateRoomAccount) {
             await invalidateRoomAccount(ctx.roomId, query.server, built.headers['X-OpenMusic-Cookie']);
           }

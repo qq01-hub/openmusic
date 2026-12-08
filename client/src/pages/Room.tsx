@@ -16,6 +16,13 @@ import { searchAllSongs, getAvailableSources, getSongByShareLink, listRooms, typ
 import { importPlaylist, searchPlaylists, type PlaylistSearchItem, type PlaylistPlatform, type PlaylistChannelFilter as PlaylistChannelFilterMode } from '../api/music/playlist';
 import { fetchDjPrograms, type DjRadioItem } from '../api/music/djRadio';
 import { fetchMyLibraryAccounts } from '../api/myMusicLibrary';
+import {
+  bindPersonalMusicAccount,
+  checkPersonalMusicQr,
+  createPersonalMusicQr,
+  setPersonalMusicShared,
+  unbindPersonalMusicAccount,
+} from '../api/accountMusic';
 import type { MusicAccountPlatform } from '../lib/musicAccountQr';
 import { getRecommendedPlaylists } from '../lib/recommendedPlaylists';
 import { getDjRadiosByMode } from '../lib/djRadios';
@@ -708,15 +715,55 @@ export default function Room() {
 
   const refreshPersonalMusicAccounts = useCallback(() => {
     const reqSeq = ++personalMusicReqSeqRef.current;
-    void fetchMyLibraryAccounts(roomId)
+    return fetchMyLibraryAccounts(roomId, { includeInvalid: true })
       .then((accounts) => {
-        if (reqSeq !== personalMusicReqSeqRef.current) return;
+        if (reqSeq !== personalMusicReqSeqRef.current) return { success: true, data: accounts };
         setPersonalMusicAccounts((prev) => (
           JSON.stringify(prev) === JSON.stringify(accounts) ? prev : accounts
         ));
+        return { success: true, data: accounts };
       })
-      .catch(() => { /* ignore */ });
+      .catch((error: unknown) => ({
+        success: false,
+        error: error instanceof Error ? error.message : '读取绑定账号失败',
+      }));
   }, [roomId]);
+
+  const handleBindPersonalMusic = useCallback(async (payload: { sessionId: string; shared?: boolean }) => {
+    const res = await bindPersonalMusicAccount(payload);
+    if (res.success) {
+      if (res.accounts) {
+        setPersonalMusicAccounts(res.accounts);
+      } else {
+        void refreshPersonalMusicAccounts();
+      }
+    }
+    return res;
+  }, [refreshPersonalMusicAccounts]);
+
+  const handleSetPersonalMusicShared = useCallback(async (platform: MusicAccountPlatform, shared: boolean) => {
+    const res = await setPersonalMusicShared(platform, shared);
+    if (res.success) {
+      if (res.accounts) {
+        setPersonalMusicAccounts(res.accounts);
+      } else if (res.account) {
+        setPersonalMusicAccounts((prev) => ({ ...prev, [platform]: res.account || null }));
+      }
+    }
+    return res;
+  }, []);
+
+  const handleUnbindPersonalMusic = useCallback(async (platform: MusicAccountPlatform) => {
+    const res = await unbindPersonalMusicAccount(platform);
+    if (res.success) {
+      if (res.accounts) {
+        setPersonalMusicAccounts(res.accounts);
+      } else {
+        setPersonalMusicAccounts((prev) => ({ ...prev, [platform]: null }));
+      }
+    }
+    return res;
+  }, []);
 
   const ownerMusicAccountsSignature = useMemo(() => {
     if (!isOwner || !room?.musicAccounts) return '';
@@ -760,14 +807,7 @@ export default function Room() {
     if (isOwner) void listMusicAccounts();
   }, [isOwner, listMusicAccounts, refreshPersonalMusicAccounts]);
 
-  const boundPersonalMusicCount = useMemo(
-    () => (['netease', 'tencent', 'kugou', 'qishui'] as const).filter(
-      (plat) => Boolean(effectivePersonalMusicAccounts[plat] && effectivePersonalMusicAccounts[plat]?.isValid !== false),
-    ).length,
-    [effectivePersonalMusicAccounts],
-  );
-
-  const showAccountLibraryEntry = boundPersonalMusicCount > 0;
+  const showAccountLibraryEntry = enabledFmSources.length > 0;
 
   const openAccountMusicLibrary = useCallback((platform?: MusicAccountPlatform) => {
     markGuideFeatureUsed('room-search');
@@ -2274,6 +2314,7 @@ export default function Room() {
       duration: song.duration,
       url: song.url,
       lrc: song.lrc,
+      ...(song.isCloud === true && song.source === 'netease' ? { isCloud: true } : {}),
     }, { jump });
     setAddingId(null);
     if (res.success) {
@@ -3858,7 +3899,7 @@ export default function Room() {
         enabledFmSources={enabledFmSources}
         enabledMusicAccountPlatforms={enabledFmSources}
         fmModeBeforeOff={room?.fmModeBeforeOff}
-        initialTab={settingsInitialTab ?? (isOwner ? 'fm' : 'chat')}
+        initialTab={settingsInitialTab ?? (isOwner ? 'fm' : canModerate ? 'chat' : (enabledFmSources.length > 0 ? 'account' : 'chat'))}
         initialSection={settingsInitialSection}
         playlistRoaming={room?.playlistRoaming}
         fmSaving={fmSaving}
@@ -3906,14 +3947,14 @@ export default function Room() {
         identityGithubEnabled={identityProviders.githubEnabled}
         identityLinuxdoBound={identityProviders.linuxdoBound}
         identityGithubBound={identityProviders.githubBound}
-        musicAccounts={room?.musicAccounts ?? EMPTY_MUSIC_ACCOUNTS}
+        musicAccounts={isOwner ? (room?.musicAccounts ?? EMPTY_MUSIC_ACCOUNTS) : personalMusicAccounts}
         sharedMembershipEnabled={sharedMembershipEnabled}
-        onMusicAccountCreateQr={createMusicAccountQr}
-        onMusicAccountCheckQr={checkMusicAccountQr}
-        onMusicAccountBind={bindMusicAccount}
-        onMusicAccountRefresh={listMusicAccounts}
-        onMusicAccountSetShared={setMusicAccountShared}
-        onMusicAccountUnbind={unbindMusicAccount}
+        onMusicAccountCreateQr={isOwner ? createMusicAccountQr : createPersonalMusicQr}
+        onMusicAccountCheckQr={isOwner ? checkMusicAccountQr : checkPersonalMusicQr}
+        onMusicAccountBind={isOwner ? bindMusicAccount : handleBindPersonalMusic}
+        onMusicAccountRefresh={isOwner ? listMusicAccounts : refreshPersonalMusicAccounts}
+        onMusicAccountSetShared={isOwner ? setMusicAccountShared : handleSetPersonalMusicShared}
+        onMusicAccountUnbind={isOwner ? unbindMusicAccount : handleUnbindPersonalMusic}
         onOpenMusicLibrary={handleOpenMusicLibraryFromSettings}
         onClose={handleCloseSettingsModal}
         onSaveFmMode={handleSaveFmMode}
@@ -4111,12 +4152,12 @@ export default function Room() {
                 />
 
                 {canOpenRoomSettings && (
-                  <Tooltip side="bottom" content={canModerate ? '房间设置' : '个人设置'}>
+                  <Tooltip side="bottom" content="房间设置">
                     <button
                       type="button"
                       onClick={() => {
                         markGuideFeatureUsed('room-header');
-                        setSettingsInitialTab(isOwner ? 'fm' : 'chat');
+                        setSettingsInitialTab(isOwner ? 'fm' : canModerate ? 'chat' : (enabledFmSources.length > 0 ? 'account' : 'chat'));
                         setSettingsOpen(true);
                       }}
                       className="om-ico-btn flex-shrink-0 rounded-lg p-1 text-netease-muted transition-colors hover:bg-white/10 hover:text-white"
@@ -5146,7 +5187,7 @@ export default function Room() {
               playedKeys={playedKeys}
               favoriteKeys={favoriteIds}
               onClose={handleCloseAccountLibrary}
-              onOpenBindSettings={isOwner ? handleOpenBindAccountSettings : undefined}
+              onOpenBindSettings={enabledFmSources.length > 0 ? handleOpenBindAccountSettings : undefined}
               onAccountsInvalidated={handleAccountLibraryInvalidated}
               onAdd={handleAdd}
               onRemove={handleRemoveFromSearch}

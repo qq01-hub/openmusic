@@ -113,23 +113,34 @@ const COVER_GRADIENTS = [
   'from-lime-500 to-emerald-500',
 ];
 
+const COVER_GLOW_RGB = [
+  '244, 63, 94',
+  '14, 165, 233',
+  '139, 92, 246',
+  '16, 185, 129',
+  '245, 158, 11',
+  '6, 182, 212',
+  '236, 72, 153',
+  '132, 204, 22',
+];
+
 const HOME_ROOM_PAGE_SIZE = 60;
 
-function gradientForId(id: string) {
+function colorIndexForId(id: string) {
   let hash = 0;
   for (let i = 0; i < id.length; i++) {
     hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
   }
-  return COVER_GRADIENTS[hash % COVER_GRADIENTS.length];
+  return hash % COVER_GRADIENTS.length;
 }
 
 function EqualizerBars({ className = '' }: { className?: string }) {
   return (
-    <span className={`inline-flex items-end gap-[3px] h-3.5 ${className}`}>
+    <span className={`inline-flex items-end gap-[3px] h-5 ${className}`}>
       {[0, 1, 2, 3].map((i) => (
         <span
           key={i}
-          className="w-[3px] rounded-full bg-current animate-equalizer"
+          className="home-card-anim w-[3px] h-5 rounded-full bg-current origin-bottom animate-equalizer"
           style={{
             animationDelay: `${i * 0.12}s`,
             animationDuration: `${0.7 + (i % 3) * 0.18}s`,
@@ -163,7 +174,9 @@ const RoomCard = memo(function RoomCard({
 }) {
   const isActive = room.isPlaying && room.currentSong;
   const hardLocked = isLobbyHardLocked(room);
-  const gradient = gradientForId(room.id);
+  const colorIdx = colorIndexForId(room.id);
+  const gradient = COVER_GRADIENTS[colorIdx];
+  const glowRgb = COVER_GLOW_RGB[colorIdx];
   const coverUrl = lobbyCoverUrl(room);
   const [coverFailed, setCoverFailed] = useState(false);
   const showCover = Boolean(coverUrl) && !coverFailed;
@@ -180,9 +193,14 @@ const RoomCard = memo(function RoomCard({
 
   const body = (
     <>
-      {/* 炫光背景 */}
+      {/* 炫光背景：纯径向渐变替代 blur-3xl 高斯模糊，零离屏滤镜开销 */}
       {isActive && !hardLocked && (
-        <div className={`absolute -top-20 -right-20 w-48 h-48 rounded-full bg-gradient-to-br ${gradient} opacity-[0.08] blur-3xl group-hover:opacity-20 transition-opacity duration-500 pointer-events-none`} />
+        <div
+          className="absolute inset-0 opacity-60 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none"
+          style={{
+            background: `radial-gradient(240px circle at 96% 8%, rgba(${glowRgb}, 0.16) 0%, rgba(${glowRgb}, 0.05) 42%, transparent 72%)`,
+          }}
+        />
       )}
 
       {/* 顶部细亮线，增强边缘立体感 */}
@@ -191,10 +209,10 @@ const RoomCard = memo(function RoomCard({
       )}
 
 
-      <div className="relative p-5 sm:p-6" style={{ transformStyle: 'preserve-3d' }}>
-        <div className="flex items-center gap-5" style={{ transformStyle: 'preserve-3d' }}>
-          {/* 封面区块（倾斜时视差浮起） */}
-          <div className="relative flex-shrink-0 transition-transform duration-300 ease-out [transform:translateZ(0)] group-hover:[transform:translateZ(45px)]">
+      <div className="home-card-3d relative p-5 sm:p-6">
+        <div className="home-card-3d flex items-center gap-5">
+          {/* 封面区块（悬停倾斜时按需视差浮起） */}
+          <div className="relative flex-shrink-0 transition-transform duration-300 ease-out group-hover:[transform:translateZ(45px)]">
             <div className={`relative w-16 h-16 sm:w-24 sm:h-24 rounded-2xl overflow-hidden bg-gradient-to-br ${gradient} flex items-center justify-center transition-all duration-300 shadow-[0_10px_22px_rgba(0,0,0,0.55),0_2px_5px_rgba(0,0,0,0.5),inset_0_1.5px_0_rgba(255,255,255,0.35),inset_0_-2px_4px_rgba(0,0,0,0.35)] ${hardLocked ? 'grayscale' : 'group-hover:shadow-[0_18px_36px_rgba(0,0,0,0.65),0_3px_7px_rgba(0,0,0,0.5),inset_0_1.5px_0_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.35)] group-hover:scale-105'}`}>
               {showCover && (
                 <img
@@ -210,21 +228,21 @@ const RoomCard = memo(function RoomCard({
               )}
               {showCover && <div className="absolute inset-0 bg-black/20 pointer-events-none" />}
               {isActive && !hardLocked ? (
-                <EqualizerBars className="relative text-white drop-shadow-md scale-110" />
+                <EqualizerBars className="relative text-white" />
               ) : !showCover ? (
-                <Disc3 className={`relative w-8 h-8 sm:w-10 sm:h-10 text-white/90 drop-shadow-md transition-transform duration-500 ${hardLocked ? '' : 'group-hover:rotate-[20deg]'}`} />
+                <Disc3 className={`relative w-8 h-8 sm:w-10 sm:h-10 text-white/90 transition-transform duration-500 ${hardLocked ? '' : 'group-hover:rotate-[20deg]'}`} />
               ) : null}
             </div>
             {isActive && !hardLocked && (
-              <span className="absolute -bottom-2 -right-2 w-8 h-8 rounded-full bg-[#111] border border-white/10 backdrop-blur-md flex items-center justify-center shadow-xl transition-transform duration-300 group-hover:scale-110">
+              <span className="absolute -bottom-2 -right-2 w-8 h-8 rounded-full bg-[#111] border border-white/10 flex items-center justify-center shadow-xl transition-transform duration-300 group-hover:scale-110">
                 <span className="om-home-play-ring pointer-events-none absolute inset-0 rounded-full border border-netease-red/55" aria-hidden="true" />
                 <Play className="relative w-3.5 h-3.5 text-netease-red fill-netease-red ml-0.5" />
               </span>
             )}
           </div>
 
-          {/* 信息区块（倾斜时视差浮起） */}
-          <div className="min-w-0 flex-1 flex flex-col h-full justify-center transition-transform duration-300 ease-out [transform:translateZ(0)] group-hover:[transform:translateZ(24px)]">
+          {/* 信息区块（悬停倾斜时按需视差浮起） */}
+          <div className="min-w-0 flex-1 flex flex-col h-full justify-center transition-transform duration-300 ease-out group-hover:[transform:translateZ(24px)]">
             <div className="flex items-center gap-2.5 mb-1.5 min-h-[3.5rem] sm:min-h-[3.75rem]">
               <h3 className={`min-w-0 flex-1 text-xl sm:text-[22px] font-black tracking-tight break-words whitespace-normal leading-snug line-clamp-2 ${hardLocked ? 'text-white/50' : 'text-emboss'}`}>
                 {room.name}
@@ -236,7 +254,7 @@ const RoomCard = memo(function RoomCard({
               <div className="min-w-0 max-w-full self-start mt-0.5 rounded-lg bg-black/25 px-2.5 py-1 shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.55),0_1px_0_rgba(255,255,255,0.06)]">
                 <p className={`flex items-center gap-1.5 text-[13px] truncate transition-colors ${isActive && !hardLocked ? 'text-white/65' : 'text-white/50'} group-hover:text-white/75`}>
                   {isActive && !hardLocked && (
-                    <span className="flex-shrink-0 text-netease-red/80 text-[12px] animate-pulse">♪</span>
+                    <span className="flex-shrink-0 text-netease-red/85 text-[12px]">♪</span>
                   )}
                   <span className="flex-none max-w-full truncate">{room.currentSong.name}</span>
                   <span className="flex-shrink-0 text-white/25">·</span>
@@ -249,7 +267,7 @@ const RoomCard = memo(function RoomCard({
 
             {!hardLocked && room.tasteMatch && (
               <div className="mt-2 flex items-center">
-                <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] text-white/75 px-2.5 py-0.5 text-[11px] font-medium leading-4 backdrop-blur-sm transition-colors group-hover:border-white/20 group-hover:bg-white/[0.1] group-hover:text-white/90">
+                <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/[0.08] text-white/75 px-2.5 py-0.5 text-[11px] font-medium leading-4 transition-colors group-hover:border-white/20 group-hover:bg-white/[0.12] group-hover:text-white/90">
                   <Sparkles aria-hidden="true" className="om-taste-sparkle h-3 w-3 shrink-0 text-amber-300/75 group-hover:text-amber-200" />
                   <span className="truncate">{room.tasteMatch.reason}</span>
                 </span>
@@ -438,18 +456,62 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
   const roomsFetchSeq = useRef(0);
   const roomsRef = useRef(rooms);
   roomsRef.current = rooms;
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const heroSectionRef = useRef<HTMLElement | null>(null);
+  const lobbySectionRef = useRef<HTMLDivElement | null>(null);
+  const motionActivityRef = useRef({
+    scrolling: false,
+    heroHidden: false,
+    scrollListeners: new Set<(paused: boolean) => void>(),
+    backdropListeners: new Set<(paused: boolean) => void>(),
+  });
+  const subscribeScrollPause = useCallback((listener: (paused: boolean) => void) => {
+    const state = motionActivityRef.current;
+    state.scrollListeners.add(listener);
+    listener(state.scrolling);
+    return () => {
+      state.scrollListeners.delete(listener);
+    };
+  }, []);
+  const subscribeBackdropPause = useCallback((listener: (paused: boolean) => void) => {
+    const state = motionActivityRef.current;
+    state.backdropListeners.add(listener);
+    listener(state.scrolling || state.heroHidden);
+    return () => {
+      state.backdropListeners.delete(listener);
+    };
+  }, []);
+
   const heroCopyRef = useRef<HTMLParagraphElement | null>(null);
+  const heroCopyRectRef = useRef<DOMRect | null>(null);
+  const handleHeroCopyEnter = useCallback(() => {
+    heroCopyRectRef.current = heroCopyRef.current?.getBoundingClientRect() ?? null;
+  }, []);
+  const handleHeroCopyLeave = useCallback(() => {
+    heroCopyRectRef.current = null;
+  }, []);
   const handleHeroCopyMove = useCallback((e: React.MouseEvent) => {
     const el = heroCopyRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
+    const rect = heroCopyRectRef.current ?? el.getBoundingClientRect();
+    heroCopyRectRef.current = rect;
+    if (rect.width <= 0 || rect.height <= 0) return;
     el.style.setProperty('--hx', `${((e.clientX - rect.left) / rect.width) * 100}%`);
     el.style.setProperty('--hy', `${((e.clientY - rect.top) / rect.height) * 100}%`);
   }, []);
 
+  const btnRectMapRef = useRef(new WeakMap<HTMLButtonElement, DOMRect>());
+  const handleBtnEnter = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
+    btnRectMapRef.current.set(e.currentTarget, e.currentTarget.getBoundingClientRect());
+  }, []);
   const handleBtnTilt = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
     const el = e.currentTarget;
-    const rect = el.getBoundingClientRect();
+    let rect = btnRectMapRef.current.get(el);
+    if (!rect) {
+      rect = el.getBoundingClientRect();
+      btnRectMapRef.current.set(el, rect);
+    }
+    if (rect.width <= 0 || rect.height <= 0) return;
     const px = (e.clientX - rect.left) / rect.width - 0.5;
     const py = (e.clientY - rect.top) / rect.height - 0.5;
     el.style.setProperty('--brx', `${(-py * 16).toFixed(2)}deg`);
@@ -458,6 +520,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
 
   const resetBtnTilt = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
     const el = e.currentTarget;
+    btnRectMapRef.current.delete(el);
     el.style.setProperty('--brx', '0deg');
     el.style.setProperty('--bry', '0deg');
   }, []);
@@ -535,28 +598,118 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
     };
   }, [fetchRooms, initialPrefetchedRooms]);
 
-  // 空闲后再预热热歌榜 / Room chunk，避免与首屏房间列表抢带宽
+  // 空闲后再预热热歌榜 / Room chunk，延后至首屏动效和首次滚动稳定后执行，避免抢占主线程
   useEffect(() => {
     let cancelled = false;
-    const warm = () => {
-      if (cancelled) return;
-      void ensureFreshAccountAccess()
-        .then((authenticated) => authenticated && !cancelled ? import('../api/music/toplist').then((m) => m.getNeteaseHotToplist(200)) : undefined)
-        .catch(() => {});
-      void import('../pages/Room')
-        .then(({ preloadRoomShell }) => preloadRoomShell())
-        .catch(() => undefined);
-    };
+    let idleId = 0;
+    let timeoutId = 0;
     const ric = typeof window !== 'undefined'
       ? (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
       : undefined;
-    const idleId = ric ? ric(warm, { timeout: 2500 }) : 0;
-    const timeoutId = ric ? 0 : window.setTimeout(warm, 1200);
+    const scheduleWarm = (delayMs: number) => {
+      timeoutId = window.setTimeout(() => {
+        timeoutId = 0;
+        if (cancelled) return;
+        const run = () => {
+          idleId = 0;
+          if (cancelled) return;
+          // 正在滚动大厅时延后预热，避免 260KB+ Room chunk 解析打断滚动帧率
+          if (motionActivityRef.current.scrolling) {
+            scheduleWarm(1200);
+            return;
+          }
+          void ensureFreshAccountAccess()
+            .then((authenticated) => authenticated && !cancelled ? import('../api/music/toplist').then((m) => m.getNeteaseHotToplist(200)) : undefined)
+            .catch(() => {});
+          void import('../pages/Room')
+            .then(({ preloadRoomShell }) => preloadRoomShell())
+            .catch(() => undefined);
+        };
+        if (ric) {
+          idleId = ric(run, { timeout: 3500 });
+        } else {
+          run();
+        }
+      }, delayMs);
+    };
+    scheduleWarm(4500);
     return () => {
       cancelled = true;
       const cic = (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
       if (idleId && cic) cic(idleId);
       if (timeoutId) window.clearTimeout(timeoutId);
+    };
+  }, []);
+
+  // 零 React 重渲染监听大厅滚动与 Hero 可见性：仅作用于 Hero/Lobby 局部节点，避免根节点样式全树重算
+  useEffect(() => {
+    const mainEl = mainScrollRef.current;
+    const heroEl = heroSectionRef.current;
+    if (!mainEl) return;
+
+    const state = motionActivityRef.current;
+    let scrollEndTimer: number | null = null;
+
+    const syncHeroAndBackdrop = () => {
+      const paused = state.scrolling || state.heroHidden;
+      if (heroEl) {
+        if (paused) heroEl.dataset.heroPaused = 'true';
+        else delete heroEl.dataset.heroPaused;
+      }
+      for (const listener of state.backdropListeners) {
+        listener(paused);
+      }
+    };
+
+    const setScrolling = (next: boolean) => {
+      if (state.scrolling === next) return;
+      state.scrolling = next;
+      const lobbyEl = lobbySectionRef.current;
+      if (lobbyEl) {
+        if (next) lobbyEl.dataset.lobbyScrolling = 'true';
+        else delete lobbyEl.dataset.lobbyScrolling;
+      }
+      for (const listener of state.scrollListeners) {
+        listener(next);
+      }
+      syncHeroAndBackdrop();
+    };
+
+    const setHeroHidden = (next: boolean) => {
+      if (state.heroHidden === next) return;
+      state.heroHidden = next;
+      syncHeroAndBackdrop();
+    };
+
+    const onScroll = () => {
+      heroCopyRectRef.current = null;
+      setScrolling(true);
+      if (scrollEndTimer !== null) window.clearTimeout(scrollEndTimer);
+      scrollEndTimer = window.setTimeout(() => {
+        scrollEndTimer = null;
+        setScrolling(false);
+      }, 140);
+    };
+
+    mainEl.addEventListener('scroll', onScroll, { passive: true });
+
+    let heroObserver: IntersectionObserver | null = null;
+    if (heroEl && typeof IntersectionObserver !== 'undefined') {
+      heroObserver = new IntersectionObserver(
+        ([entry]) => {
+          setHeroHidden(!entry?.isIntersecting);
+        },
+        { root: mainEl, threshold: 0.02 },
+      );
+      heroObserver.observe(heroEl);
+    }
+
+    return () => {
+      mainEl.removeEventListener('scroll', onScroll);
+      if (scrollEndTimer !== null) window.clearTimeout(scrollEndTimer);
+      heroObserver?.disconnect();
+      setScrolling(false);
+      setHeroHidden(false);
     };
   }, []);
 
@@ -711,6 +864,31 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
     setRoomListLimit(HOME_ROOM_PAGE_SIZE);
   }, [otherRooms]);
 
+  // 单一共享 IntersectionObserver 暂停视口外房卡动画（声波/脉冲），减少离屏合成开销
+  useEffect(() => {
+    const mainEl = mainScrollRef.current;
+    if (!mainEl || typeof IntersectionObserver === 'undefined') return;
+    const items = mainEl.querySelectorAll<HTMLElement>('.home-room-grid-item');
+    if (items.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const el = entry.target as HTMLElement;
+          if (entry.isIntersecting) {
+            delete el.dataset.offscreen;
+          } else {
+            el.dataset.offscreen = 'true';
+          }
+        }
+      },
+      { root: mainEl, rootMargin: '100px 0px' },
+    );
+
+    items.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [recentRooms.length, visibleOtherRooms.length]);
+
   const inputCls =
     'home-modal-input w-full rounded-2xl px-5 py-3.5 text-white text-[15px] caret-white placeholder:text-white/30 outline-none border border-white/10 bg-[#1a1a1a] focus:border-netease-red/60 transition-[border-color] duration-200';
 
@@ -724,14 +902,19 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
       data-home-covered={homeOverlayCovered || undefined}
       className={`home-page h-full flex flex-col relative overflow-hidden bg-[#050505] text-white font-sans selection:bg-netease-red/30${titleHandoff ? ' home-hero-handoff' : ''}`}
     >
-      {/* React Bits Aurora 背景（弱设备 / 移动端自动降级；全屏弹层遮挡时自动暂停） */}
-      <HomeAuroraBackdrop paused={homeBackgroundPaused} roomCount={rooms.length} />
+      {/* React Bits Aurora 背景（弱设备 / 移动端自动降级；全屏弹层遮挡或离开首屏时自动暂停） */}
+      <HomeAuroraBackdrop
+        paused={homeBackgroundPaused}
+        roomCount={rooms.length}
+        subscribeSoftPause={subscribeBackdropPause}
+      />
 
       {/* 首页下雪特效（1:1 复刻 AGY：仅在输入框与顶部顶栏正上方局部飘雪、顶沿积雪与边角冰霜，关闭时不加载） */}
       {homeSnowThemeEnabled && (
         <Suspense fallback={null}>
           <HomeSnowStage
             paused={homeBackgroundPaused}
+            subscribeScrollPause={subscribeScrollPause}
             headerRef={headerSnowRef}
             consoleDriftHostRef={consoleDriftHostRef}
             consoleFrostHostRef={consoleFrostHostRef}
@@ -846,11 +1029,11 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
       </header>
 
       {/* 滚动内容区 */}
-      <main className="relative z-10 flex-1 overflow-y-auto pb-20 custom-scrollbar">
+      <main ref={mainScrollRef} className="relative z-10 flex-1 overflow-y-auto pb-20 custom-scrollbar">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-12 sm:pt-16">
           
           {/* 精简居中版 Hero Section */}
-          <section className="mb-16 flex flex-col items-center text-center max-w-3xl mx-auto">
+          <section ref={heroSectionRef} className="home-hero mb-16 flex flex-col items-center text-center max-w-3xl mx-auto">
             {/* 状态徽章 */}
             <div data-home-reveal className="home-hero-stage home-hero-stage--badge mb-6 inline-flex">
               <div className="om-liquid-pill inline-flex items-center gap-2 px-4 py-1.5 rounded-full backdrop-blur-md text-xs sm:text-[13px] font-medium">
@@ -909,7 +1092,9 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
             <p
               data-home-reveal
               ref={heroCopyRef}
+              onMouseEnter={handleHeroCopyEnter}
               onMouseMove={handleHeroCopyMove}
+              onMouseLeave={handleHeroCopyLeave}
               className="home-hero-stage home-hero-stage--copy hero-copy text-[15px] sm:text-lg mb-10 max-w-xl leading-relaxed"
             >
               打破距离的限制，创造属于你们的
@@ -1000,6 +1185,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                               void handleRandomMatch();
                             }}
                             disabled={matchLoading}
+                            onMouseEnter={handleBtnEnter}
                             onMouseMove={handleBtnTilt}
                             onMouseLeave={resetBtnTilt}
                             className="btn-shine btn-tilt group/match h-12 sm:h-14 w-full px-5 sm:px-7 rounded-full bg-white/10 hover:bg-white/18 border border-white/10 hover:border-white/25 text-white font-semibold shadow-lg shadow-black/20 whitespace-nowrap disabled:cursor-wait disabled:opacity-70"
@@ -1025,6 +1211,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                           <button
                             type="button"
                             onClick={() => void openRoomDialog('create')}
+                            onMouseEnter={handleBtnEnter}
                             onMouseMove={handleBtnTilt}
                             onMouseLeave={resetBtnTilt}
                             className="btn-shine btn-tilt group/create h-12 sm:h-14 w-full px-6 sm:px-8 rounded-full bg-netease-red hover:bg-netease-red/90 text-white font-semibold shadow-lg shadow-netease-red/25 hover:shadow-xl hover:shadow-netease-red/45 whitespace-nowrap"
@@ -1041,6 +1228,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                           <button
                             type="button"
                             onClick={() => void openRoomDialog('join')}
+                            onMouseEnter={handleBtnEnter}
                             onMouseMove={handleBtnTilt}
                             onMouseLeave={resetBtnTilt}
                             className="btn-shine btn-tilt group/join h-12 sm:h-14 w-full px-6 sm:px-8 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 hover:border-white/25 text-white font-medium whitespace-nowrap"
@@ -1168,7 +1356,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
               </button>
             </div>
           ) : (
-            <div className="space-y-10">
+            <div ref={lobbySectionRef} className="home-lobby space-y-10">
               {recentRooms.length > 0 && (
                 <section>
                   <div className="flex items-center gap-2 mb-6">

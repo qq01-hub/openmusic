@@ -247,3 +247,94 @@ test('Meting 封面解析缓存按平台区分 TTL，汽水短缓存而标准平
   assert.equal(metingUpstreamTest.resolveMetingCacheTtlMs({ server: 'netease' }, 'pic'), 60 * 60_000);
   assert.equal(metingUpstreamTest.resolveMetingCacheTtlMs({ server: 'netease' }, 'fm'), 0);
 });
+
+test('网易云云盘仅对当前云盘曲目的 type=url 借用上传者 Cookie，其余请求全部维持共用通道且房内共享缓存', () => {
+  registerMetingRoomResolver((roomId) => ({
+    musicAccounts: roomId === 'VIPRM1'
+      ? { netease: { hasVip: true, isValid: true } }
+      : null,
+    musicAccountSecrets: roomId === 'VIPRM1'
+      ? { netease: 'MUSIC_U=room-vip-owner-cookie' }
+      : null,
+  }));
+  const upstream = { base: 'http://127.0.0.1:3000', auth: 'test-token' };
+  const cloudCtx = {
+    roomId: 'PUBRM1',
+    userId: 'guest-user-1',
+    cloudUrlCookie: 'MUSIC_U=cloud-uploader-cookie',
+    cloudUrlSongId: '186016',
+  };
+  try {
+    // 1. 普通房间内：目标云盘曲目的 type=url 走 /admin/openmusic 并携带上传者 Cookie
+    const urlBuilt = runWithMetingRequestContext(
+      cloudCtx,
+      () => metingUpstreamTest.buildUpstreamRequest(upstream, { server: 'netease', type: 'url', id: '186016', quality: 'lossless' }),
+    );
+    assert.equal(urlBuilt.scoped, true);
+    assert.equal(urlBuilt.scopedSource, 'cloud');
+    assert.match(urlBuilt.url, /\/admin\/openmusic\?/);
+    assert.equal(urlBuilt.headers['X-OpenMusic-Cookie'], 'MUSIC_U=cloud-uploader-cookie');
+
+    // 2. 同一曲目的 lrc / pic、其他曲目的 url、或其他平台的 url 绝不借用云盘 Cookie
+    const lrcBuilt = runWithMetingRequestContext(
+      cloudCtx,
+      () => metingUpstreamTest.buildUpstreamRequest(upstream, { server: 'netease', type: 'lrc', id: '186016' }),
+    );
+    assert.equal(lrcBuilt.scoped, false);
+    assert.match(lrcBuilt.url, /\/api\?/);
+    assert.equal(lrcBuilt.headers['X-OpenMusic-Cookie'], undefined);
+
+    const picBuilt = runWithMetingRequestContext(
+      cloudCtx,
+      () => metingUpstreamTest.buildUpstreamRequest(upstream, { server: 'netease', type: 'pic', id: '186016' }),
+    );
+    assert.equal(picBuilt.scoped, false);
+
+    const otherSongBuilt = runWithMetingRequestContext(
+      cloudCtx,
+      () => metingUpstreamTest.buildUpstreamRequest(upstream, { server: 'netease', type: 'url', id: '999999', quality: 'lossless' }),
+    );
+    assert.equal(otherSongBuilt.scoped, false);
+    assert.equal(otherSongBuilt.headers['X-OpenMusic-Cookie'], undefined);
+
+    const otherPlatformBuilt = runWithMetingRequestContext(
+      cloudCtx,
+      () => metingUpstreamTest.buildUpstreamRequest(upstream, { server: 'tencent', type: 'url', id: '186016', quality: 'lossless' }),
+    );
+    assert.equal(otherPlatformBuilt.scoped, false);
+
+    // 3. 在 VIP 房主的房间内，普通房友点的云盘曲目优先使用上传者 Cookie，避免房主 VIP Cookie 查不到房友私有云盘
+    const guestCloudInVipRoom = runWithMetingRequestContext(
+      { ...cloudCtx, roomId: 'VIPRM1' },
+      () => metingUpstreamTest.buildUpstreamRequest(upstream, { server: 'netease', type: 'url', id: '186016', quality: 'lossless' }),
+    );
+    assert.equal(guestCloudInVipRoom.scopedSource, 'cloud');
+    assert.equal(guestCloudInVipRoom.headers['X-OpenMusic-Cookie'], 'MUSIC_U=cloud-uploader-cookie');
+
+    // 而同房其他歌曲仍正常走房主 VIP Cookie
+    const normalSongInVipRoom = runWithMetingRequestContext(
+      { ...cloudCtx, roomId: 'VIPRM1' },
+      () => metingUpstreamTest.buildUpstreamRequest(upstream, { server: 'netease', type: 'url', id: '999999', quality: 'lossless' }),
+    );
+    assert.equal(normalSongInVipRoom.scopedSource, 'room');
+    assert.equal(normalSongInVipRoom.headers['X-OpenMusic-Cookie'], 'MUSIC_U=room-vip-owner-cookie');
+
+    // 4. 同一房间不同房友共用同一份云盘 URL 缓存键（全房只换一次链），且与公共池缓存键严格隔离
+    const keyMemberA = runWithMetingRequestContext(
+      { ...cloudCtx, userId: 'member-a' },
+      () => metingUpstreamTest.buildMetingCacheKey({ server: 'netease', type: 'url', id: '186016', quality: 'lossless' }, {}),
+    );
+    const keyMemberB = runWithMetingRequestContext(
+      { ...cloudCtx, userId: 'member-b' },
+      () => metingUpstreamTest.buildMetingCacheKey({ server: 'netease', type: 'url', id: '186016', quality: 'lossless' }, {}),
+    );
+    const keyPublic = runWithMetingRequestContext(
+      { roomId: 'PUBRM1', userId: 'member-a' },
+      () => metingUpstreamTest.buildMetingCacheKey({ server: 'netease', type: 'url', id: '186016', quality: 'lossless' }, {}),
+    );
+    assert.equal(keyMemberA, keyMemberB);
+    assert.notEqual(keyMemberA, keyPublic);
+  } finally {
+    registerMetingRoomResolver(null);
+  }
+});

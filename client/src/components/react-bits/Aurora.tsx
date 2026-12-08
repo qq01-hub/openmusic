@@ -115,6 +115,8 @@ export interface AuroraProps {
   time?: number;
   speed?: number;
   className?: string;
+  paused?: boolean;
+  subscribeSoftPause?: (listener: (paused: boolean) => void) => () => void;
   onReady?: () => void;
   onUnavailable?: () => void;
 }
@@ -126,13 +128,34 @@ export default function Aurora({
   blend = 0.5,
   speed = 1.0,
   className = '',
+  paused = false,
+  subscribeSoftPause,
   onReady,
   onUnavailable,
 }: AuroraProps) {
-  const propsRef = useRef({ colorStops, amplitude, blend, speed, onReady, onUnavailable });
-  propsRef.current = { colorStops, amplitude, blend, speed, onReady, onUnavailable };
+  const propsRef = useRef({ colorStops, amplitude, blend, speed, paused, onReady, onUnavailable });
+  propsRef.current = { colorStops, amplitude, blend, speed, paused, onReady, onUnavailable };
+  const syncLoopRef = useRef<(() => void) | null>(null);
+  const softPausedRef = useRef(false);
 
   const ctnDom = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    syncLoopRef.current?.();
+  }, [paused]);
+
+  useEffect(() => {
+    if (!subscribeSoftPause) {
+      softPausedRef.current = false;
+      syncLoopRef.current?.();
+      return;
+    }
+    return subscribeSoftPause((nextPaused) => {
+      if (softPausedRef.current === nextPaused) return;
+      softPausedRef.current = nextPaused;
+      syncLoopRef.current?.();
+    });
+  }, [subscribeSoftPause]);
 
   useEffect(() => {
     const ctn = ctnDom.current;
@@ -167,6 +190,7 @@ export default function Aurora({
     let program: Program | undefined;
     let mesh: Mesh | undefined;
     let animateId = 0;
+    let timerId: number | null = null;
     let lastFrame = -Infinity;
     let visible = true;
     let readyNotified = false;
@@ -199,7 +223,8 @@ export default function Aurora({
       const width = ctn.offsetWidth;
       const height = ctn.offsetHeight;
       if (width <= 0 || height <= 0) return;
-      const nextDpr = Math.min(1, Math.sqrt(900_000 / Math.max(1, width * height)));
+      // 柔和极光以低频噪声平滑过渡，36 万像素双线性放大肉眼无损，片元着色开销降 60%
+      const nextDpr = Math.min(1, Math.sqrt(360_000 / Math.max(1, width * height)));
       const nextPixelW = Math.max(1, Math.round(width * nextDpr));
       const nextPixelH = Math.max(1, Math.round(height * nextDpr));
       const unchanged =
@@ -257,22 +282,53 @@ export default function Aurora({
     }
     ctn.appendChild(gl.canvas);
 
+    const shouldAnimate = () => (
+      !isHostPageHidden()
+      && visible
+      && !propsRef.current.paused
+      && !softPausedRef.current
+    );
+
+    const clearLoop = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+      if (animateId) {
+        cancelAnimationFrame(animateId);
+        animateId = 0;
+      }
+    };
+
+    const scheduleNext = () => {
+      if (!shouldAnimate()) return;
+      // 30fps 极光在帧间隔期间休眠，避免高刷屏空转 120Hz rAF 唤醒主线程
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        if (!shouldAnimate()) return;
+        animateId = requestAnimationFrame(update);
+      }, 32);
+    };
+
     const update = (t: number) => {
       animateId = 0;
-      if (isHostPageHidden() || !visible) return;
-      animateId = requestAnimationFrame(update);
-      if (t - lastFrame < 1000 / 30 - .5) return;
+      if (!shouldAnimate()) return;
+      if (t - lastFrame < 1000 / 30 - 2) {
+        scheduleNext();
+        return;
+      }
       lastFrame = t;
       renderFrame(t);
+      scheduleNext();
     };
     const syncVisibility = () => {
-      cancelAnimationFrame(animateId);
-      animateId = 0;
-      if (!isHostPageHidden() && visible) {
+      clearLoop();
+      if (shouldAnimate()) {
         lastFrame = -Infinity;
         animateId = requestAnimationFrame(update);
       }
     };
+    syncLoopRef.current = syncVisibility;
     const visibilityObserver = new IntersectionObserver(([entry]) => {
       const nextVisible = Boolean(entry?.isIntersecting);
       if (nextVisible === visible) return;
@@ -280,7 +336,7 @@ export default function Aurora({
       syncVisibility();
     });
     const contextLost = () => {
-      cancelAnimationFrame(animateId);
+      clearLoop();
       propsRef.current.onUnavailable?.();
     };
     visibilityObserver.observe(ctn);
@@ -289,7 +345,8 @@ export default function Aurora({
     syncVisibility();
 
     return () => {
-      cancelAnimationFrame(animateId);
+      syncLoopRef.current = null;
+      clearLoop();
       resizeObserver.disconnect();
       visibilityObserver.disconnect();
       unsubscribeVisibility();

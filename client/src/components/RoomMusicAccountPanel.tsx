@@ -24,6 +24,7 @@ type Platform = 'netease' | 'tencent' | 'kugou' | 'qishui';
 
 interface Props {
   accounts: RoomMusicAccounts;
+  scope?: 'room' | 'personal';
   sharedMembershipEnabled?: boolean;
   enabledPlatforms?: Platform[];
   onCreateQr: (platform: Platform, kugouPlatform?: KugouEdition) => Promise<{ success: boolean; error?: string; data?: Record<string, unknown> }>;
@@ -86,10 +87,12 @@ const PLATFORM_META: Record<Platform, { label: string; qrInstruction: string; wa
 function ShareSwitch({
   checked,
   disabled,
+  scope = 'room',
   onChange,
 }: {
   checked: boolean;
   disabled?: boolean;
+  scope?: 'room' | 'personal';
   onChange: (next: boolean) => void;
 }) {
   return (
@@ -97,7 +100,7 @@ function ShareSwitch({
       <div>
         <p className="text-sm text-white">{checked ? '共享' : '不共享'}</p>
         <p className="mt-0.5 text-[11px] text-netease-muted">
-          {checked ? '全站可用' : '仅房间可用'}
+          {checked ? '全站可用' : (scope === 'personal' ? '仅自己可用' : '仅房间可用')}
         </p>
       </div>
       <button
@@ -202,6 +205,7 @@ function PlatformCard({
   platform,
   label,
   account,
+  scope = 'room',
   sharedMembershipEnabled,
   busy,
   wantShared,
@@ -224,6 +228,7 @@ function PlatformCard({
   platform: Platform;
   label: string;
   account: RoomMusicAccount | null;
+  scope?: 'room' | 'personal';
   sharedMembershipEnabled: boolean;
   busy: boolean;
   wantShared: boolean;
@@ -322,11 +327,14 @@ function PlatformCard({
             <ShareSwitch
               checked={account.shared}
               disabled={busy}
+              scope={scope}
               onChange={onToggleShared}
             />
           ) : sharedMembershipEnabled && account.isValid !== false ? (
             <p className="rounded-lg border border-white/10 bg-white/[0.02] px-3 py-2 text-[11px] text-white/50">
-              当前账号暂无 VIP，不支持全站共享，仅限本房个人歌单与使用
+              {scope === 'personal'
+                ? '当前账号暂无 VIP，不支持全站共享，仅限个人歌单、云盘与收藏同步使用'
+                : '当前账号暂无 VIP，不支持全站共享，仅限本房个人歌单与使用'}
             </p>
           ) : null}
 
@@ -368,6 +376,7 @@ function PlatformCard({
             <ShareSwitch
               checked={wantShared}
               disabled={busy}
+              scope={scope}
               onChange={onWantSharedChange}
             />
           )}
@@ -400,6 +409,7 @@ function PlatformCard({
 
 export default function RoomMusicAccountPanel({
   accounts,
+  scope = 'room',
   sharedMembershipEnabled = true,
   onCreateQr,
   onCheckQr,
@@ -731,6 +741,7 @@ export default function RoomMusicAccountPanel({
     platform,
     label,
     account: accounts[platform],
+    scope,
     sharedMembershipEnabled,
     busy,
     wantShared: wantShared[platform],
@@ -856,7 +867,9 @@ export default function RoomMusicAccountPanel({
   return (
     <section className="space-y-3">
       <div className="flex items-baseline justify-between gap-3">
-        <h3 className="shrink-0 text-sm font-medium text-white">音源账号</h3>
+        <h3 className="shrink-0 text-sm font-medium text-white">
+          {scope === 'personal' ? '我的音源账号' : '音源账号'}
+        </h3>
         <p className="text-right text-[11px] leading-relaxed text-netease-muted">
           {shareBannerText}
         </p>

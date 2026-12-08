@@ -66,3 +66,138 @@ export async function updateFavoriteSyncPrefs(
     syncUnfavorite: data.prefs?.syncUnfavorite === true,
   };
 }
+
+type PersonalMusicPlatform = 'netease' | 'tencent' | 'kugou' | 'qishui';
+
+async function readActionJson(response: Response, fallbackError: string): Promise<Record<string, unknown>> {
+  const data = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (!response.ok || data.success === false) {
+    return {
+      success: false,
+      error: typeof data.error === 'string' && data.error.trim() ? data.error : fallbackError,
+      code: typeof data.code === 'string' ? data.code : undefined,
+      alreadyShared: Boolean(data.alreadyShared),
+    };
+  }
+  return { success: true, ...data };
+}
+
+export async function createPersonalMusicQr(
+  platform: PersonalMusicPlatform,
+  kugouPlatform?: 'lite' | 'standard',
+): Promise<{ success: boolean; error?: string; code?: string; data?: Record<string, unknown> }> {
+  try {
+    const response = await fetchWithTimeout('/api/music/my-library/accounts/qr/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(kugouPlatform ? { platform, kugouPlatform } : { platform }),
+    }, 15_000);
+    return await readActionJson(response, '二维码生成失败') as {
+      success: boolean;
+      error?: string;
+      code?: string;
+      data?: Record<string, unknown>;
+    };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : '二维码生成失败' };
+  }
+}
+
+export async function checkPersonalMusicQr(
+  payload: Record<string, unknown>,
+): Promise<{ success: boolean; error?: string; code?: string; data?: Record<string, unknown> }> {
+  try {
+    const response = await fetchWithTimeout('/api/music/my-library/accounts/qr/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }, 15_000);
+    return await readActionJson(response, '扫码状态查询失败') as {
+      success: boolean;
+      error?: string;
+      code?: string;
+      data?: Record<string, unknown>;
+    };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : '扫码状态查询失败' };
+  }
+}
+
+export async function bindPersonalMusicAccount(payload: {
+  sessionId: string;
+  shared?: boolean;
+}): Promise<{
+  success: boolean;
+  error?: string;
+  code?: string;
+  shareIntercepted?: boolean;
+  message?: string;
+  account?: RoomMusicAccount;
+  accounts?: RoomMusicAccounts;
+}> {
+  try {
+    const response = await fetchWithTimeout('/api/music/my-library/accounts/bind', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }, 30_000);
+    return await readActionJson(response, '个人音源账号绑定失败') as {
+      success: boolean;
+      error?: string;
+      code?: string;
+      shareIntercepted?: boolean;
+      message?: string;
+      account?: RoomMusicAccount;
+      accounts?: RoomMusicAccounts;
+    };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : '个人音源账号绑定失败' };
+  }
+}
+
+export async function setPersonalMusicShared(
+  platform: PersonalMusicPlatform,
+  shared: boolean,
+): Promise<{
+  success: boolean;
+  error?: string;
+  code?: string;
+  alreadyShared?: boolean;
+  account?: RoomMusicAccount;
+  accounts?: RoomMusicAccounts;
+}> {
+  try {
+    const response = await fetchWithTimeout(`/api/music/my-library/accounts/${encodeURIComponent(platform)}/shared`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shared }),
+    }, 30_000);
+    return await readActionJson(response, shared ? '加入共享失败' : '取消共享失败') as {
+      success: boolean;
+      error?: string;
+      code?: string;
+      alreadyShared?: boolean;
+      account?: RoomMusicAccount;
+      accounts?: RoomMusicAccounts;
+    };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : '共享状态更新失败' };
+  }
+}
+
+export async function unbindPersonalMusicAccount(
+  platform: PersonalMusicPlatform,
+): Promise<{ success: boolean; error?: string; accounts?: RoomMusicAccounts }> {
+  try {
+    const response = await fetchWithTimeout(`/api/music/my-library/accounts/${encodeURIComponent(platform)}`, {
+      method: 'DELETE',
+    }, 15_000);
+    return await readActionJson(response, '解绑失败') as {
+      success: boolean;
+      error?: string;
+      accounts?: RoomMusicAccounts;
+    };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : '解绑失败' };
+  }
+}

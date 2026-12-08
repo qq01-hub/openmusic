@@ -23,8 +23,10 @@ const INNER_STEP_MAX_WHITE_RATIO = 0.38;
 const SAFETY_BLEED_PX = 1.25;
 const MIN_TRIM_RATIO = 0.02;
 const MAX_TRIM_RATIO = 0.17;
-const TRIM_CACHE_LIMIT = 256;
+const TRIM_CACHE_LIMIT = 512;
 const CROPPED_URL_CACHE_LIMIT = 32;
+const TRIM_IDLE_BATCH_LIMIT = 2;
+const TRIM_IDLE_BUDGET_MS = 4;
 
 const CORS_SAFE_COVER_HOST_RE = /(?:^|\.)(?:music\.126\.net|kugou\.com|kgimg\.com)$/i;
 
@@ -309,6 +311,120 @@ export function inspectCoverBorderTrim(img: HTMLImageElement, sourceUrl: string)
     setLru(trimCache, key, null, TRIM_CACHE_LIMIT);
     return null;
   }
+}
+
+interface PendingCoverTrimTask {
+  sourceUrl: string;
+  onDetected: (trim: CoverBorderTrim | null) => void;
+}
+
+const pendingTrimQueue = new Map<HTMLImageElement, PendingCoverTrimTask>();
+let listScrollBusyUntil = 0;
+let pendingDrainTimer: number | null = null;
+let pendingDrainIdleId: number | null = null;
+
+function nowMs(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+/**
+ * 标记列表正在滚动：短时间内暂缓非命中缓存的封面离屏像素采样与入场淡入动画，
+ * 避免快速滚屏期间 drawImage + getImageData 同步回读拖垮主线程帧率。
+ */
+export function markListScrollActive(durationMs = 180): void {
+  listScrollBusyUntil = Math.max(listScrollBusyUntil, nowMs() + durationMs);
+}
+
+export function isListScrollActive(now = nowMs()): boolean {
+  return now < listScrollBusyUntil;
+}
+
+function scheduleDrainNext(delayMs = 0): void {
+  if (pendingDrainTimer !== null || pendingDrainIdleId !== null || pendingTrimQueue.size === 0) {
+    return;
+  }
+  if (typeof window === 'undefined') return;
+  if (delayMs > 0) {
+    pendingDrainTimer = window.setTimeout(() => {
+      pendingDrainTimer = null;
+      drainPendingTrimQueue();
+    }, delayMs);
+    return;
+  }
+  const ric = (window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+  }).requestIdleCallback;
+  if (typeof ric === 'function') {
+    pendingDrainIdleId = ric(() => {
+      pendingDrainIdleId = null;
+      drainPendingTrimQueue();
+    }, { timeout: 120 });
+    return;
+  }
+  pendingDrainTimer = window.setTimeout(() => {
+    pendingDrainTimer = null;
+    drainPendingTrimQueue();
+  }, 16);
+}
+
+function drainPendingTrimQueue(): void {
+  if (pendingTrimQueue.size === 0) return;
+  const start = nowMs();
+  if (isListScrollActive(start)) {
+    scheduleDrainNext(Math.max(32, Math.ceil(listScrollBusyUntil - start) + 12));
+    return;
+  }
+
+  let processed = 0;
+  for (const [img, task] of pendingTrimQueue) {
+    pendingTrimQueue.delete(img);
+    if (!img.isConnected || !img.complete || img.naturalWidth < 24 || img.naturalHeight < 24) {
+      continue;
+    }
+    const existing = getCachedCoverBorderTrim(task.sourceUrl);
+    if (existing !== undefined) {
+      task.onDetected(existing);
+      continue;
+    }
+    const detected = inspectCoverBorderTrim(img, task.sourceUrl);
+    task.onDetected(detected);
+    processed += 1;
+    if (processed >= TRIM_IDLE_BATCH_LIMIT || nowMs() - start >= TRIM_IDLE_BUDGET_MS) {
+      break;
+    }
+  }
+
+  if (pendingTrimQueue.size > 0) {
+    scheduleDrainNext();
+  }
+}
+
+/**
+ * 调度封面白边检测：命中缓存立即同步回调；未命中时排入低优先级空闲微批次，
+ * 滚动期间自动让步，停滚后迅速补齐裁切，兼顾首屏/滚屏丝滑度与《愿与愁》类白边去除。
+ */
+export function scheduleCoverBorderTrim(
+  img: HTMLImageElement,
+  sourceUrl: string,
+  onDetected: (trim: CoverBorderTrim | null) => void,
+): void {
+  const existing = getCachedCoverBorderTrim(sourceUrl);
+  if (existing !== undefined) {
+    onDetected(existing);
+    return;
+  }
+  pendingTrimQueue.set(img, { sourceUrl, onDetected });
+  const now = nowMs();
+  if (isListScrollActive(now)) {
+    scheduleDrainNext(Math.max(32, Math.ceil(listScrollBusyUntil - now) + 12));
+  } else {
+    scheduleDrainNext();
+  }
+}
+
+export function cancelScheduledCoverBorderTrim(img: HTMLImageElement | null | undefined): void {
+  if (!img) return;
+  pendingTrimQueue.delete(img);
 }
 
 /**

@@ -660,7 +660,7 @@ export default function AccountAccess({
         closeOnMaskClick={!required}
         zIndex={115}
         containerClassName="fixed inset-0 flex items-center justify-center p-4 sm:p-6"
-        panelClassName="account-modal-panel relative max-h-[calc(100dvh-2rem)] w-full max-w-3xl overflow-y-auto rounded-[28px] p-5 text-left shadow-2xl animate-fade-in sm:p-6"
+        panelClassName="account-modal-panel scrollbar-hide relative max-h-[calc(100dvh-2rem)] w-full max-w-3xl overflow-y-auto rounded-[28px] p-5 text-left shadow-2xl animate-fade-in sm:p-6"
       >
         <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="account-dialog-title" className="account-dialog">
         <div className="account-dialog-header mb-5 flex items-center justify-between pb-4">

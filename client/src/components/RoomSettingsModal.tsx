@@ -522,6 +522,9 @@ export default memo(function RoomSettingsModal({
         items.push({ id: 'account', label: '账号' });
       }
       items.push({ id: 'room', label: '管理' });
+    } else if (MUSIC_ACCOUNT_TAB_ENABLED && hasMusicAccountPlatform) {
+      // 普通成员与管理员开放「账号」分页：用于绑定个人音源账号、个人歌单与四平台收藏同步
+      items.push({ id: 'account', label: '账号' });
     }
     if (canModerate) {
       items.push({ id: 'member', label: '贵宾' });
@@ -561,6 +564,8 @@ export default memo(function RoomSettingsModal({
     const initialTabs: SettingsTab[] = [];
     if (isOwner) {
       initialTabs.push('fm', ...(MUSIC_ACCOUNT_TAB_ENABLED && hasMusicAccountPlatform ? (['account'] as SettingsTab[]) : []), 'room');
+    } else if (MUSIC_ACCOUNT_TAB_ENABLED && hasMusicAccountPlatform) {
+      initialTabs.push('account');
     }
     if (canModerate) {
       initialTabs.push('member', 'announcement', 'chat', 'songRequest');
@@ -778,7 +783,7 @@ export default memo(function RoomSettingsModal({
         aria-label="关闭"
       />
       <div
-        className="room-modal-panel room-feature-dialog room-settings-dialog relative flex h-[min(88vh,640px)] w-full max-w-lg animate-fade-in flex-col rounded-2xl border border-white/10 shadow-2xl"
+        className="room-modal-panel room-feature-dialog room-settings-dialog relative flex h-[min(88vh,640px)] w-full max-w-lg animate-fade-in flex-col overflow-hidden rounded-2xl border border-white/10 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex flex-shrink-0 items-center justify-between border-b border-white/10 px-5 py-4">
@@ -1113,9 +1118,10 @@ export default memo(function RoomSettingsModal({
             );
           })()}
 
-          {MUSIC_ACCOUNT_TAB_ENABLED && hasMusicAccountPlatform && activeTab === 'account' && isOwner && onMusicAccountCreateQr && onMusicAccountCheckQr && onMusicAccountBind && onMusicAccountRefresh && onMusicAccountSetShared && onMusicAccountUnbind && (
+          {MUSIC_ACCOUNT_TAB_ENABLED && hasMusicAccountPlatform && activeTab === 'account' && onMusicAccountCreateQr && onMusicAccountCheckQr && onMusicAccountBind && onMusicAccountRefresh && onMusicAccountSetShared && onMusicAccountUnbind && (
             <RoomMusicAccountPanel
               accounts={musicAccounts}
+              scope={isOwner ? 'room' : 'personal'}
               sharedMembershipEnabled={sharedMembershipEnabled}
               enabledPlatforms={enabledMusicAccountPlatforms}
               onCreateQr={onMusicAccountCreateQr}

@@ -57,9 +57,11 @@ function StaticGlow() {
 export default function HomeAuroraBackdrop({
   paused = false,
   roomCount = 0,
+  subscribeSoftPause,
 }: {
   paused?: boolean;
   roomCount?: number;
+  subscribeSoftPause?: (listener: (paused: boolean) => void) => () => void;
 }) {
   const overloaded = roomCount > 40;
   const [enabled, setEnabled] = useState(() => !paused && !overloaded && canUseAurora());
@@ -114,20 +116,14 @@ export default function HomeAuroraBackdrop({
               amplitude={1.05}
               blend={0.62}
               speed={0.55}
+              paused={paused}
+              subscribeSoftPause={subscribeSoftPause}
               onReady={handleReady}
               onUnavailable={handleUnavailable}
             />
           </div>
         </Suspense>
       )}
-      <div
-        className="absolute inset-0 opacity-[0.025]"
-        style={{
-          backgroundImage:
-            'repeating-radial-gradient(circle at 17% 23%, rgba(255,255,255,0.34) 0 0.55px, transparent 0.8px 3px)',
-          backgroundSize: '5px 5px',
-        }}
-      />
     </div>
   );
 }

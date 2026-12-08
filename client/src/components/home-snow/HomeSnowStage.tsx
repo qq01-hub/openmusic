@@ -23,6 +23,7 @@ import { isWeakPlaybackDevice } from '../../lib/weakPlaybackDevice';
 
 export interface HomeSnowStageProps {
   paused?: boolean;
+  subscribeScrollPause?: (listener: (paused: boolean) => void) => () => void;
   headerRef: RefObject<HTMLDivElement | null>;
   consoleDriftHostRef: RefObject<HTMLDivElement | null>;
   consoleFrostHostRef: RefObject<HTMLDivElement | null>;
@@ -49,6 +50,7 @@ interface TargetRuntime {
   lastDpr: number;
   lastRidgePuffAt: number;
   inView: boolean;
+  cachedRect: DOMRect | null;
 }
 
 const FROST_WRAPPER_STYLE: CSSProperties = {
@@ -122,6 +124,7 @@ function setupCanvasBacking(
  */
 const HomeSnowStage = memo(function HomeSnowStage({
   paused = false,
+  subscribeScrollPause,
   headerRef,
   consoleDriftHostRef,
   consoleFrostHostRef,
@@ -131,6 +134,29 @@ const HomeSnowStage = memo(function HomeSnowStage({
   const headerFrostCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const consoleSnowCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const consoleFrostCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const scrollPausedRef = useRef(false);
+  const syncLoopStateRef = useRef<(() => void) | null>(null);
+  const invalidateRectsRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    syncLoopStateRef.current?.();
+  }, [paused]);
+
+  useEffect(() => {
+    if (!subscribeScrollPause) {
+      scrollPausedRef.current = false;
+      syncLoopStateRef.current?.();
+      return;
+    }
+    return subscribeScrollPause((nextPaused) => {
+      invalidateRectsRef.current?.();
+      if (scrollPausedRef.current === nextPaused) return;
+      scrollPausedRef.current = nextPaused;
+      syncLoopStateRef.current?.();
+    });
+  }, [subscribeScrollPause]);
 
   const [targets, setTargets] = useState<{
     header: HTMLDivElement | null;
@@ -168,7 +194,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
 
     const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     let reducedMotion = prefersReducedMotion();
-    let dpr = Math.min(2, window.devicePixelRatio || 1);
+    let dpr = Math.min(1.5, window.devicePixelRatio || 1);
 
     const runtimes: TargetRuntime[] = [];
     if (targets.header) {
@@ -192,6 +218,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
         lastDpr: 0,
         lastRidgePuffAt: 0,
         inView: true,
+        cachedRect: null,
       });
     }
     if (targets.consoleDrift && targets.consoleFrost) {
@@ -215,6 +242,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
         lastDpr: 0,
         lastRidgePuffAt: 0,
         inView: true,
+        cachedRect: null,
       });
     }
 
@@ -236,7 +264,8 @@ const HomeSnowStage = memo(function HomeSnowStage({
     };
 
     const syncTarget = (item: TargetRuntime, forceFrost = false) => {
-      dpr = Math.min(2, window.devicePixelRatio || 1);
+      dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      item.cachedRect = null;
       item.snowCanvas = item.variant === 'header' ? headerSnowCanvasRef.current : consoleSnowCanvasRef.current;
       item.frostCanvas = item.variant === 'header' ? headerFrostCanvasRef.current : consoleFrostCanvasRef.current;
 
@@ -332,13 +361,21 @@ const HomeSnowStage = memo(function HomeSnowStage({
       intersectionObserver?.observe(item.driftHost);
     }
 
+    const invalidateRects = () => {
+      for (const item of runtimes) {
+        item.cachedRect = null;
+      }
+    };
+    invalidateRectsRef.current = invalidateRects;
+
     const handleResize = () => syncAll(true);
     window.addEventListener('resize', handleResize, { passive: true });
+    window.addEventListener('scroll', invalidateRects, { passive: true, capture: true });
 
     let lastPuffAt = 0;
     if (consolePuffHandlerRef) {
       consolePuffHandlerRef.current = (cleared = false) => {
-        if (paused || isHostPageHidden() || !consoleRuntime || !consoleRuntime.inView) return;
+        if (pausedRef.current || isHostPageHidden() || !consoleRuntime || !consoleRuntime.inView) return;
         const now = performance.now();
         if (cleared) {
           lastPuffAt = now;
@@ -350,7 +387,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
       };
     }
 
-    // 鼠标拂过/轻点飘雪区与顶沿积雪线时触发 AGY 风格雪尘飘起反馈（rAF 合批，零布局抖动）
+    // 鼠标拂过/轻点飘雪区与顶沿积雪线时触发 AGY 风格雪尘飘起反馈（rAF 合批，缓存 rect 避免布局抖动）
     let pointerRafId = 0;
     let prevPointerX: number | null = null;
     let prevPointerY: number | null = null;
@@ -367,14 +404,15 @@ const HomeSnowStage = memo(function HomeSnowStage({
     };
 
     const applyPointerDisturb = (clientX: number, clientY: number, dx: number, dy: number, forceRidgePuff = false) => {
-      if (paused || isHostPageHidden()) return;
+      if (pausedRef.current || scrollPausedRef.current || isHostPageHidden()) return;
       const now = performance.now();
       const moveDist = Math.hypot(dx, dy);
       const intensity = reducedMotion ? 0.65 : 1;
 
       for (const item of runtimes) {
         if (!item.inView) continue;
-        const rect = item.driftHost.getBoundingClientRect();
+        const rect = item.cachedRect ?? item.driftHost.getBoundingClientRect();
+        item.cachedRect = rect;
         if (rect.width <= 0 || rect.height <= 0) continue;
         const { overhangX, fallHeight, belowHeight } = item.sim.layout;
         if (
@@ -399,7 +437,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
     };
 
     const handlePointerMove = (event: PointerEvent) => {
-      if (event.pointerType === 'touch' || paused || isHostPageHidden()) return;
+      if (event.pointerType === 'touch' || pausedRef.current || scrollPausedRef.current || isHostPageHidden()) return;
       latestPointerX = event.clientX;
       latestPointerY = event.clientY;
       if (pointerRafId) return;
@@ -414,7 +452,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
     };
 
     const handlePointerDown = (event: PointerEvent) => {
-      if (event.button !== 0 || paused || isHostPageHidden()) return;
+      if (event.button !== 0 || pausedRef.current || isHostPageHidden()) return;
       prevPointerX = event.clientX;
       prevPointerY = event.clientY;
       applyPointerDisturb(event.clientX, event.clientY, 0, -14, true);
@@ -428,13 +466,39 @@ const HomeSnowStage = memo(function HomeSnowStage({
     syncAll(true);
 
     let rafId = 0;
+    let timerId: number | null = null;
     let running = false;
     let lastDrawTs = 0;
     let lastStepTs = 0;
     let elapsedSec = 0;
 
     const hasVisibleTarget = () => runtimes.some((item) => item.inView);
-    const shouldAnimate = () => !paused && !isHostPageHidden() && hasVisibleTarget();
+    const shouldAnimate = () => !pausedRef.current && !scrollPausedRef.current && !isHostPageHidden() && hasVisibleTarget();
+
+    const clearScheduledFrame = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const scheduleNext = (highFreq: boolean) => {
+      if (!running || !shouldAnimate()) return;
+      if (highFreq) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        // 30fps 节能节奏下休眠等待下一帧，避免高刷屏空转 120Hz rAF 唤醒主线程 Style Recalc
+        timerId = window.setTimeout(() => {
+          timerId = null;
+          if (!running || !shouldAnimate()) return;
+          rafId = window.requestAnimationFrame(tick);
+        }, 32);
+      }
+    };
 
     const tick = (ts: number) => {
       rafId = 0;
@@ -448,9 +512,8 @@ const HomeSnowStage = memo(function HomeSnowStage({
       const anyActivePuffOrGrow = runtimes.some(
         (item) => item.sim.hasActiveMotion() || (!reducedMotion && item.frostGrow < 0.997),
       );
-      // 遵循 AGY 原版 ~30fps 节能节奏，吹雪或冰霜生长期间自动切回满帧平滑渲染
-      if (!anyActivePuffOrGrow && lastDrawTs > 0 && ts - lastDrawTs < 33) {
-        rafId = window.requestAnimationFrame(tick);
+      if (!anyActivePuffOrGrow && lastDrawTs > 0 && ts - lastDrawTs < 30) {
+        scheduleNext(false);
         return;
       }
 
@@ -479,7 +542,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
         }
       }
 
-      rafId = window.requestAnimationFrame(tick);
+      scheduleNext(anyActivePuffOrGrow);
     };
 
     function syncLoopState() {
@@ -493,10 +556,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
         }
       } else {
         running = false;
-        if (rafId) {
-          window.cancelAnimationFrame(rafId);
-          rafId = 0;
-        }
+        clearScheduledFrame();
         lastDrawTs = 0;
         lastStepTs = 0;
       }
@@ -515,15 +575,19 @@ const HomeSnowStage = memo(function HomeSnowStage({
       syncLoopState();
     });
 
+    syncLoopStateRef.current = syncLoopState;
     syncLoopState();
 
     return () => {
+      syncLoopStateRef.current = null;
+      invalidateRectsRef.current = null;
       running = false;
-      if (rafId) window.cancelAnimationFrame(rafId);
+      clearScheduledFrame();
       if (consolePuffHandlerRef) consolePuffHandlerRef.current = null;
       resizeObserver?.disconnect();
       intersectionObserver?.disconnect();
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('scroll', invalidateRects, true);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('blur', resetPointerTracking);
@@ -532,7 +596,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
       reducedMotionQuery.removeEventListener?.('change', onReducedMotionChange);
       unsubscribeVisibility();
     };
-  }, [paused, targets, consolePuffHandlerRef]);
+  }, [targets, consolePuffHandlerRef]);
 
   return (
     <>

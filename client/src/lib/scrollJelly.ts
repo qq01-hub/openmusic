@@ -1,9 +1,9 @@
 export const SCROLL_JELLY_CLASS = 'om-scroll-jelly-in';
 export const SCROLL_JELLY_MAX_CONCURRENT = 8;
 export const SCROLL_JELLY_MAX_BATCH = 6;
-export const SCROLL_JELLY_FLING_PX_PER_SEC = 3600;
-export const SCROLL_JELLY_FLING_COOLDOWN_MS = 160;
-const SCROLL_VELOCITY_WINDOW_MS = 110;
+export const SCROLL_JELLY_FLING_PX_PER_SEC = 2200;
+export const SCROLL_JELLY_FLING_COOLDOWN_MS = 280;
+const SCROLL_VELOCITY_WINDOW_MS = 260;
 const SCROLL_VELOCITY_MIN_WINDOW_MS = 48;
 export const SCROLL_JELLY_STAGGER_MS = 28;
 export const SCROLL_JELLY_MAX_STAGGER_MS = 84;
@@ -60,17 +60,29 @@ export function updateScrollMotionState(
   }
 
   const gapMs = state.lastScrollTs > 0 ? Math.max(0, now - state.lastScrollTs) : SCROLL_VELOCITY_WINDOW_MS + 1;
-  const startNewWindow = !state.scrollingDown
+  const resetWindow = !state.scrollingDown
     || state.windowStartTs <= 0
-    || gapMs > SCROLL_VELOCITY_WINDOW_MS
-    || now - state.windowStartTs > SCROLL_VELOCITY_WINDOW_MS * 1.5;
+    || gapMs > SCROLL_VELOCITY_WINDOW_MS;
 
-  const windowStartTs = startNewWindow ? now : state.windowStartTs;
-  const windowDownPx = startNewWindow ? deltaY : state.windowDownPx + deltaY;
+  let windowStartTs: number;
+  let windowDownPx: number;
+  if (resetWindow) {
+    windowStartTs = now;
+    windowDownPx = deltaY;
+  } else if (now - state.windowStartTs > SCROLL_VELOCITY_WINDOW_MS * 1.5) {
+    // 持续长距离滚动时平滑折叠半窗，避免固定周期硬清零导致甩屏保护间歇失效
+    windowStartTs = now - SCROLL_VELOCITY_WINDOW_MS * 0.5;
+    windowDownPx = state.windowDownPx * 0.5 + deltaY;
+  } else {
+    windowStartTs = state.windowStartTs;
+    windowDownPx = state.windowDownPx + deltaY;
+  }
+
   const effectiveWindowMs = Math.max(SCROLL_VELOCITY_MIN_WINDOW_MS, now - windowStartTs);
   const velocityPxPerSec = (windowDownPx * 1000) / effectiveWindowMs;
+  const continuingFling = now < state.flingUntilTs && deltaY >= 24;
 
-  const flingUntilTs = velocityPxPerSec >= SCROLL_JELLY_FLING_PX_PER_SEC
+  const flingUntilTs = (velocityPxPerSec >= SCROLL_JELLY_FLING_PX_PER_SEC || continuingFling)
     ? Math.max(state.flingUntilTs, now + SCROLL_JELLY_FLING_COOLDOWN_MS)
     : state.flingUntilTs;
 
@@ -362,6 +374,7 @@ export function createBottomScrollJellyObserver(
       const now = performance.now();
       // 刚绑定/切换 Tab 后首个 IO 回调周期内直接放行已可见节点，避免首屏乱跳
       const isInitialBurst = now - initializedAt < 140 && scrollEl.scrollTop <= 2;
+      const flinging = isFlingActive(motion, now);
 
       const enteringFromBottom: HTMLElement[] = [];
 
@@ -385,13 +398,12 @@ export function createBottomScrollJellyObserver(
         if (revealed.has(target)) continue;
         revealed.add(target);
 
-        if (motion.scrollingDown && isEnteringFromBottom(entry.boundingClientRect, entry.rootBounds)) {
+        if (!flinging && motion.scrollingDown && isEnteringFromBottom(entry.boundingClientRect, entry.rootBounds)) {
           enteringFromBottom.push(target);
         }
       }
 
-      if (enteringFromBottom.length === 0) return;
-      if (isFlingActive(motion, now) || enteringFromBottom.length > SCROLL_JELLY_MAX_BATCH) return;
+      if (flinging || enteringFromBottom.length === 0 || enteringFromBottom.length > SCROLL_JELLY_MAX_BATCH) return;
 
       let triggered = 0;
       for (const el of enteringFromBottom) {

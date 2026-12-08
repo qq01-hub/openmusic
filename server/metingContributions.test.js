@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   bindRoomMusicAccount,
+  preparePersonalMusicAccount,
   buildAlreadySharedNotice,
   buildSharedContributionsFromCookies,
+  fetchMetingUserCloud,
   findExistingSharedCookie,
   normalizeKugouPlatform,
   normalizePersonalLibraryPic,
@@ -14,7 +16,15 @@ import {
   resolveNormalizedAccountUid,
   toPublicMusicAccount,
 } from './metingAdmin.js';
-import { mergeSharedMusicAccount } from './roomManager.js';
+import {
+  addToQueue,
+  addUser,
+  adminDestroyRoom,
+  createRoom,
+  getRoomCloudTrackOwner,
+  mergeSharedMusicAccount,
+  removeFromQueue,
+} from './roomManager.js';
 
 test('合并首页共享与房间共享有效 VIP/SVIP，过滤免费兜底号与失效号', () => {
   const cookies = [
@@ -592,4 +602,165 @@ test('房间绑定非 VIP 账号：QQ/网易/酷狗/汽水四平台均允许本�
     }
   }
   assert.deepEqual(unbindCalls, ['RM9999:tencent', 'RM9999:netease', 'RM9999:kugou', 'RM9999:qishui']);
+});
+
+test('fetchMetingUserCloud 正确归一化云盘歌曲与错误分类', async () => {
+  const okRes = await fetchMetingUserCloud('MUSIC_U=cloud-secret', {}, {
+    requestAdmin: async (path, options) => {
+      assert.equal(path, '/admin/openmusic?server=netease&type=user_cloud');
+      assert.equal(options.extraHeaders['X-OpenMusic-Cookie'], 'MUSIC_U=cloud-secret');
+      return {
+        ok: true,
+        data: {
+          songs: [
+            {
+              id: '186016',
+              title: '晴天',
+              author: '周杰伦',
+              album: '叶惠美',
+              pic: 'http://p1.music.126.net/a.jpg',
+              duration: 269000,
+              fileSize: 31457280,
+              bitrate: 999,
+            },
+          ],
+          total: 1,
+          size: 31457280,
+          maxSize: 107374182400,
+          hasMore: false,
+        },
+      };
+    },
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.data.total, 1);
+  assert.equal(okRes.data.songs[0].isCloud, true);
+  assert.equal(okRes.data.songs[0].source, 'netease');
+  assert.equal(okRes.data.songs[0].pic, 'https://p1.music.126.net/a.jpg');
+
+  const unsupported = await fetchMetingUserCloud('MUSIC_U=cloud-secret', {}, {
+    requestAdmin: async () => ({ ok: false, status: 400, code: 'INVALID_MUSIC_REQUEST', error: '房间私有接口参数无效' }),
+  });
+  assert.equal(unsupported.ok, false);
+  assert.equal(unsupported.status, 501);
+  assert.equal(unsupported.code, 'METING_USER_LIBRARY_UNSUPPORTED');
+
+  const expired = await fetchMetingUserCloud('MUSIC_U=expired', {}, {
+    requestAdmin: async () => ({ ok: false, status: 422, code: 'MUSIC_ACCOUNT_INVALID', error: '登录态失效' }),
+  });
+  assert.equal(expired.ok, false);
+  assert.equal(expired.code, 'MUSIC_ACCOUNT_INVALID');
+});
+
+test('房间云盘归属仅在服务端保存且绝不广播给前端，移出队列后立即回收借用权限', async () => {
+  const createdRoom = await createRoom({
+    name: '云盘测试房',
+    creatorId: 'owner-u1',
+    ownerAccountId: 'acct_owner_123456789012',
+  });
+  const roomId = createdRoom.id;
+  try {
+    addUser(roomId, 'owner-u1', '房主', { connectionId: 'sock-owner-1' });
+
+    // 先放一首普通歌占住 current，使云盘歌留在 queue 便于验证移出回收
+    await addToQueue(
+      roomId,
+      { id: '10001', source: 'netease', name: '占位歌', artist: '歌手A' },
+      { id: 'owner-u1', nickname: '房主' },
+      { connectionId: 'sock-owner-1' },
+    );
+
+    // 未经服务端校验 cloudOwner 时，客户端传来的 isCloud 必须被剥离且不登记归属
+    const forged = await addToQueue(
+      roomId,
+      { id: '20002', source: 'netease', name: '伪造云盘', artist: '歌手B', isCloud: true },
+      { id: 'owner-u1', nickname: '房主' },
+      { connectionId: 'sock-owner-1' },
+    );
+    assert.equal(forged.error, undefined);
+    assert.equal(getRoomCloudTrackOwner(roomId, '20002'), null);
+    assert.equal(forged.room.queue.find((s) => s.id === '20002')?.isCloud, undefined);
+
+    // 经服务端校验后登记 cloudOwner：公开快照绝不暴露 cloudTrackOwners 或 accountId
+    const added = await addToQueue(
+      roomId,
+      { id: '30003', source: 'netease', name: '云盘私有曲', artist: '歌手C', isCloud: true },
+      { id: 'owner-u1', nickname: '房主' },
+      { connectionId: 'sock-owner-1', cloudOwner: { userId: 'guest-u2', accountId: 'acct_guest_123456789012' } },
+    );
+    assert.equal(added.error, undefined);
+    assert.equal('cloudTrackOwners' in added.room, false);
+    const publicEntry = added.room.queue.find((s) => s.id === '30003');
+    assert.equal(publicEntry?.isCloud, true);
+    assert.equal('accountId' in (publicEntry || {}), false);
+
+    assert.deepEqual(
+      {
+        userId: getRoomCloudTrackOwner(roomId, '30003')?.userId,
+        accountId: getRoomCloudTrackOwner(roomId, '30003')?.accountId,
+      },
+      { userId: 'guest-u2', accountId: 'acct_guest_123456789012' },
+    );
+
+    // 移出队列后立刻不可再借用云盘上传者凭证
+    const removed = removeFromQueue(roomId, 'owner-u1', publicEntry.queueId, 'sock-owner-1');
+    assert.equal(removed.error, undefined);
+    assert.equal(getRoomCloudTrackOwner(roomId, '30003'), null);
+  } finally {
+    adminDestroyRoom(roomId);
+  }
+});
+
+test('preparePersonalMusicAccount 校验并标准化普通成员四平台个人账号且不修改房间状态', async () => {
+  const invalidPlat = await preparePersonalMusicAccount({
+    accountId: 'acct_member_123456789012',
+    platform: 'invalid',
+    cookie: 'token=1',
+  });
+  assert.equal(invalidPlat.ok, false);
+
+  const nonVip = await preparePersonalMusicAccount({
+    accountId: 'acct_member_123456789012',
+    platform: 'netease',
+    cookie: 'MUSIC_U=member-cookie-1',
+    providerName: '普通成员A',
+  }, {
+    validate: async () => ({
+      ok: true,
+      data: {
+        valid: true,
+        hasVip: false,
+        hasSvip: false,
+        userInfo: { userId: 10086, nickname: '小听友', avatarUrl: 'https://p1.music.126.net/u.jpg' },
+      },
+    }),
+  });
+  assert.equal(nonVip.ok, true);
+  assert.equal(nonVip.cookie, 'MUSIC_U=member-cookie-1');
+  assert.equal(nonVip.data.cookieId, 'personal-acct_member_123456789012-netease');
+  assert.equal(nonVip.data.hasVip, false);
+  assert.equal(nonVip.data.shared, false);
+  assert.equal(nonVip.data.nickname, '小听友');
+
+  const kugouStd = await preparePersonalMusicAccount({
+    accountId: 'acct_member_123456789012',
+    platform: 'kugou',
+    cookie: 'token=kg123',
+    kugouPlatform: 'standard',
+  }, {
+    validate: async () => ({
+      ok: true,
+      data: {
+        valid: true,
+        hasVip: true,
+        hasSvip: true,
+        kugouPlatform: 'standard',
+        userInfo: { userId: '9988', nickname: '酷狗会员', isSvip: true },
+      },
+    }),
+  });
+  assert.equal(kugouStd.ok, true);
+  assert.equal(kugouStd.data.kugouPlatform, 'standard');
+  assert.equal(kugouStd.data.hasSvip, true);
+  assert.match(kugouStd.cookie, /KUGOU_API_PLATFORM=standard/);
 });

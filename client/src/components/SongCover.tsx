@@ -4,8 +4,11 @@ import { getCoverPixelSize, getFallbackCoverUrl, type CoverSize } from '../lib/c
 import {
   buildCroppedCoverDataUrl,
   canUseAnonymousCorsForCover,
+  cancelScheduledCoverBorderTrim,
   getCachedCoverBorderTrim,
   inspectCoverBorderTrim,
+  isListScrollActive,
+  scheduleCoverBorderTrim,
   supportsObjectViewBox,
   type CoverBorderTrim,
 } from '../lib/coverBorderTrim';
@@ -66,11 +69,10 @@ export default memo(function SongCover({
     ? ({ objectViewBox: activeTrim.objectViewBox } as CSSProperties)
     : undefined;
   const imgRef = useRef<HTMLImageElement>(null);
+  const srcRef = useRef(src);
+  srcRef.current = src;
 
-  const applyDetectedTrim = (img: HTMLImageElement, sourceUrl: string) => {
-    if (!allowCors) return;
-    const existing = getCachedCoverBorderTrim(sourceUrl);
-    const detected = existing !== undefined ? existing : inspectCoverBorderTrim(img, sourceUrl);
+  const applyTrimResult = (img: HTMLImageElement, sourceUrl: string, detected: CoverBorderTrim | null) => {
     if (!detected) return;
     if (supportsObjectViewBox()) {
       img.style.setProperty('object-view-box', detected.objectViewBox);
@@ -87,7 +89,25 @@ export default memo(function SongCover({
     }
   };
 
-  // 未命中浏览器缓存的外链图首次加载通过独立关键帧柔滑淡入（不覆写父级 transition-transform）；已缓存图零延迟直出
+  const applyDetectedTrim = (img: HTMLImageElement, sourceUrl: string) => {
+    if (!allowCors) return;
+    const existing = getCachedCoverBorderTrim(sourceUrl);
+    if (existing !== undefined) {
+      applyTrimResult(img, sourceUrl, existing);
+      return;
+    }
+    if (eager && !isListScrollActive()) {
+      applyTrimResult(img, sourceUrl, inspectCoverBorderTrim(img, sourceUrl));
+      return;
+    }
+    scheduleCoverBorderTrim(img, sourceUrl, (detected) => {
+      if (imgRef.current !== img || srcRef.current !== sourceUrl) return;
+      applyTrimResult(img, sourceUrl, detected);
+    });
+  };
+
+  // 首屏/非懒加载外链图首次加载通过独立关键帧柔滑淡入；懒加载列表缩略图跳过 opacity 写入避免冷滚时大量样式重算
+  const useFadeIn = !lazy || eager;
   useLayoutEffect(() => {
     const img = imgRef.current;
     if (!img || renderSrc.startsWith('data:')) return;
@@ -98,10 +118,15 @@ export default memo(function SongCover({
     if (img.complete && img.naturalWidth > 0) {
       applyDetectedTrim(img, src);
       img.style.opacity = '';
-      return;
+    } else if (useFadeIn) {
+      img.style.opacity = '0';
+    } else if (img.style.opacity) {
+      img.style.opacity = '';
     }
-    img.style.opacity = '0';
-  }, [renderSrc, src, allowCors, useViewBox]);
+    return () => {
+      cancelScheduledCoverBorderTrim(img);
+    };
+  }, [renderSrc, src, allowCors, useViewBox, useFadeIn]);
 
   return (
     <img
@@ -125,7 +150,9 @@ export default memo(function SongCover({
         }
         if (img.style.opacity === '0') {
           img.style.opacity = '';
-          img.classList.add('om-cover-fade-in');
+          if (!isListScrollActive()) {
+            img.classList.add('om-cover-fade-in');
+          }
         }
       }}
       onAnimationEnd={(event) => {

@@ -39,6 +39,7 @@ export default function TiltedCard({
 }: TiltedCardProps) {
   const ref = useRef<HTMLButtonElement>(null);
   const rafRef = useRef<number | null>(null);
+  const settleTimerRef = useRef<number | null>(null);
   const reduceRef = useRef(false);
   const rectRef = useRef<DOMRect | null>(null);
   const invalidateCleanupRef = useRef<(() => void) | null>(null);
@@ -47,6 +48,13 @@ export default function TiltedCard({
     reduceRef.current =
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
       || window.matchMedia('(pointer: coarse)').matches;
+  }, []);
+
+  const clearSettleTimer = useCallback(() => {
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
   }, []);
 
   const clearRectCache = useCallback(() => {
@@ -59,6 +67,8 @@ export default function TiltedCard({
     if (disabled || reduceRef.current) return;
     const el = ref.current;
     if (!el) return;
+    clearSettleTimer();
+    el.dataset.tilting = 'true';
     rectRef.current = el.getBoundingClientRect();
     if (!invalidateCleanupRef.current) {
       const invalidate = () => {
@@ -75,16 +85,29 @@ export default function TiltedCard({
 
   const reset = useCallback(() => {
     clearRectCache();
+    clearSettleTimer();
     const el = ref.current;
     if (!el) return;
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    el.style.setProperty('--tc-rx', '0deg');
-    el.style.setProperty('--tc-ry', '0deg');
-    el.style.setProperty('--tc-scale', '1');
-    el.style.setProperty('--tc-mx', '50%');
-    el.style.setProperty('--tc-my', '50%');
-    el.style.willChange = '';
-  }, [clearRectCache]);
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (el.dataset.tilting === 'true') {
+      el.style.transform = 'perspective(900px) rotateX(0deg) rotateY(0deg) scale(1)';
+      el.style.setProperty('--tc-mx', '50%');
+      el.style.setProperty('--tc-my', '50%');
+      // 等回弹动画结束后卸载 3D 合成层，避免所有闲置卡片常驻 preserve-3d 渲染面
+      settleTimerRef.current = window.setTimeout(() => {
+        settleTimerRef.current = null;
+        el.style.transform = '';
+        el.style.willChange = '';
+        delete el.dataset.tilting;
+      }, 220);
+    } else {
+      el.style.transform = '';
+      el.style.willChange = '';
+    }
+  }, [clearRectCache, clearSettleTimer]);
 
   const onMove: MouseEventHandler<HTMLButtonElement> = (e) => {
     if (disabled || reduceRef.current) return;
@@ -97,10 +120,13 @@ export default function TiltedCard({
     const py = (e.clientY - rect.top) / rect.height;
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      clearSettleTimer();
+      el.dataset.tilting = 'true';
       el.style.willChange = 'transform';
-      el.style.setProperty('--tc-rx', `${((0.5 - py) * rotateAmplitude).toFixed(2)}deg`);
-      el.style.setProperty('--tc-ry', `${((px - 0.5) * rotateAmplitude * 1.15).toFixed(2)}deg`);
-      el.style.setProperty('--tc-scale', String(scaleOnHover));
+      const rx = ((0.5 - py) * rotateAmplitude).toFixed(2);
+      const ry = ((px - 0.5) * rotateAmplitude * 1.15).toFixed(2);
+      el.style.transform = `perspective(900px) rotateX(${rx}deg) rotateY(${ry}deg) scale(${scaleOnHover})`;
       el.style.setProperty('--tc-mx', `${px * 100}%`);
       el.style.setProperty('--tc-my', `${py * 100}%`);
     });
@@ -108,17 +134,15 @@ export default function TiltedCard({
 
   useEffect(() => () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    clearSettleTimer();
     clearRectCache();
-  }, [clearRectCache]);
+  }, [clearRectCache, clearSettleTimer]);
 
   const style: CSSProperties | undefined = disabled
     ? externalStyle
     : {
         ...externalStyle,
-        transform:
-          'perspective(900px) rotateX(var(--tc-rx, 0deg)) rotateY(var(--tc-ry, 0deg)) scale(var(--tc-scale, 1))',
         transition: 'transform 0.18s ease-out, border-color 0.3s ease, box-shadow 0.3s ease',
-        transformStyle: 'preserve-3d',
       };
 
   const buttonProps: ButtonHTMLAttributes<HTMLButtonElement> = {
@@ -148,7 +172,7 @@ export default function TiltedCard({
           className="rb-tilted-card__glare pointer-events-none absolute inset-0 z-10 opacity-0 transition-opacity duration-300"
         />
       )}
-      <div className="relative z-[2]" style={{ transformStyle: 'preserve-3d' }}>
+      <div className="rb-tilted-card__content relative z-[2]">
         {children}
       </div>
     </button>

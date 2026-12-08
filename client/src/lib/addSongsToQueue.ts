@@ -12,6 +12,7 @@ function toSongPayload(song: SearchResult): Song {
     duration: song.duration,
     url: song.url,
     lrc: song.lrc,
+    ...(song.isCloud === true && song.source === 'netease' ? { isCloud: true } : {}),
   };
 }
 

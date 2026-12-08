@@ -2,7 +2,7 @@ import { memo, useState, useEffect, useLayoutEffect, useCallback, useRef } from 
 import { Check, Flame, Heart, Plus, Loader2, Sparkles, ThumbsUp } from 'lucide-react';
 import type { RoomHighlightItem, SearchResult } from '../types';
 import { songKey } from '../api/music';
-import { useVirtualListWindow } from '../hooks/useVirtualListWindow';
+import { useProgressiveRenderCount, useVirtualListWindow } from '../hooks/useVirtualListWindow';
 import { useRoomQueueKeys } from '../hooks/useRoomSongKeySets';
 import { isHostPageHidden } from '../hooks/useVisualRenderPolicy';
 import { useRoomStore } from '../stores/roomStore';
@@ -37,6 +37,8 @@ const TOPLIST_LIMIT = 200;
 const PLATFORM_LIMIT = 100;
 const HIGHLIGHTS_LIMIT = 40;
 const COMPACT_LIMIT = 30;
+const TAB_FRESH_TTL_MS = 30_000;
+const HOT_RANK_SOURCES: readonly HotRankSource[] = ['netease', 'platform', 'highlights'];
 type HotRankSong = SearchResult & Partial<Pick<RoomHighlightItem, 'favoriteCount' | 'likeCount' | 'playCount'>>;
 type HotRankView = {
   title: string;
@@ -44,6 +46,38 @@ type HotRankView = {
   loading: boolean;
   error: string;
 };
+
+function areHotRankSongsEqual(prev: HotRankSong[], next: HotRankSong[]): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+    if (
+      a.id !== b.id
+      || a.source !== b.source
+      || a.name !== b.name
+      || a.artist !== b.artist
+      || (a.pic || '') !== (b.pic || '')
+      || (a.favoriteCount || 0) !== (b.favoriteCount || 0)
+      || (a.likeCount || 0) !== (b.likeCount || 0)
+      || (a.playCount || 0) !== (b.playCount || 0)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getHotRankEmptyHint(viewSource: HotRankSource): string {
+  if (viewSource === 'highlights') {
+    return '本房精选自动沉淀中，完播、点赞或收藏的歌会出现在这里';
+  }
+  if (viewSource === 'platform') {
+    return '暂无平台热榜，播完点歌会出现在这里';
+  }
+  return '暂无热榜歌曲';
+}
 
 function rankClass(rank: number) {
   if (rank === 1) return 'text-amber-300 font-bold tabular-nums drop-shadow-[0_0_8px_rgba(251,191,36,0.35)]';
@@ -86,7 +120,7 @@ const ToplistRow = memo(function ToplistRow({
 
   return (
     <div
-      className={`group flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition-[background-color] duration-150 hover:bg-white/[0.06] ${
+      className={`om-hot-row group flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition-[background-color] duration-150 hover:bg-white/[0.06] ${
         rowFlashing ? 'om-row-added-flash' : ''
       }`}
       onDoubleClick={() => onAdd(song)}
@@ -97,7 +131,7 @@ const ToplistRow = memo(function ToplistRow({
       <SongCover
         song={song}
         size="thumb"
-        lazy={false}
+        lazy={rank > 20}
         className="h-9 w-9 flex-shrink-0 rounded-lg bg-netease-card object-cover ring-1 ring-white/[0.08]"
       />
       <div className="min-w-0 flex-1 self-stretch flex flex-col justify-center gap-0.5">
@@ -291,6 +325,97 @@ function SourceSwitch({
   );
 }
 
+const HotRankListPane = memo(function HotRankListPane({
+  viewSource,
+  view,
+  active,
+  addingId,
+  queueKeys,
+  onAdd,
+}: {
+  viewSource: HotRankSource;
+  view: HotRankView;
+  active: boolean;
+  addingId: string | null;
+  queueKeys: Set<string>;
+  onAdd: (song: SearchResult) => void;
+}) {
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
+  // 渐进补齐全量 + 行级 content-visibility: auto：避免 200 行内滚动途中反复卸载/重建 DOM 与图片，让快速滚屏全程留在 GPU 合成线程
+  const progressiveCount = useProgressiveRenderCount(view.songs.length, viewSource, 24, 28);
+  const { startIndex, endIndex, topSpacerPx, bottomSpacerPx } = useVirtualListWindow(scrollBodyRef, {
+    count: progressiveCount,
+    itemSize: 52,
+    minVirtualCount: 250,
+    defaultViewportHeight: 680,
+    resetKey: viewSource,
+    jellyScroll: active,
+  });
+
+  const emptyHint = getHotRankEmptyHint(viewSource);
+
+  let content: React.ReactNode;
+  if (view.loading && view.songs.length === 0) {
+    content = <MusicLoading label="正在加载热榜" compact />;
+  } else if (view.error && view.songs.length === 0) {
+    content = (
+      <div className="flex flex-col items-center justify-center px-3 py-12 text-netease-muted">
+        <Flame className="mb-2 h-6 w-6 opacity-30" />
+        <p className="text-center text-xs">{view.error}</p>
+      </div>
+    );
+  } else if (view.songs.length === 0) {
+    content = (
+      <div className="flex flex-col items-center justify-center px-3 py-12 text-netease-muted">
+        <Flame className="mb-2 h-6 w-6 opacity-30" />
+        <p className="text-center text-xs">{emptyHint}</p>
+      </div>
+    );
+  } else {
+    const visibleSongs = startIndex === 0 && endIndex === view.songs.length
+      ? view.songs
+      : view.songs.slice(startIndex, endIndex);
+    content = (
+      <div
+        className="space-y-1"
+        style={topSpacerPx > 0 || bottomSpacerPx > 0
+          ? { paddingTop: topSpacerPx, paddingBottom: bottomSpacerPx }
+          : undefined}
+      >
+        {visibleSongs.map((song, idx) => {
+          const rank = startIndex + idx + 1;
+          const key = songKey(song);
+          return (
+            <ToplistRow
+              key={key}
+              song={song}
+              rank={rank}
+              isAdding={addingId === key}
+              inQueue={queueKeys.has(key)}
+              onAdd={onAdd}
+              showSignals={viewSource === 'highlights'}
+            />
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={scrollBodyRef}
+      aria-hidden={!active}
+      className={`room-modal-scroll absolute inset-0 overflow-y-auto overscroll-contain px-1.5 pb-3 pt-1 ${
+        active
+          ? 'visible z-[1] opacity-100 pointer-events-auto'
+          : 'invisible z-0 opacity-0 pointer-events-none'
+      }`}
+    >
+      {content}
+    </div>
+  );
+});
+
 export default memo(function HotSongPanel({
   addingId,
   onAdd,
@@ -307,12 +432,12 @@ export default memo(function HotSongPanel({
     neteaseEnabled,
     hasRoom: Boolean(roomId),
   });
-  const cached = source === 'netease' ? peekNeteaseHotToplist(TOPLIST_LIMIT) : null;
+  const cached = peekNeteaseHotToplist(TOPLIST_LIMIT);
   const [views, setViews] = useState<Record<HotRankSource, HotRankView>>(() => ({
     netease: {
       title: cached?.name?.trim() || '网易热榜',
       songs: cached?.songs ?? [],
-      loading: !cached,
+      loading: source === 'netease' && !cached,
       error: '',
     },
     platform: {
@@ -328,19 +453,40 @@ export default memo(function HotSongPanel({
       error: '',
     },
   }));
+  // 按需保活已访问过的分栏，切回时零 DOM 卸载与图片重载，并保留各自滚动位置
+  const [mountedSources, setMountedSources] = useState<Record<HotRankSource, boolean>>(() => ({
+    netease: source === 'netease',
+    platform: source === 'platform',
+    highlights: source === 'highlights',
+  }));
+  useEffect(() => {
+    setMountedSources((prev) => (prev[source] ? prev : { ...prev, [source]: true }));
+  }, [source]);
+
+  const viewsRef = useRef(views);
+  viewsRef.current = views;
+  const lastFetchedAtRef = useRef<Record<HotRankSource, number>>({
+    netease: cached ? Date.now() : 0,
+    platform: 0,
+    highlights: 0,
+  });
+  const highlightsRoomIdRef = useRef(roomId);
+  useEffect(() => {
+    if (highlightsRoomIdRef.current === roomId) return;
+    highlightsRoomIdRef.current = roomId;
+    lastFetchedAtRef.current.highlights = 0;
+    setViews((prev) => ({
+      ...prev,
+      highlights: { title: '本房精选', songs: [], loading: false, error: '' },
+    }));
+  }, [roomId]);
+
   const currentView = views[source];
-  const scrollBodyRef = useRef<HTMLDivElement>(null);
   const onAddRef = useRef(onAdd);
   onAddRef.current = onAdd;
   const handleRowAdd = useCallback((song: SearchResult) => {
     onAddRef.current(song);
   }, []);
-  const { startIndex, endIndex, topSpacerPx, bottomSpacerPx } = useVirtualListWindow(scrollBodyRef, {
-    count: compact ? 0 : currentView.songs.length,
-    itemSize: 52,
-    defaultViewportHeight: 680,
-    resetKey: source,
-  });
 
   const handleSourceChange = useCallback((next: HotRankSource) => {
     setPreferredSource(next);
@@ -354,13 +500,21 @@ export default memo(function HotSongPanel({
       if (source === 'netease') {
         const hit = peekNeteaseHotToplist(TOPLIST_LIMIT);
         if (hit && !silent) {
-          setViews((prev) => ({
-            ...prev,
-            netease: { title: hit.name?.trim() || '网易热榜', songs: hit.songs, error: '', loading: false },
-          }));
+          lastFetchedAtRef.current.netease = Date.now();
+          setViews((prev) => {
+            const nextTitle = hit.name?.trim() || '网易热榜';
+            if (prev.netease.title === nextTitle && !prev.netease.loading && !prev.netease.error && areHotRankSongsEqual(prev.netease.songs, hit.songs)) {
+              return prev;
+            }
+            return {
+              ...prev,
+              netease: { title: nextTitle, songs: hit.songs, error: '', loading: false },
+            };
+          });
           return;
         }
-        if (!silent) {
+        const hasSongs = viewsRef.current.netease.songs.length > 0;
+        if (!silent && !hasSongs) {
           setViews((prev) => ({
             ...prev,
             netease: { ...prev.netease, loading: true, error: '', title: '网易热榜' },
@@ -369,27 +523,37 @@ export default memo(function HotSongPanel({
         try {
           const data = await getNeteaseHotToplist(TOPLIST_LIMIT);
           if (cancelled) return;
-          setViews((prev) => ({
-            ...prev,
-            netease: { title: data.name?.trim() || '网易热榜', songs: data.songs, error: '', loading: false },
-          }));
+          lastFetchedAtRef.current.netease = Date.now();
+          setViews((prev) => {
+            const nextTitle = data.name?.trim() || '网易热榜';
+            if (prev.netease.title === nextTitle && !prev.netease.loading && !prev.netease.error && areHotRankSongsEqual(prev.netease.songs, data.songs)) {
+              return prev;
+            }
+            return {
+              ...prev,
+              netease: { title: nextTitle, songs: data.songs, error: '', loading: false },
+            };
+          });
         } catch (err: unknown) {
           if (cancelled) return;
-          if (!silent) {
+          if (!silent && !hasSongs) {
             setViews((prev) => ({
               ...prev,
               netease: { ...prev.netease, error: err instanceof Error ? err.message : '加载失败', loading: false },
             }));
           }
-        } finally {
-          // 成功/失败分支已更新对应平台状态。
         }
         return;
       }
 
       if (source === 'highlights') {
         if (!roomId) return;
-        if (!silent) {
+        const hasSongs = viewsRef.current.highlights.songs.length > 0;
+        const isFresh = hasSongs
+          && highlightsRoomIdRef.current === roomId
+          && Date.now() - lastFetchedAtRef.current.highlights < TAB_FRESH_TTL_MS;
+        if (!silent && isFresh) return;
+        if (!silent && !hasSongs) {
           setViews((prev) => ({
             ...prev,
             highlights: { ...prev.highlights, loading: true, error: '', title: '本房精选' },
@@ -398,13 +562,19 @@ export default memo(function HotSongPanel({
         try {
           const data = await getRoomHighlights(roomId, HIGHLIGHTS_LIMIT);
           if (cancelled) return;
-          setViews((prev) => ({
-            ...prev,
-            highlights: { title: '本房精选', songs: data, error: '', loading: false },
-          }));
+          lastFetchedAtRef.current.highlights = Date.now();
+          setViews((prev) => {
+            if (!prev.highlights.loading && !prev.highlights.error && areHotRankSongsEqual(prev.highlights.songs, data)) {
+              return prev;
+            }
+            return {
+              ...prev,
+              highlights: { title: '本房精选', songs: data, error: '', loading: false },
+            };
+          });
         } catch (err: unknown) {
           if (cancelled) return;
-          if (!silent) {
+          if (!silent && !hasSongs) {
             setViews((prev) => ({
               ...prev,
               highlights: { ...prev.highlights, error: err instanceof Error ? err.message : '加载失败', loading: false },
@@ -414,7 +584,10 @@ export default memo(function HotSongPanel({
         return;
       }
 
-      if (!silent) {
+      const hasSongs = viewsRef.current.platform.songs.length > 0;
+      const isFresh = hasSongs && Date.now() - lastFetchedAtRef.current.platform < TAB_FRESH_TTL_MS;
+      if (!silent && isFresh) return;
+      if (!silent && !hasSongs) {
         setViews((prev) => ({
           ...prev,
           platform: { ...prev.platform, loading: true, error: '', title: '平台热榜' },
@@ -423,30 +596,34 @@ export default memo(function HotSongPanel({
       try {
         const data = await getPlatformHotSongs(PLATFORM_LIMIT);
         if (cancelled) return;
+        lastFetchedAtRef.current.platform = Date.now();
         // 不展示 count，只复用热榜行布局
         const nextSongs = data.map((song) => ({
-            id: song.id,
-            source: song.source,
-            name: song.name,
-            artist: song.artist,
-            album: song.album,
-            pic: song.pic,
-            duration: song.duration,
-          }));
-        setViews((prev) => ({
-          ...prev,
-          platform: { title: '平台热榜', songs: nextSongs, error: '', loading: false },
+          id: song.id,
+          source: song.source,
+          name: song.name,
+          artist: song.artist,
+          album: song.album,
+          pic: song.pic,
+          duration: song.duration,
         }));
+        setViews((prev) => {
+          if (!prev.platform.loading && !prev.platform.error && areHotRankSongsEqual(prev.platform.songs, nextSongs)) {
+            return prev;
+          }
+          return {
+            ...prev,
+            platform: { title: '平台热榜', songs: nextSongs, error: '', loading: false },
+          };
+        });
       } catch (err: unknown) {
         if (cancelled) return;
-        if (!silent) {
+        if (!silent && !hasSongs) {
           setViews((prev) => ({
             ...prev,
             platform: { ...prev.platform, error: err instanceof Error ? err.message : '加载失败', loading: false },
           }));
         }
-      } finally {
-        // 成功/失败分支已更新对应平台状态。
       }
     };
 
@@ -458,7 +635,7 @@ export default memo(function HotSongPanel({
       timer = window.setInterval(() => {
         if (isHostPageHidden()) return;
         void load(true);
-      }, 30_000);
+      }, TAB_FRESH_TTL_MS);
     }
 
     return () => {
@@ -467,69 +644,28 @@ export default memo(function HotSongPanel({
     };
   }, [source, neteaseEnabled, roomId]);
 
-  const renderBody = (viewSource: HotRankSource) => {
+  const renderCompactBody = (viewSource: HotRankSource) => {
     const view = views[viewSource];
-    const displaySongs = compact ? view.songs.slice(0, compactLimit) : view.songs;
-    const emptyHint = viewSource === 'highlights'
-      ? '本房精选自动沉淀中，完播、点赞或收藏的歌会出现在这里'
-      : viewSource === 'platform'
-        ? '暂无平台热榜，播完点歌会出现在这里'
-        : '暂无热榜歌曲';
+    const displaySongs = view.songs.slice(0, compactLimit);
+    const emptyHint = getHotRankEmptyHint(viewSource);
 
     if (view.loading && view.songs.length === 0) {
-      return compact ? (
-        <MusicLoading label="正在加载热榜" compact />
-      ) : (
-        <MusicLoading label="正在加载热榜" compact />
-      );
+      return <MusicLoading label="正在加载热榜" compact />;
     }
     if (view.error && view.songs.length === 0) {
-      return compact ? (
-        <p className="py-3 text-center text-xs text-netease-muted">{view.error}</p>
-      ) : (
-        <div className="flex flex-col items-center justify-center px-3 py-12 text-netease-muted">
-          <Flame className="mb-2 h-6 w-6 opacity-30" />
-          <p className="text-center text-xs">{view.error}</p>
-        </div>
-      );
+      return <p className="py-3 text-center text-xs text-netease-muted">{view.error}</p>;
     }
     if (displaySongs.length === 0) {
-      return compact ? (
-        <p className="py-3 text-center text-xs text-netease-muted">{emptyHint}</p>
-      ) : (
-        <div className="flex flex-col items-center justify-center px-3 py-12 text-netease-muted">
-          <Flame className="mb-2 h-6 w-6 opacity-30" />
-          <p className="text-center text-xs">{emptyHint}</p>
-        </div>
-      );
+      return <p className="py-3 text-center text-xs text-netease-muted">{emptyHint}</p>;
     }
-    if (compact) {
-      return (
-        <div className="overflow-x-auto overscroll-x-contain touch-pan-x pb-0.5 [-webkit-overflow-scrolling:touch]">
-          <div className="flex w-max gap-2.5">
-            {displaySongs.map((song, i) => {
-              const key = songKey(song);
-              return <CompactToplistCard key={key} song={song} rank={i + 1} isAdding={addingId === key} inQueue={queueKeys.has(key)} onAdd={handleRowAdd} />;
-            })}
-          </div>
-        </div>
-      );
-    }
-    const visibleSongs = startIndex === 0 && endIndex === displaySongs.length
-      ? displaySongs
-      : displaySongs.slice(startIndex, endIndex);
     return (
-      <div
-        className="space-y-1"
-        style={topSpacerPx > 0 || bottomSpacerPx > 0
-          ? { paddingTop: topSpacerPx, paddingBottom: bottomSpacerPx }
-          : undefined}
-      >
-        {visibleSongs.map((song, idx) => {
-          const rank = startIndex + idx + 1;
-          const key = songKey(song);
-          return <ToplistRow key={key} song={song} rank={rank} isAdding={addingId === key} inQueue={queueKeys.has(key)} onAdd={handleRowAdd} showSignals={viewSource === 'highlights'} />;
-        })}
+      <div className="overflow-x-auto overscroll-x-contain touch-pan-x pb-0.5 [-webkit-overflow-scrolling:touch]">
+        <div className="flex w-max gap-2.5">
+          {displaySongs.map((song, i) => {
+            const key = songKey(song);
+            return <CompactToplistCard key={key} song={song} rank={i + 1} isAdding={addingId === key} inQueue={queueKeys.has(key)} onAdd={handleRowAdd} />;
+          })}
+        </div>
       </div>
     );
   };
@@ -551,7 +687,13 @@ export default memo(function HotSongPanel({
       <div className="surface-panel room-main-panel room-main-panel--hot flex-shrink-0 overflow-hidden rounded-2xl">
         {header}
         <div className="room-panel-divider border-t px-2 pb-2 pt-1.5">
-          {renderBody(source)}
+          {HOT_RANK_SOURCES.map((tabSource) => (
+            mountedSources[tabSource] ? (
+              <div key={tabSource} hidden={tabSource !== source}>
+                {renderCompactBody(tabSource)}
+              </div>
+            ) : null
+          ))}
         </div>
       </div>
     );
@@ -567,11 +709,20 @@ export default memo(function HotSongPanel({
     >
       <div className="room-panel-divider border-b">{header}</div>
 
-      <div
-        ref={scrollBodyRef}
-        className="room-modal-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-3 pt-1 [-webkit-mask-image:linear-gradient(180deg,#000_0%,#000_calc(100%-22px),transparent_100%)] [mask-image:linear-gradient(180deg,#000_0%,#000_calc(100%-22px),transparent_100%)]"
-      >
-        {renderBody(source)}
+      <div className="relative min-h-0 flex-1">
+        {HOT_RANK_SOURCES.map((tabSource) => (
+          mountedSources[tabSource] ? (
+            <HotRankListPane
+              key={tabSource}
+              viewSource={tabSource}
+              view={views[tabSource]}
+              active={tabSource === source}
+              addingId={addingId}
+              queueKeys={queueKeys}
+              onAdd={handleRowAdd}
+            />
+          ) : null
+        ))}
       </div>
     </div>
   );

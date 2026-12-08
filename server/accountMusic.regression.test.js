@@ -142,6 +142,18 @@ test('拒绝无效账户、平台、无会员共享和后台关闭的共享', as
   await assert.rejects(disabled.setShared(accountId, 'netease', true), { code: 'SHARED_MEMBERSHIP_DISABLED' });
 });
 
+test('上游返回 alreadyShared 时透传标记且保留个人凭证', async () => {
+  const { service } = setup({
+    share: async () => ({ ok: false, code: 'ALREADY_SHARED', alreadyShared: true, error: '该账号已共享', status: 409 }),
+  });
+  await service.save(accountId, 'netease', metadata, 'private-cookie');
+  await assert.rejects(
+    service.setShared(accountId, 'netease', true),
+    (err) => err?.code === 'ALREADY_SHARED' && err?.alreadyShared === true,
+  );
+  assert.equal((await service.list(accountId)).netease.shared, false);
+});
+
 test('上游共享失败保留账号凭证和原共享状态', async () => {
   const { service } = setup({ share: async () => ({ ok: false, error: 'upstream failed' }) });
   await service.save(accountId, 'netease', metadata, 'private-cookie');

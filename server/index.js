@@ -36,12 +36,14 @@ import {
   contributeMusicAccount,
   revokeMusicContribution,
   bindRoomMusicAccount,
+  preparePersonalMusicAccount,
   fetchRoomMusicAccounts,
   fetchRoomMusicAccountCredentials,
   fetchMusicContributions,
   fetchMetingUserProfile,
   fetchMetingUserPlaylists,
   fetchMetingUserPlaylistTracks,
+  fetchMetingUserCloud,
   syncMetingUserFavorite,
   normalizePersonalLibraryProfile,
   getMetingQualityCapabilities,
@@ -149,6 +151,7 @@ import {
   mergeSharedMusicAccount,
   mergeRoomMusicAccountsWithUpstream,
   getRoomMusicAccountCookie,
+  getRoomCloudTrackOwner,
   setRoomAnnouncement,
   setRoomCustomCover,
   setChatHistoryVisibleOnJoin,
@@ -969,6 +972,7 @@ function sanitizeClientSong(song) {
     artist,
     album: limitText(song.album, 100) || undefined,
     pic: limitText(song.pic, 1000) || undefined,
+    ...(source === 'netease' && song.isCloud === true ? { isCloud: true } : {}),
     // 不信任客户端上报的时长，避免伪造超短 duration 触发自动切歌
   };
 
@@ -2028,6 +2032,42 @@ app.get('/api/meting', async (req, res) => {
     const thumbPx = req.riskMetingFallback ? 0 : parseInt(String(req.query.size || ''), 10) || 0;
     delete query.size;
     const requestPresence = req.riskMetingFallback ? null : presence;
+    // 网易云云盘歌曲：仅该曲目的 type=url 借用一次云盘主人 Cookie，其余请求（lrc/pic/普通歌）全部继续走共用通道
+    let cloudUrlContext = null;
+    if (!req.riskMetingFallback && source === 'netease' && query.type === 'url' && query.id) {
+      const targetSongId = String(query.id).trim();
+      let cloudEntry = null;
+      let cloudScope = '';
+      if (requestPresence?.roomId) {
+        const cloudOwner = getRoomCloudTrackOwner(requestPresence.roomId, targetSongId);
+        if (cloudOwner) {
+          cloudEntry = await resolveNeteaseCredentialForOwner({
+            roomId: requestPresence.roomId,
+            userId: cloudOwner.userId,
+            accountId: cloudOwner.accountId,
+          });
+        }
+      }
+      if (!cloudEntry && hasRecentUserCloudSongId(identity.userId, targetSongId)) {
+        const callerEntries = await resolveCallerMusicLibraryEntries(req, identity, requestPresence?.roomId || '');
+        if (callerEntries.netease?.cookie) {
+          cloudEntry = callerEntries.netease;
+          cloudScope = identity.userId;
+        }
+      }
+      if (cloudEntry?.cookie) {
+        cloudUrlContext = {
+          cloudUrlCookie: cloudEntry.cookie,
+          cloudUrlSongId: targetSongId,
+          cloudUrlScope: cloudScope,
+          onCloudCookieInvalid: async (failedCookie) => {
+            if (failedCookie === cloudEntry.cookie) {
+              await handlePersonalLibraryInvalidation(cloudEntry, 'netease');
+            }
+          },
+        };
+      }
+    }
     await runWithMetingRequestContext(
       {
         userId: identity.userId,
@@ -2035,6 +2075,7 @@ app.get('/api/meting', async (req, res) => {
         clientIp: getRequestIp(req),
         roomId: requestPresence?.roomId || '',
         roomName: requestPresence?.roomName || '',
+        ...(cloudUrlContext || {}),
       },
       () => proxyMetingResponse(query, res, thumbPx, String(query.type || ''), req),
     );
@@ -2411,12 +2452,39 @@ function attachRequestAbortSignal(req, res) {
   };
 }
 
+async function resolvePersonalMusicOwner(req, res) {
+  const identity = requireSessionIdentity(req, res);
+  if (!identity) return null;
+  let account = null;
+  try {
+    account = await resolveAccountFromRequest(req) || await resolveAnonymousAccount(req);
+  } catch {
+    account = null;
+  }
+  if (!account?.id) {
+    res.status(401).json({ success: false, code: 'ACCOUNT_AUTH_REQUIRED', error: '请先登录账户' });
+    return null;
+  }
+  try {
+    await riskControl.assertAllowed(account.id);
+  } catch (error) {
+    res.status(error?.status || 403).json({
+      success: false,
+      code: error?.code || 'ACCOUNT_RESTRICTED',
+      error: error?.message || '当前账户暂不可执行该操作',
+    });
+    return null;
+  }
+  return { identity, account };
+}
+
 app.get('/api/music/my-library/accounts', async (req, res) => {
   const identity = requireSessionIdentity(req, res);
   if (!identity) return;
   if (!limitProxyRequest(proxyLimitKey('my-library-accounts', req))) {
     return res.status(429).json({ success: false, error: '请求过于频繁，请稍后再试' });
   }
+  const includeInvalid = String(req.query.includeInvalid || '') === '1';
   const entries = await resolveCallerMusicLibraryEntries(req, identity, req.query.roomId);
   const accounts = {
     netease: entries.netease?.account || null,
@@ -2424,7 +2492,203 @@ app.get('/api/music/my-library/accounts', async (req, res) => {
     kugou: entries.kugou?.account || null,
     qishui: entries.qishui?.account || null,
   };
+  if (includeInvalid) {
+    try {
+      const callerAccount = req.account || req.riskAccount
+        || await resolveAccountFromRequest(req)
+        || await resolveAnonymousAccount(req);
+      if (callerAccount?.id) {
+        const stored = await accountMusic.list(callerAccount.id);
+        const enabledSources = getRuntimeConfig().musicSourcesEnabled;
+        for (const plat of ['netease', 'tencent', 'kugou', 'qishui']) {
+          if (!accounts[plat] && stored?.[plat] && isMusicSourceEnabled(plat, enabledSources)) {
+            accounts[plat] = stored[plat];
+          }
+        }
+      }
+    } catch {
+      // ignore fallback errors
+    }
+  }
   return res.json({ success: true, accounts });
+});
+
+app.post('/api/music/my-library/accounts/qr/create', async (req, res) => {
+  const owner = await resolvePersonalMusicOwner(req, res);
+  if (!owner) return;
+  if (!limitContributionQr(`personal-music-qr:${getRequestIpBucket(req)}:${owner.identity.userId}`)) {
+    return res.status(429).json({ success: false, error: '操作有点频繁，请稍等一会儿再试' });
+  }
+  const platform = ['netease', 'tencent', 'kugou', 'qishui'].includes(req.body?.platform) ? req.body.platform : '';
+  if (!platform) return res.status(400).json({ success: false, error: '不支持的音源平台' });
+  if (!isMusicSourceEnabled(platform, getRuntimeConfig().musicSourcesEnabled)) {
+    return res.status(503).json({ success: false, code: 'MUSIC_SOURCE_DISABLED', error: '该音源当前已关闭' });
+  }
+  const kugouPlatform = platform === 'kugou'
+    ? limitText(req.body?.kugouPlatform || req.body?.edition, 16)
+    : '';
+  const result = await createManagedMusicQrSession({
+    ownerId: owner.identity.userId,
+    platform,
+    purpose: 'personal',
+    kugouPlatform,
+  });
+  if (!result.ok) {
+    return res.status(result.status || 502).json({ success: false, code: result.code, error: result.error || '二维码生成失败' });
+  }
+  return res.json({ success: true, data: result.data });
+});
+
+app.post('/api/music/my-library/accounts/qr/check', async (req, res) => {
+  const owner = await resolvePersonalMusicOwner(req, res);
+  if (!owner) return;
+  if (!limitContributionQr(`personal-music-check:${getRequestIpBucket(req)}:${owner.identity.userId}`)) {
+    return res.status(429).json({ success: false, error: '查询有点频繁，请稍等一会儿再试' });
+  }
+  const context = {
+    sessionId: limitText(req.body?.sessionId, 128),
+    ownerId: owner.identity.userId,
+    purpose: 'personal',
+  };
+  const result = await checkManagedMusicQrSession(context);
+  if (!result.ok) {
+    await releaseManagedMusicQrCredential(context);
+    return res.status(result.status || 502).json({ success: false, code: result.code, error: result.error || '扫码状态查询失败' });
+  }
+  return res.json({ success: true, data: result.data });
+});
+
+app.post('/api/music/my-library/accounts/bind', async (req, res) => {
+  const owner = await resolvePersonalMusicOwner(req, res);
+  if (!owner) return;
+  const wantShared = req.body?.shared === true;
+  if (wantShared && !getRuntimeConfig().sharedMembershipEnabled) {
+    return res.status(403).json({ success: false, error: '共享会员功能当前已关闭' });
+  }
+  if (!limitContributionBind(`personal-music-bind:${getRequestIpBucket(req)}:${owner.identity.userId}`)) {
+    return res.status(429).json({ success: false, error: '提交次数有点多，请稍后再试' });
+  }
+  const context = {
+    sessionId: limitText(req.body?.sessionId, 128),
+    ownerId: owner.identity.userId,
+    purpose: 'personal',
+  };
+  const credential = await getManagedMusicQrCredential(context);
+  if (!credential.ok) {
+    return res.status(400).json({ success: false, error: credential.error });
+  }
+  const plat = credential.platform;
+  if (!isMusicSourceEnabled(plat, getRuntimeConfig().musicSourcesEnabled)) {
+    await releaseManagedMusicQrCredential(context);
+    return res.status(503).json({ success: false, code: 'MUSIC_SOURCE_DISABLED', error: '该音源当前已关闭' });
+  }
+  if (!hasRoomCredentialEncryptionKey()) {
+    await releaseManagedMusicQrCredential(context);
+    return res.status(503).json({ success: false, error: '服务端未配置 ROOM_CREDENTIAL_ENCRYPTION_KEY，暂不能保存账号' });
+  }
+  try {
+    const presence = findUserRoomPresence(owner.identity.userId);
+    const providerName = limitText(req.body?.providerName || presence?.userNickname || '', 40);
+    const prepared = await preparePersonalMusicAccount({
+      accountId: owner.account.id,
+      platform: plat,
+      cookie: credential.cookie,
+      kugouPlatform: credential.kugouPlatform || '',
+      providerName,
+    });
+    if (!prepared.ok) {
+      await releaseManagedMusicQrCredential(context);
+      return res.status(prepared.status || 400).json({ success: false, code: prepared.code, error: prepared.error || '账号验证失败' });
+    }
+    let savedAccount = await accountMusic.save(owner.account.id, plat, prepared.data, prepared.cookie);
+    incrementMetric('account_music_save_total', { outcome: 'success' });
+
+    let shareIntercepted = false;
+    let code;
+    let message = '';
+    if (!savedAccount.hasVip) {
+      message = '账号暂无 VIP，已保存为个人账号，可用于个人歌单与收藏同步（不支持共享）';
+    } else if (wantShared) {
+      try {
+        savedAccount = await accountMusic.setShared(owner.account.id, plat, true);
+      } catch (shareErr) {
+        if (shareErr?.alreadyShared || shareErr?.code === 'ALREADY_SHARED' || shareErr?.code === 'MUSIC_ALREADY_SHARED') {
+          shareIntercepted = true;
+          code = shareErr.code;
+          message = shareErr.message || '这个账号已经在全站共享啦，已保留个人歌单与收藏同步能力 ♪';
+        } else {
+          message = `账号已绑定为个人使用，但加入共享失败：${shareErr?.message || '请稍后重试'}`;
+        }
+      }
+    }
+    if (owner.account.anonymous) {
+      message = [message, '已按设备 Cookie 身份加密保存，清除 Cookie 或换设备后需重新扫码'].filter(Boolean).join('；');
+    }
+    await finalizeManagedMusicQrCredential(context);
+    const accounts = await accountMusic.list(owner.account.id);
+    return res.json({
+      success: true,
+      account: savedAccount,
+      accounts,
+      shareIntercepted,
+      code,
+      message: message || undefined,
+    });
+  } catch (error) {
+    await releaseManagedMusicQrCredential(context);
+    incrementMetric('account_music_save_total', { outcome: 'failed', code: error?.code || 'storage' });
+    return res.status(error?.status || 500).json({
+      success: false,
+      code: error?.code || 'ACCOUNT_MUSIC_SAVE_FAILED',
+      error: error?.message || '个人音源账号绑定失败，请稍后重试',
+    });
+  }
+});
+
+app.post('/api/music/my-library/accounts/:platform/shared', async (req, res) => {
+  const owner = await resolvePersonalMusicOwner(req, res);
+  if (!owner) return;
+  if (!limitContributionBind(`personal-music-share:${getRequestIpBucket(req)}:${owner.identity.userId}`)) {
+    return res.status(429).json({ success: false, error: '操作频繁，请稍后再试' });
+  }
+  const plat = ['netease', 'tencent', 'kugou', 'qishui'].includes(req.params.platform) ? req.params.platform : '';
+  if (!plat) return res.status(400).json({ success: false, error: '不支持的音源平台' });
+  if (!isMusicSourceEnabled(plat, getRuntimeConfig().musicSourcesEnabled)) {
+    return res.status(503).json({ success: false, code: 'MUSIC_SOURCE_DISABLED', error: '该音源当前已关闭' });
+  }
+  try {
+    const shared = req.body?.shared === true;
+    const account = await accountMusic.setShared(owner.account.id, plat, shared);
+    const accounts = await accountMusic.list(owner.account.id);
+    return res.json({ success: true, account, accounts });
+  } catch (error) {
+    return res.status(error?.status || 500).json({
+      success: false,
+      code: error?.code || 'ACCOUNT_MUSIC_SHARE_FAILED',
+      alreadyShared: Boolean(error?.alreadyShared || error?.code === 'ALREADY_SHARED' || error?.code === 'MUSIC_ALREADY_SHARED'),
+      error: error?.message || '更新共享状态失败',
+    });
+  }
+});
+
+app.delete('/api/music/my-library/accounts/:platform', async (req, res) => {
+  const owner = await resolvePersonalMusicOwner(req, res);
+  if (!owner) return;
+  if (!limitContributionBind(`personal-music-unbind:${getRequestIpBucket(req)}:${owner.identity.userId}`)) {
+    return res.status(429).json({ success: false, error: '操作频繁，请稍后再试' });
+  }
+  const plat = ['netease', 'tencent', 'kugou', 'qishui'].includes(req.params.platform) ? req.params.platform : '';
+  if (!plat) return res.status(400).json({ success: false, error: '不支持的音源平台' });
+  try {
+    const accounts = await accountMusic.remove(owner.account.id, plat);
+    return res.json({ success: true, accounts });
+  } catch (error) {
+    return res.status(error?.status || 500).json({
+      success: false,
+      code: error?.code || 'ACCOUNT_MUSIC_DELETE_FAILED',
+      error: error?.message || '解绑失败，请稍后重试',
+    });
+  }
 });
 
 app.get('/api/music/my-library/overview', async (req, res) => {
@@ -2579,6 +2843,147 @@ app.get('/api/music/my-library/playlist', async (req, res) => {
       playlistId,
       songs,
       total: songs.length,
+    },
+  });
+});
+
+const USER_CLOUD_PREVIEW_TTL_MS = 30 * 60 * 1000;
+const USER_CLOUD_PREVIEW_MAX_USERS = 1000;
+const recentUserCloudSongIds = new Map();
+
+function rememberUserCloudSongIds(userId, songs) {
+  const uid = String(userId || '').trim();
+  if (!uid || !Array.isArray(songs) || songs.length === 0) return;
+  const ids = new Set();
+  for (const song of songs) {
+    const id = String(song?.id || '').trim();
+    if (id) ids.add(id);
+  }
+  if (!ids.size) return;
+  recentUserCloudSongIds.delete(uid);
+  recentUserCloudSongIds.set(uid, { ids, expiresAt: Date.now() + USER_CLOUD_PREVIEW_TTL_MS });
+  while (recentUserCloudSongIds.size > USER_CLOUD_PREVIEW_MAX_USERS) {
+    const oldest = recentUserCloudSongIds.keys().next().value;
+    if (oldest === undefined) break;
+    recentUserCloudSongIds.delete(oldest);
+  }
+}
+
+function hasRecentUserCloudSongId(userId, songId) {
+  const uid = String(userId || '').trim();
+  const sid = String(songId || '').trim();
+  if (!uid || !sid) return false;
+  const entry = recentUserCloudSongIds.get(uid);
+  if (!entry) return false;
+  if (Date.now() > entry.expiresAt) {
+    recentUserCloudSongIds.delete(uid);
+    return false;
+  }
+  return entry.ids.has(sid);
+}
+
+async function resolveNeteaseCredentialForOwner({ roomId = '', userId = '', accountId = '' } = {}) {
+  const normalizedRoomId = String(roomId || '').trim().toUpperCase();
+  const cleanUserId = String(userId || '').trim();
+  const cleanAccountId = String(accountId || '').trim();
+  if (normalizedRoomId && cleanUserId) {
+    const room = getRoomInternal(normalizedRoomId);
+    if (room && room.creatorId === cleanUserId) {
+      const roomAccount = room.musicAccounts?.netease || null;
+      const roomCookie = String(room.musicAccountSecrets?.netease || '').trim();
+      if (roomAccount && roomCookie && roomAccount.isValid !== false) {
+        return {
+          source: 'room',
+          roomId: room.id,
+          accountId: cleanAccountId,
+          account: roomAccount,
+          cookie: roomCookie,
+        };
+      }
+    }
+  }
+  if (cleanAccountId) {
+    try {
+      const saved = await accountMusic.getCredential(cleanAccountId, 'netease');
+      if (saved?.cookie && saved.metadata && saved.metadata.isValid !== false) {
+        return {
+          source: 'account',
+          roomId: '',
+          accountId: cleanAccountId,
+          account: saved.metadata,
+          cookie: saved.cookie,
+        };
+      }
+    } catch {
+      // Redis 暂不可用时静默回退，不影响公共取链
+    }
+  }
+  return null;
+}
+
+app.get('/api/music/my-library/cloud', async (req, res) => {
+  const identity = requireSessionIdentity(req, res);
+  if (!identity) return;
+  if (!limitMyLibraryRequest(proxyLimitKey('my-library-cloud', req))) {
+    return res.status(429).json({ success: false, error: '请求过于频繁，请稍后再试' });
+  }
+  if (!isMusicSourceEnabled('netease', getRuntimeConfig().musicSourcesEnabled)) {
+    return res.status(503).json({ success: false, code: 'MUSIC_SOURCE_DISABLED', error: '网易云音源当前已关闭' });
+  }
+  const entries = await resolveCallerMusicLibraryEntries(req, identity, req.query.roomId);
+  const entry = entries.netease;
+  if (!entry?.cookie) {
+    return res.status(404).json({
+      success: false,
+      code: 'MUSIC_ACCOUNT_NOT_BOUND',
+      error: '尚未绑定网易云音乐账号',
+    });
+  }
+
+  const presence = findUserRoomPresence(identity.userId);
+  const { signal, cleanup } = attachRequestAbortSignal(req, res);
+  let cloudRes;
+  try {
+    cloudRes = await runWithMetingRequestContext(
+      {
+        userId: identity.userId,
+        userNickname: presence?.userNickname || '',
+        clientIp: getRequestIp(req),
+        roomId: entry.roomId || presence?.roomId || '',
+        roomName: presence?.roomName || '',
+      },
+      () => fetchMetingUserCloud(entry.cookie, { signal }),
+    );
+  } finally {
+    cleanup();
+  }
+  if (signal.aborted || res.writableEnded) return;
+
+  if (!cloudRes.ok) {
+    if (cloudRes.code === 'MUSIC_ACCOUNT_INVALID') {
+      await handlePersonalLibraryInvalidation(entry, 'netease');
+    }
+    return res.status(cloudRes.status || 502).json({
+      success: false,
+      code: cloudRes.code,
+      error: cloudRes.error || '网易云云盘加载失败',
+    });
+  }
+
+  const songs = filterSongPayloadByArtist(
+    cloudRes.data?.songs || [],
+    getRuntimeConfig().blockedArtistKeywords,
+  );
+  rememberUserCloudSongIds(identity.userId, songs);
+  return res.json({
+    success: true,
+    data: {
+      platform: 'netease',
+      songs,
+      total: Number(cloudRes.data?.total ?? songs.length) || songs.length,
+      size: Number(cloudRes.data?.size || 0) || 0,
+      maxSize: Number(cloudRes.data?.maxSize || 0) || 0,
+      hasMore: Boolean(cloudRes.data?.hasMore),
     },
   });
 });
@@ -7551,11 +7956,23 @@ io.on('connection', (socket) => {
     let failed = 0;
     try {
       const userId = getSocketUserId(socket);
+      const socketAccountId = String(socket.data?.accountId || '').trim();
+      const hasCloudCandidate = cleaned.some((item) => item.song.source === 'netease' && item.song.isCloud === true);
+      const verifiedCloudOwner = hasCloudCandidate
+        && Boolean(await resolveNeteaseCredentialForOwner({ roomId, userId, accountId: socketAccountId }))
+        ? { userId, accountId: socketAccountId }
+        : null;
       for (const item of cleaned) {
         if (!socket.connected || socketToRoom.get(socket.id) !== roomId) { failed += cleaned.length - added - skipped - failed; break; }
         const user = getRoomInternal(roomId)?.users.get(userId);
         if (!user) { failed += cleaned.length - added - skipped; break; }
-        const result = await addToQueue(roomId, item.song, { id: userId, nickname: user?.nickname || '匿名' }, { connectionId: socket.id });
+        const useCloudOwner = item.song.source === 'netease' && item.song.isCloud === true ? verifiedCloudOwner : null;
+        const result = await addToQueue(
+          roomId,
+          useCloudOwner ? item.song : { ...item.song, isCloud: undefined },
+          { id: userId, nickname: user?.nickname || '匿名' },
+          { connectionId: socket.id, ...(useCloudOwner ? { cloudOwner: useCloudOwner } : {}) },
+        );
         if (result.error) {
           if (result.error.includes('已经在歌单')) skipped++;
           else { failed += cleaned.length - added - skipped; break; }
@@ -7595,10 +8012,21 @@ io.on('connection', (socket) => {
     const room = getRoomInternal(roomId);
     const userId = getSocketUserId(socket);
     const user = room?.users.get(userId);
-    const result = await addToQueue(roomId, clean.song, {
-      id: userId,
-      nickname: user?.nickname || '匿名',
-    }, { jump: jump === true, connectionId: socket.id });
+    const socketAccountId = String(socket.data?.accountId || '').trim();
+    const verifiedCloudOwner = clean.song.source === 'netease'
+      && clean.song.isCloud === true
+      && Boolean(await resolveNeteaseCredentialForOwner({ roomId, userId, accountId: socketAccountId }))
+      ? { userId, accountId: socketAccountId }
+      : null;
+    const result = await addToQueue(
+      roomId,
+      verifiedCloudOwner ? clean.song : { ...clean.song, isCloud: undefined },
+      {
+        id: userId,
+        nickname: user?.nickname || '匿名',
+      },
+      { jump: jump === true, connectionId: socket.id, ...(verifiedCloudOwner ? { cloudOwner: verifiedCloudOwner } : {}) },
+    );
     if (result.error) {
       callback?.({ success: false, error: result.error, ...(result.code ? { code: result.code } : {}) });
       return;

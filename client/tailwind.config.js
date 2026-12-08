@@ -52,8 +52,8 @@ export default {
           '100%': { transform: 'rotate(360deg)' },
         },
         equalizer: {
-          '0%': { height: '4px' },
-          '100%': { height: '24px' },
+          '0%': { transform: 'scaleY(0.2)' },
+          '100%': { transform: 'scaleY(1)' },
         },
         glowPulse: {
           '0%, 100%': { opacity: '0.3', transform: 'scale(1)' },

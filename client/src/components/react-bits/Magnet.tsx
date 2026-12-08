@@ -27,6 +27,8 @@ export default function Magnet({
 }: MagnetProps) {
   const ref = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number | null>(null);
+  const settleTimerRef = useRef<number | null>(null);
+  const rectRef = useRef<DOMRect | null>(null);
   const reduceRef = useRef(false);
 
   useEffect(() => {
@@ -34,40 +36,66 @@ export default function Magnet({
     reduceRef.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }, []);
 
-  const reset = useCallback(() => {
+  const clearSettleTimer = useCallback(() => {
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+  }, []);
+
+  const onEnter: MouseEventHandler<HTMLDivElement> = () => {
+    if (disabled || reduceRef.current) return;
     const el = ref.current;
     if (!el) return;
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    el.style.setProperty('--mx', '0px');
-    el.style.setProperty('--my', '0px');
-  }, []);
+    clearSettleTimer();
+    rectRef.current = el.getBoundingClientRect();
+  };
+
+  const reset = useCallback(() => {
+    rectRef.current = null;
+    clearSettleTimer();
+    const el = ref.current;
+    if (!el) return;
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    el.style.transform = 'translate3d(0px, 0px, 0)';
+    settleTimerRef.current = window.setTimeout(() => {
+      settleTimerRef.current = null;
+      el.style.transform = '';
+      el.style.willChange = '';
+    }, 240);
+  }, [clearSettleTimer]);
 
   const onMove: MouseEventHandler<HTMLDivElement> = (e) => {
     if (disabled || reduceRef.current) return;
     const el = ref.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
+    const rect = rectRef.current ?? el.getBoundingClientRect();
+    rectRef.current = rect;
     const dx = e.clientX - (rect.left + rect.width / 2);
     const dy = e.clientY - (rect.top + rect.height / 2);
     const tx = Math.max(-maxOffset, Math.min(maxOffset, dx * strength));
     const ty = Math.max(-maxOffset, Math.min(maxOffset, dy * strength));
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
-      el.style.setProperty('--mx', `${tx.toFixed(2)}px`);
-      el.style.setProperty('--my', `${ty.toFixed(2)}px`);
+      rafRef.current = null;
+      clearSettleTimer();
+      el.style.willChange = 'transform';
+      el.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0)`;
     });
   };
 
   useEffect(() => () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
-  }, []);
+    clearSettleTimer();
+  }, [clearSettleTimer]);
 
   const style: CSSProperties | undefined = disabled
     ? undefined
     : {
-        transform: 'translate3d(var(--mx, 0px), var(--my, 0px), 0)',
         transition: 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)',
-        willChange: 'transform',
       };
 
   return (
@@ -75,6 +103,7 @@ export default function Magnet({
       ref={ref}
       className={className}
       style={style}
+      onMouseEnter={onEnter}
       onMouseMove={onMove}
       onMouseLeave={reset}
     >

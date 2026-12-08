@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { markListScrollActive } from '../lib/coverBorderTrim';
 import { useScrollJelly } from './useScrollJelly';
 
 interface Options {
@@ -38,7 +39,11 @@ export function useProgressiveRenderCount(
       lastResetKeyRef.current = resetKey;
       setRendered(Math.min(totalCount, initialCount));
     } else {
-      setRendered((prev) => (prev > totalCount ? totalCount : prev));
+      setRendered((prev) => {
+        if (prev > totalCount) return totalCount;
+        if (prev === 0 && totalCount > 0) return Math.min(totalCount, initialCount);
+        return prev;
+      });
     }
   }, [initialCount, resetKey, totalCount]);
 
@@ -129,11 +134,12 @@ export function useVirtualListWindow(
       }
     };
     const markScrolling = () => {
+      markListScrollActive(320);
       if (!el.dataset.scrolling) {
         el.dataset.scrolling = '1';
       }
       if (endTimer !== null) clearTimeout(endTimer);
-      endTimer = setTimeout(clearScrolling, 140);
+      endTimer = setTimeout(clearScrolling, 240);
     };
     el.addEventListener('scroll', markScrolling, { passive: true });
     el.addEventListener('pointerdown', clearScrolling, { passive: true, capture: true });
