@@ -650,6 +650,35 @@ test('fetchMetingUserCloud 正确归一化云盘歌曲与错误分类', async ()
   });
   assert.equal(expired.ok, false);
   assert.equal(expired.code, 'MUSIC_ACCOUNT_INVALID');
+
+  const pagedRes = await fetchMetingUserCloud('MUSIC_U=cloud-secret', { offset: 5000, limit: 1000 }, {
+    requestAdmin: async (path) => {
+      assert.equal(path, '/admin/openmusic?server=netease&type=user_cloud&offset=5000&limit=1000');
+      return {
+        ok: true,
+        data: {
+          songs: [
+            {
+              id: '500001',
+              title: '云盘第5001首',
+              author: '歌手',
+            },
+          ],
+          total: 6200,
+          size: 16213501542,
+          maxSize: 107374182400,
+          offset: 5000,
+          nextOffset: 5001,
+          hasMore: true,
+        },
+      };
+    },
+  });
+  assert.equal(pagedRes.ok, true);
+  assert.equal(pagedRes.data.offset, 5000);
+  assert.equal(pagedRes.data.nextOffset, 5001);
+  assert.equal(pagedRes.data.total, 6200);
+  assert.equal(pagedRes.data.hasMore, true);
 });
 
 test('房间云盘归属仅在服务端保存且绝不广播给前端，移出队列后立即回收借用权限', async () => {

@@ -1542,15 +1542,25 @@ export async function fetchMetingUserPlaylistTracks(platform, cookie, playlistId
   return { ok: true, data: songs };
 }
 
-export async function fetchMetingUserCloud(cookie, { signal } = {}, { requestAdmin = metingAdminFetch } = {}) {
+export async function fetchMetingUserCloud(
+  cookie,
+  { offset, limit, signal } = {},
+  { requestAdmin = metingAdminFetch } = {},
+) {
   const credential = String(cookie || '').trim();
   if (!credential) {
     return { ok: false, status: 400, code: 'MUSIC_COOKIE_REQUIRED', error: '未绑定网易云音乐账号' };
   }
+  const normalizedOffset = Number.isInteger(offset) && offset > 0 ? offset : 0;
+  const normalizedLimit = Number.isInteger(limit) && limit > 0
+    ? Math.min(limit, MAX_PERSONAL_LIBRARY_SONGS)
+    : 0;
   const params = new URLSearchParams({ server: 'netease', type: 'user_cloud' });
+  if (normalizedOffset > 0) params.set('offset', String(normalizedOffset));
+  if (normalizedLimit > 0) params.set('limit', String(normalizedLimit));
   const result = await requestAdmin(`/admin/openmusic?${params.toString()}`, {
     method: 'GET',
-    timeoutMs: 30_000,
+    timeoutMs: 50_000,
     signal,
     extraHeaders: { 'X-OpenMusic-Cookie': credential },
   });
@@ -1574,9 +1584,16 @@ export async function fetchMetingUserCloud(cookie, { signal } = {}, { requestAdm
       };
     })
     .filter(Boolean);
-  const total = Math.max(Number(payload.total ?? payload.count ?? songs.length) || 0, songs.length);
+  const nextOffsetRaw = Number(payload.nextOffset);
+  const nextOffset = Number.isFinite(nextOffsetRaw) && nextOffsetRaw >= normalizedOffset
+    ? nextOffsetRaw
+    : (normalizedOffset + songs.length);
+  const total = Math.max(Number(payload.total ?? payload.count ?? nextOffset) || 0, nextOffset, songs.length);
   const size = Math.max(0, Number(payload.size || 0) || 0);
   const maxSize = Math.max(0, Number(payload.maxSize || 0) || 0);
+  const hasMore = typeof payload.hasMore === 'boolean'
+    ? payload.hasMore
+    : (nextOffset < total);
   return {
     ok: true,
     data: {
@@ -1584,7 +1601,9 @@ export async function fetchMetingUserCloud(cookie, { signal } = {}, { requestAdm
       total,
       size,
       maxSize,
-      hasMore: Boolean(payload.hasMore) || songs.length < total,
+      offset: normalizedOffset,
+      nextOffset,
+      hasMore,
     },
   };
 }

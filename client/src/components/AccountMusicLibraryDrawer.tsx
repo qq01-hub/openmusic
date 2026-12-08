@@ -219,7 +219,9 @@ export default function AccountMusicLibraryDrawer({
   const [overviewErrorCode, setOverviewErrorCode] = useState('');
 
   const [selectedPlaylist, setSelectedPlaylist] = useState<PersonalLibraryPlaylist | null>(null);
-  const [cloudMeta, setCloudMeta] = useState<Pick<PersonalLibraryCloudData, 'total' | 'size' | 'maxSize' | 'hasMore'> | null>(null);
+  const [cloudMeta, setCloudMeta] = useState<Pick<PersonalLibraryCloudData, 'total' | 'size' | 'maxSize' | 'nextOffset' | 'hasMore'> | null>(null);
+  const [cloudLoadingMore, setCloudLoadingMore] = useState(false);
+  const [cloudLoadMoreError, setCloudLoadMoreError] = useState('');
   const [tracks, setTracks] = useState<SearchResult[]>([]);
   const [tracksLoading, setTracksLoading] = useState(false);
   const [tracksError, setTracksError] = useState('');
@@ -234,6 +236,7 @@ export default function AccountMusicLibraryDrawer({
   const cloudCacheRef = useRef<PersonalLibraryCloudData | null>(null);
   const overviewAbortRef = useRef<AbortController | null>(null);
   const tracksAbortRef = useRef<AbortController | null>(null);
+  const cloudLoadMoreAbortRef = useRef<AbortController | null>(null);
   const overviewScrollRef = useRef<HTMLDivElement | null>(null);
   const tracksScrollRef = useRef<HTMLDivElement | null>(null);
   const accountsRef = useRef(accounts);
@@ -257,7 +260,10 @@ export default function AccountMusicLibraryDrawer({
     overviewCacheRef.current.clear();
     tracksCacheRef.current.clear();
     cloudCacheRef.current = null;
+    cloudLoadMoreAbortRef.current?.abort();
     setCloudMeta(null);
+    setCloudLoadingMore(false);
+    setCloudLoadMoreError('');
   }, [accountSignature]);
 
   // 仅在抽屉打开瞬间应用 initialPlatform；后续用户手动切换平台不被强制弹回
@@ -290,8 +296,11 @@ export default function AccountMusicLibraryDrawer({
     if (open) return;
     overviewAbortRef.current?.abort();
     tracksAbortRef.current?.abort();
+    cloudLoadMoreAbortRef.current?.abort();
     lastOverviewLoadKeyRef.current = '';
     setSelectedPlaylist(null);
+    setCloudLoadingMore(false);
+    setCloudLoadMoreError('');
     setTracks([]);
     setTrackKeyword('');
     setPlaylistKeyword('');
@@ -304,6 +313,7 @@ export default function AccountMusicLibraryDrawer({
     return () => {
       overviewAbortRef.current?.abort();
       tracksAbortRef.current?.abort();
+      cloudLoadMoreAbortRef.current?.abort();
       stopSongPreview({ resumeRoom: true, owner: 'library' });
     };
   }, []);
@@ -322,7 +332,10 @@ export default function AccountMusicLibraryDrawer({
       event.preventDefault();
       if (selectedPlaylist) {
         tracksAbortRef.current?.abort();
+        cloudLoadMoreAbortRef.current?.abort();
         setSelectedPlaylist(null);
+        setCloudLoadingMore(false);
+        setCloudLoadMoreError('');
         setTracksError('');
         setTracksErrorCode('');
         setTrackKeyword('');
@@ -397,7 +410,10 @@ export default function AccountMusicLibraryDrawer({
 
   const openPlaylist = useCallback(async (playlist: PersonalLibraryPlaylist, force = false) => {
     tracksAbortRef.current?.abort();
+    cloudLoadMoreAbortRef.current?.abort();
     setSelectedPlaylist(playlist);
+    setCloudLoadingMore(false);
+    setCloudLoadMoreError('');
     setTrackKeyword('');
     setTrackPage(1);
     setTracksError('');
@@ -411,6 +427,7 @@ export default function AccountMusicLibraryDrawer({
           total: cachedCloud.total,
           size: cachedCloud.size,
           maxSize: cachedCloud.maxSize,
+          nextOffset: cachedCloud.nextOffset,
           hasMore: cachedCloud.hasMore,
         });
         setTracks(cachedCloud.songs);
@@ -437,6 +454,7 @@ export default function AccountMusicLibraryDrawer({
           total: result.total,
           size: result.size,
           maxSize: result.maxSize,
+          nextOffset: result.nextOffset,
           hasMore: result.hasMore,
         });
         setSelectedPlaylist(createNeteaseCloudPlaylist({ total: result.total }));
@@ -463,9 +481,74 @@ export default function AccountMusicLibraryDrawer({
     }
   }, [roomId]);
 
+  const handleLoadMoreCloud = useCallback(async () => {
+    if (cloudLoadingMore || tracksLoading || !cloudMeta?.hasMore) return;
+    cloudLoadMoreAbortRef.current?.abort();
+    const controller = new AbortController();
+    cloudLoadMoreAbortRef.current = controller;
+    setCloudLoadingMore(true);
+    setCloudLoadMoreError('');
+    try {
+      const nextOffset = cloudMeta.nextOffset && cloudMeta.nextOffset > 0
+        ? cloudMeta.nextOffset
+        : tracks.length;
+      const result = await fetchMyLibraryCloud(roomId, controller.signal, { offset: nextOffset });
+      if (controller.signal.aborted) return;
+      const merged = [...tracks];
+      const seenIds = new Set(merged.map((item) => item.id));
+      let addedCount = 0;
+      for (const song of result.songs) {
+        if (!seenIds.has(song.id)) {
+          seenIds.add(song.id);
+          merged.push(song);
+          addedCount += 1;
+        }
+      }
+      const resolvedNextOffset = result.nextOffset && result.nextOffset > nextOffset
+        ? result.nextOffset
+        : (nextOffset + result.songs.length);
+      const resolvedTotal = Math.max(result.total, merged.length);
+      const resolvedHasMore = result.songs.length > 0 && Boolean(result.hasMore) && (addedCount > 0 || resolvedNextOffset < resolvedTotal);
+      const nextCloud: PersonalLibraryCloudData = {
+        platform: 'netease',
+        songs: merged,
+        total: resolvedTotal,
+        size: result.size || cloudMeta.size,
+        maxSize: result.maxSize || cloudMeta.maxSize,
+        offset: 0,
+        nextOffset: resolvedNextOffset,
+        hasMore: resolvedHasMore,
+      };
+      cloudCacheRef.current = nextCloud;
+      setCloudMeta({
+        total: nextCloud.total,
+        size: nextCloud.size,
+        maxSize: nextCloud.maxSize,
+        nextOffset: nextCloud.nextOffset,
+        hasMore: nextCloud.hasMore,
+      });
+      setSelectedPlaylist(createNeteaseCloudPlaylist({ total: nextCloud.total }));
+      setTracks(merged);
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      const err = cause instanceof MyLibraryApiError ? cause : null;
+      setCloudLoadMoreError(cause instanceof Error ? cause.message : '加载更多云盘歌曲失败');
+      if (err?.code === 'MUSIC_ACCOUNT_INVALID') {
+        onAccountsInvalidatedRef.current?.();
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setCloudLoadingMore(false);
+      }
+    }
+  }, [cloudLoadingMore, cloudMeta, roomId, tracks, tracksLoading]);
+
   const handleBackToPlaylists = useCallback(() => {
     tracksAbortRef.current?.abort();
+    cloudLoadMoreAbortRef.current?.abort();
     setSelectedPlaylist(null);
+    setCloudLoadingMore(false);
+    setCloudLoadMoreError('');
     setTracksError('');
     setTracksErrorCode('');
     setTrackKeyword('');
@@ -655,7 +738,13 @@ export default function AccountMusicLibraryDrawer({
               {selectedPlaylist && (
                 <p className="mt-0.5 truncate text-[11px] text-netease-muted">
                   {PLATFORM_META[selectedPlaylist.source].label}
-                  {tracks.length > 0 ? ` · ${tracks.length} 首` : selectedPlaylist.trackCount > 0 ? ` · ${selectedPlaylist.trackCount} 首` : ''}
+                  {isSelectedCloud && cloudMeta && cloudMeta.total > tracks.length
+                    ? ` · 已加载 ${tracks.length} / ${cloudMeta.total} 首`
+                    : tracks.length > 0
+                      ? ` · ${tracks.length} 首`
+                      : selectedPlaylist.trackCount > 0
+                        ? ` · ${selectedPlaylist.trackCount} 首`
+                        : ''}
                   {isSelectedCloud && cloudMeta && cloudMeta.maxSize > 0
                     ? ` · 已用 ${formatCloudBytes(cloudMeta.size)} / ${formatCloudBytes(cloudMeta.maxSize)}`
                     : selectedPlaylist.author ? ` · ${selectedPlaylist.author}` : ''}
@@ -1101,7 +1190,11 @@ export default function AccountMusicLibraryDrawer({
               </div>
               {!tracksLoading && tracks.length > 0 && (
                 <span className="flex-shrink-0 text-[11px] tabular-nums text-white/45">
-                  {trackKeyword ? `${filteredTracks.length} / ${tracks.length} 首` : `${tracks.length} 首`}
+                  {trackKeyword
+                    ? `${filteredTracks.length} / ${tracks.length} 首`
+                    : isSelectedCloud && cloudMeta && cloudMeta.total > tracks.length
+                      ? `${tracks.length} / ${cloudMeta.total} 首`
+                      : `${tracks.length} 首`}
                 </span>
               )}
             </div>
@@ -1214,8 +1307,24 @@ export default function AccountMusicLibraryDrawer({
                       }}
                     />
                     <span className="text-[11px] tabular-nums text-white/42">
-                      共 {filteredTracks.length} 首
+                      {isSelectedCloud && cloudMeta && cloudMeta.total > tracks.length && !trackKeyword
+                        ? `已加载 ${tracks.length} / 共 ${cloudMeta.total} 首`
+                        : `共 ${filteredTracks.length} 首`}
                     </span>
+                    {isSelectedCloud && cloudMeta?.hasMore && (
+                      <button
+                        type="button"
+                        disabled={cloudLoadingMore}
+                        onClick={() => void handleLoadMoreCloud()}
+                        className="inline-flex items-center gap-1 rounded-full border border-sky-300/30 bg-sky-400/12 px-2.5 py-0.5 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-400/22 disabled:opacity-50"
+                      >
+                        {cloudLoadingMore && <Loader2 className="h-3 w-3 animate-spin" />}
+                        <span>{cloudLoadingMore ? '加载中…' : '加载更多'}</span>
+                      </button>
+                    )}
+                    {isSelectedCloud && cloudLoadMoreError && (
+                      <span className="text-[11px] text-amber-300">{cloudLoadMoreError}</span>
+                    )}
                   </div>
                   <PageNumberPagination
                     page={safeTrackPage}

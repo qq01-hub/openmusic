@@ -58,6 +58,8 @@ export interface PersonalLibraryCloudData {
   total: number;
   size: number;
   maxSize: number;
+  offset?: number;
+  nextOffset?: number;
   hasMore: boolean;
 }
 
@@ -145,14 +147,17 @@ export async function fetchMyLibraryPlaylistTracks(
 export async function fetchMyLibraryCloud(
   roomId?: string,
   signal?: AbortSignal,
+  options?: { offset?: number; limit?: number },
 ): Promise<PersonalLibraryCloudData> {
   const params = new URLSearchParams();
   if (roomId) params.set('roomId', roomId);
+  if (options?.offset && options.offset > 0) params.set('offset', String(Math.floor(options.offset)));
+  if (options?.limit && options.limit > 0) params.set('limit', String(Math.floor(options.limit)));
   const query = params.toString();
   const response = await fetchWithTimeout(
     `/api/music/my-library/cloud${query ? `?${query}` : ''}`,
     { cache: 'no-store', signal },
-    35_000,
+    55_000,
   );
   const payload = await parseJsonOrThrow<{ data?: PersonalLibraryCloudData }>(response, '网易云云盘加载失败');
   if (!payload.data) {

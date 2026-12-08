@@ -2849,15 +2849,21 @@ app.get('/api/music/my-library/playlist', async (req, res) => {
 
 const USER_CLOUD_PREVIEW_TTL_MS = 30 * 60 * 1000;
 const USER_CLOUD_PREVIEW_MAX_USERS = 1000;
+const USER_CLOUD_PREVIEW_MAX_IDS_PER_USER = 20_000;
+const USER_CLOUD_MAX_OFFSET = 100_000;
+const USER_CLOUD_MAX_LIMIT = 5000;
 const recentUserCloudSongIds = new Map();
 
-function rememberUserCloudSongIds(userId, songs) {
+function rememberUserCloudSongIds(userId, songs, { merge = false } = {}) {
   const uid = String(userId || '').trim();
   if (!uid || !Array.isArray(songs) || songs.length === 0) return;
-  const ids = new Set();
+  const existing = merge ? recentUserCloudSongIds.get(uid) : null;
+  const ids = existing && Date.now() <= existing.expiresAt ? new Set(existing.ids) : new Set();
   for (const song of songs) {
     const id = String(song?.id || '').trim();
-    if (id) ids.add(id);
+    if (!id) continue;
+    ids.add(id);
+    if (ids.size >= USER_CLOUD_PREVIEW_MAX_IDS_PER_USER) break;
   }
   if (!ids.size) return;
   recentUserCloudSongIds.delete(uid);
@@ -2940,6 +2946,29 @@ app.get('/api/music/my-library/cloud', async (req, res) => {
     });
   }
 
+  const rawOffset = req.query.offset;
+  const rawLimit = req.query.limit;
+  let offset = 0;
+  let limit;
+  if (rawOffset !== undefined && rawOffset !== '') {
+    if (!/^\d+$/.test(String(rawOffset))) {
+      return res.status(400).json({ success: false, code: 'INVALID_PAGINATION', error: '云盘分页 offset 参数无效' });
+    }
+    offset = Number(rawOffset);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > USER_CLOUD_MAX_OFFSET) {
+      return res.status(400).json({ success: false, code: 'INVALID_PAGINATION', error: '云盘分页 offset 超出范围' });
+    }
+  }
+  if (rawLimit !== undefined && rawLimit !== '') {
+    if (!/^\d+$/.test(String(rawLimit))) {
+      return res.status(400).json({ success: false, code: 'INVALID_PAGINATION', error: '云盘分页 limit 参数无效' });
+    }
+    limit = Number(rawLimit);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > USER_CLOUD_MAX_LIMIT) {
+      return res.status(400).json({ success: false, code: 'INVALID_PAGINATION', error: '云盘分页 limit 超出范围' });
+    }
+  }
+
   const presence = findUserRoomPresence(identity.userId);
   const { signal, cleanup } = attachRequestAbortSignal(req, res);
   let cloudRes;
@@ -2952,7 +2981,7 @@ app.get('/api/music/my-library/cloud', async (req, res) => {
         roomId: entry.roomId || presence?.roomId || '',
         roomName: presence?.roomName || '',
       },
-      () => fetchMetingUserCloud(entry.cookie, { signal }),
+      () => fetchMetingUserCloud(entry.cookie, { offset, limit, signal }),
     );
   } finally {
     cleanup();
@@ -2974,15 +3003,18 @@ app.get('/api/music/my-library/cloud', async (req, res) => {
     cloudRes.data?.songs || [],
     getRuntimeConfig().blockedArtistKeywords,
   );
-  rememberUserCloudSongIds(identity.userId, songs);
+  rememberUserCloudSongIds(identity.userId, songs, { merge: offset > 0 });
+  const nextOffset = Number(cloudRes.data?.nextOffset ?? (offset + songs.length)) || (offset + songs.length);
   return res.json({
     success: true,
     data: {
       platform: 'netease',
       songs,
-      total: Number(cloudRes.data?.total ?? songs.length) || songs.length,
+      total: Number(cloudRes.data?.total ?? nextOffset) || nextOffset,
       size: Number(cloudRes.data?.size || 0) || 0,
       maxSize: Number(cloudRes.data?.maxSize || 0) || 0,
+      offset,
+      nextOffset,
       hasMore: Boolean(cloudRes.data?.hasMore),
     },
   });
