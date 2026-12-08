@@ -151,3 +151,129 @@ test('上游返回 422 MUSIC_ACCOUNT_INVALID 时自动触发账号失效回调�
   assert.equal(invalidated.length, 1);
   coordinator.dispose();
 });
+
+test('回归：协调器未传默认 resolveCredential 时，必须使用 schedule 单次任务传入的 resolveCredential', async () => {
+  const calls = [];
+  const results = [];
+  const errors = [];
+  // 复刻 server/index.js 的真实实例化方式：构造函数不传 resolveCredential
+  const coordinator = createFavoritePlatformSyncCoordinator({
+    getPrefs: async () => ({ syncEnabled: true, syncUnfavorite: true }),
+    syncUpstream: async (req) => {
+      calls.push(req);
+      return { ok: true };
+    },
+    onError: (err, meta) => errors.push({ message: err?.message, ...meta }),
+    debounceMs: 10,
+  });
+
+  const song = { id: '1973665667', source: 'netease', name: '测试曲目', artist: '测试歌手' };
+  coordinator.schedule({
+    userId: '-szjWl2ZIIxE1234567890ab',
+    song,
+    favorite: true,
+    metingContext: { userId: '-szjWl2ZIIxE1234567890ab', accountId: 'acct_test_1234567890123456' },
+    resolveCredential: async (platform) => ({
+      source: 'account',
+      roomId: '',
+      accountId: 'acct_test_1234567890123456',
+      account: { isValid: true },
+      cookie: `MUSIC_U=mock_${platform}`,
+    }),
+    onResult: (r) => results.push(r),
+  });
+
+  await new Promise((r) => setTimeout(r, 40));
+
+  assert.equal(errors.length, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].platform, 'netease');
+  assert.equal(calls[0].id, '1973665667');
+  assert.equal(calls[0].like, true);
+  assert.equal(calls[0].cookie, 'MUSIC_U=mock_netease');
+  assert.equal(results.length, 1);
+  assert.equal(results[0].ok, true);
+
+  // 未提供任何 resolveCredential 时应通过 onError 显式告警而非静默吞错
+  const missingResult = await coordinator.executeSync({
+    userId: 'user_1001',
+    song,
+    favorite: true,
+  });
+  assert.equal(missingResult, null);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].stage, 'resolve_credential_missing');
+  coordinator.dispose();
+});
+
+test('端到端联调：协调器 -> syncMetingUserFavorite -> POST /admin/openmusic/favorite 契约与平台校验', async () => {
+  const { syncMetingUserFavorite } = await import('./metingAdmin.js');
+  const { createMetingAssertion } = await import('./metingAssertion.js');
+
+  const received = [];
+  const coordinator = createFavoritePlatformSyncCoordinator({
+    getPrefs: async () => ({ syncEnabled: true, syncUnfavorite: true }),
+    syncUpstream: ({ metingContext, ...payload }) => syncMetingUserFavorite(payload, {
+      requestAdmin: async (path, options) => {
+        const bodyJson = JSON.stringify(options.body);
+        const assertionHeaders = createMetingAssertion(
+          'test_meting_token_secret',
+          `http://127.0.0.1:3000${path}`,
+          metingContext,
+          { method: options.method, body: bodyJson },
+        );
+        received.push({ path, options, assertionHeaders });
+        return { ok: true, data: { success: true, platform: options.body.server, id: options.body.id, liked: options.body.like } };
+      },
+    }),
+    debounceMs: 0,
+  });
+
+  const results = [];
+  await new Promise((resolve) => {
+    coordinator.schedule({
+      userId: 'user_e2e_01',
+      song: { id: 'abcdef123456', source: 'kugou', name: '晴天', artist: '周杰伦' },
+      favorite: true,
+      metingContext: { accountId: 'acct_e2e_1234567890123456' },
+      resolveCredential: async () => ({
+        source: 'account',
+        accountId: 'acct_e2e_1234567890123456',
+        account: { isValid: true, kugouPlatform: 'standard' },
+        cookie: 'token=tok_1; userid=10001',
+      }),
+      onResult: (r) => {
+        results.push(r);
+        resolve();
+      },
+    });
+  });
+
+  assert.equal(received.length, 1);
+  assert.equal(received[0].path, '/admin/openmusic/favorite');
+  assert.equal(received[0].options.method, 'POST');
+  assert.match(received[0].options.extraHeaders['X-OpenMusic-Cookie'], /KUGOU_API_PLATFORM=standard/);
+  assert.ok(received[0].assertionHeaders['X-OpenMusic-Assertion']);
+  assert.ok(received[0].assertionHeaders['X-OpenMusic-Signature']);
+  assert.deepEqual(received[0].options.body, {
+    server: 'kugou',
+    id: 'abcdef123456',
+    like: true,
+    name: '晴天',
+    artist: '周杰伦',
+  });
+  assert.equal(results.length, 1);
+  assert.equal(results[0].ok, true);
+
+  // 非法平台必须明确拒绝，不回退到 netease
+  const invalidRes = await syncMetingUserFavorite({
+    platform: 'spotify',
+    id: '123',
+    like: true,
+    cookie: 'abc=1',
+  });
+  assert.equal(invalidRes.ok, false);
+  assert.equal(invalidRes.code, 'INVALID_MUSIC_PLATFORM');
+
+  coordinator.dispose();
+});

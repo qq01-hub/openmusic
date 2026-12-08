@@ -361,6 +361,19 @@ const favoritePlatformSync = createFavoritePlatformSyncCoordinator({
       : syncMetingUserFavorite(payload)
   ),
   onInvalidCredential: (entry, platform) => handlePersonalLibraryInvalidation(entry, platform),
+  onError: (error, meta = {}) => {
+    incrementMetric('favorite_platform_sync_total', {
+      platform: meta.platform || 'unknown',
+      outcome: 'error',
+      stage: meta.stage || 'unknown',
+    });
+    console.warn('[Favorite Sync] 平台收藏同步内部异常:', {
+      stage: meta.stage || 'unknown',
+      platform: meta.platform || '',
+      code: error?.code || '',
+      message: error?.message || String(error || ''),
+    });
+  },
 });
 const accountMusic = createAccountMusicService({
   getStore: getRedisClient,
@@ -8408,6 +8421,19 @@ io.on('connection', (socket) => {
       },
       onResult: (syncResult) => {
         if (!syncResult) return;
+        incrementMetric('favorite_platform_sync_total', {
+          platform: syncResult.platform || 'unknown',
+          outcome: syncResult.ok ? 'ok' : 'failed',
+          code: syncResult.ok ? 'OK' : (syncResult.code || 'FAILED'),
+        });
+        if (!syncResult.ok) {
+          console.warn('[Favorite Sync] 平台收藏同步失败:', {
+            platform: syncResult.platform,
+            like: syncResult.like,
+            code: syncResult.code || '',
+            error: syncResult.error || '',
+          });
+        }
         socket.emit('favorite_platform_sync_result', syncResult);
       },
     });

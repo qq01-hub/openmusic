@@ -138,6 +138,7 @@ export function createFavoritePlatformSyncCoordinator({
   isPlatformEnabled = () => true,
   syncUpstream,
   onInvalidCredential = async () => {},
+  onError = null,
   debounceMs = 350,
   rateWindowMs = 60_000,
   rateMax = 20,
@@ -145,6 +146,14 @@ export function createFavoritePlatformSyncCoordinator({
 } = {}) {
   const pendingTimers = new Map();
   const rateBuckets = new Map();
+
+  function reportError(stage, error, meta = {}) {
+    try {
+      onError?.(error, { stage, ...meta });
+    } catch {
+      // ignore logger failures
+    }
+  }
 
   function consumeRateLimit(userId, platform) {
     const ts = now();
@@ -165,7 +174,10 @@ export function createFavoritePlatformSyncCoordinator({
   }
 
   async function executeSync(job) {
-    const { userId, song, favorite, onResult } = job;
+    const { userId, song, favorite, onResult } = job || {};
+    const credentialResolver = typeof job?.resolveCredential === 'function'
+      ? job.resolveCredential
+      : resolveCredential;
     const platform = String(song?.source || '').trim().toLowerCase();
     const songId = String(song?.id || '').trim();
     const songName = String(song?.name || '').trim();
@@ -174,16 +186,23 @@ export function createFavoritePlatformSyncCoordinator({
     let prefs;
     try {
       prefs = await getPrefs(userId);
-    } catch {
+    } catch (error) {
+      reportError('get_prefs', error, { platform, songId });
       return null;
     }
     if (!shouldSyncFavoriteAction(prefs, favorite)) return null;
     if (!isPlatformEnabled(platform)) return null;
 
+    if (typeof credentialResolver !== 'function') {
+      reportError('resolve_credential_missing', new Error('resolveCredential is not a function'), { platform, songId });
+      return null;
+    }
+
     let entry = null;
     try {
-      entry = await resolveCredential(platform);
-    } catch {
+      entry = await credentialResolver(platform);
+    } catch (error) {
+      reportError('resolve_credential', error, { platform, songId });
       entry = null;
     }
     if (!entry?.cookie || entry.account?.isValid === false) return null;

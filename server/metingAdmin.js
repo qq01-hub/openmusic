@@ -1500,8 +1500,9 @@ export async function syncMetingUserFavorite({
   name = '',
   artist = '',
   signal,
-} = {}) {
-  const plat = normalizeMusicAccountPlatform(platform);
+} = {}, { requestAdmin = metingAdminFetch } = {}) {
+  const normalizedPlatform = String(platform || '').trim().toLowerCase();
+  const plat = isMusicAccountPlatform(normalizedPlatform) ? normalizedPlatform : '';
   if (!plat) {
     return { ok: false, status: 400, code: 'INVALID_MUSIC_PLATFORM', error: '不支持的音源平台' };
   }
@@ -1516,7 +1517,7 @@ export async function syncMetingUserFavorite({
   if (!credential) {
     return { ok: false, status: 400, code: 'MUSIC_COOKIE_REQUIRED', error: '未绑定该平台音乐账号' };
   }
-  const result = await metingAdminFetch('/admin/openmusic/favorite', {
+  const result = await requestAdmin('/admin/openmusic/favorite', {
     method: 'POST',
     timeoutMs: 18_000,
     signal,
