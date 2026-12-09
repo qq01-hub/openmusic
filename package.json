@@ -25,9 +25,24 @@
   "devDependencies": {
     "concurrently": "^9.2.5",
     "cross-env": "^7.0.3",
-    "electron": "^44.2.0",
-    "electron-builder": "^26.0.12",
+    "electron": "^44.12.2",
+    "electron-builder": "^26.18.1",
     "wait-on": "^8.0.3"
+  },
+  "overrides": {
+    "tar": "^8.1.5",
+    "@electron/asar": "^4.3.4",
+    "app-builder-lib": {
+      "minimatch": "^11.0.12"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.12"
+    },
+    "electron-winstaller": {
+      "temp": {
+        "rimraf": "^6.1.4"
+      }
+    }
   },
   "engines": {
     "node": ">=20 <25"
