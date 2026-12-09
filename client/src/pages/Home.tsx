@@ -173,10 +173,12 @@ function lobbyCoverUrl(room: Pick<RoomSummary, 'customCoverUrl' | 'currentSong'>
 const RoomCard = memo(function RoomCard({
   room,
   onJoin,
+  isScrolling,
   guideAnchor = false,
 }: {
   room: RoomSummary;
   onJoin: (room: RoomSummary) => void;
+  isScrolling: () => boolean;
   /** 大厅指引高亮用：只标第一张卡片，避免整页列表把遮罩挤没 */
   guideAnchor?: boolean;
 }) {
@@ -196,7 +198,7 @@ const RoomCard = memo(function RoomCard({
   const cardClassName = `group relative w-full text-left rounded-[24px] border overflow-hidden [contain:layout_style]
     ${hardLocked
       ? 'border-white/5 bg-black/40 opacity-60 cursor-not-allowed'
-      : 'border-white/10 bg-gradient-to-br from-white/[0.09] to-white/[0.02] shadow-xl shadow-black/40 hover:border-white/25 hover:from-white/[0.14] hover:to-white/[0.04] hover:shadow-2xl hover:shadow-black/70'
+      : 'border-white/10 bg-gradient-to-br from-white/[0.09] to-white/[0.02] shadow-[0_12px_28px_rgba(0,0,0,0.42)] hover:border-white/25 hover:from-white/[0.14] hover:to-white/[0.04]'
     }`;
 
   const body = (
@@ -220,8 +222,8 @@ const RoomCard = memo(function RoomCard({
       <div className="home-card-3d relative p-5 sm:p-6">
         <div className="home-card-3d flex items-center gap-5">
           {/* 封面区块（悬停倾斜时按需视差浮起） */}
-          <div className="relative flex-shrink-0 transition-transform duration-300 ease-out group-hover:[transform:translateZ(45px)]">
-            <div className={`relative w-16 h-16 sm:w-24 sm:h-24 rounded-2xl overflow-hidden bg-gradient-to-br ${gradient} flex items-center justify-center transition-all duration-300 shadow-[0_10px_22px_rgba(0,0,0,0.55),0_2px_5px_rgba(0,0,0,0.5),inset_0_1.5px_0_rgba(255,255,255,0.35),inset_0_-2px_4px_rgba(0,0,0,0.35)] ${hardLocked ? 'grayscale' : 'group-hover:shadow-[0_18px_36px_rgba(0,0,0,0.65),0_3px_7px_rgba(0,0,0,0.5),inset_0_1.5px_0_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.35)] group-hover:scale-105'}`}>
+          <div className="home-card-cover-3d relative flex-shrink-0 transition-transform duration-300 ease-out">
+            <div className={`relative w-16 h-16 sm:w-24 sm:h-24 rounded-2xl overflow-hidden bg-gradient-to-br ${gradient} flex items-center justify-center transition-transform duration-300 shadow-[0_10px_22px_rgba(0,0,0,0.52),inset_0_1.5px_0_rgba(255,255,255,0.35),inset_0_-2px_4px_rgba(0,0,0,0.35)] ${hardLocked ? 'grayscale' : 'group-hover:scale-105'}`}>
               {showCover && (
                 <img
                   key={coverUrl!}
@@ -250,7 +252,7 @@ const RoomCard = memo(function RoomCard({
           </div>
 
           {/* 信息区块（悬停倾斜时按需视差浮起） */}
-          <div className="min-w-0 flex-1 flex flex-col h-full justify-center transition-transform duration-300 ease-out group-hover:[transform:translateZ(24px)]">
+          <div className="home-card-info-3d min-w-0 flex-1 flex flex-col h-full justify-center transition-transform duration-300 ease-out">
             <div className="flex items-center gap-2.5 mb-1.5 min-h-[3.5rem] sm:min-h-[3.75rem]">
               <h3 className={`min-w-0 flex-1 text-xl sm:text-[22px] font-black tracking-tight break-words whitespace-normal leading-snug line-clamp-2 ${hardLocked ? 'text-white/50' : 'text-emboss'}`}>
                 {room.name}
@@ -284,12 +286,12 @@ const RoomCard = memo(function RoomCard({
 
             <div className="flex items-center gap-2 sm:gap-5 mt-4 pt-3.5 border-t border-black/40 [box-shadow:inset_0_1px_0_rgba(255,255,255,0.08)] transition-colors">
               <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
-                <span className="inline-flex flex-shrink-0 items-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-lg px-1.5 sm:px-2 py-1 text-xs font-semibold text-white/55 group-hover:text-white/85 transition-colors bg-gradient-to-b from-white/[0.09] to-white/[0.02] border border-white/10 shadow-[0_2px_4px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)]">
-                  <Users className="w-3.5 h-3.5 flex-shrink-0 text-white/40 group-hover:text-emerald-400 group-hover:scale-110 transition-all duration-300" />
+                <span className="inline-flex flex-shrink-0 items-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-lg px-1.5 sm:px-2 py-1 text-xs font-semibold text-white/55 group-hover:text-white/85 transition-colors bg-gradient-to-b from-white/[0.09] to-white/[0.02] border border-white/10 shadow-[0_2px_4px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.12)]">
+                  <Users className="w-3.5 h-3.5 flex-shrink-0 text-white/40 group-hover:text-emerald-400 group-hover:scale-110 transition-transform duration-200" />
                   {room.userCount}人
                 </span>
-                <span className="inline-flex flex-shrink-0 items-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-lg px-1.5 sm:px-2 py-1 text-xs font-semibold text-white/55 group-hover:text-white/85 transition-colors bg-gradient-to-b from-white/[0.09] to-white/[0.02] border border-white/10 shadow-[0_2px_4px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)]">
-                  <ListMusic className="w-3.5 h-3.5 flex-shrink-0 text-white/40 group-hover:text-violet-400 group-hover:scale-110 transition-all duration-300" />
+                <span className="inline-flex flex-shrink-0 items-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-lg px-1.5 sm:px-2 py-1 text-xs font-semibold text-white/55 group-hover:text-white/85 transition-colors bg-gradient-to-b from-white/[0.09] to-white/[0.02] border border-white/10 shadow-[0_2px_4px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.12)]">
+                  <ListMusic className="w-3.5 h-3.5 flex-shrink-0 text-white/40 group-hover:text-violet-400 group-hover:scale-110 transition-transform duration-200" />
                   {room.queueLength}首
                 </span>
               </div>
@@ -301,9 +303,9 @@ const RoomCard = memo(function RoomCard({
                     已上锁
                   </span>
                 ) : (
-                  <span className="hidden sm:flex items-center gap-1 text-[13px] text-netease-red opacity-0 translate-x-2 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-300 font-bold">
+                  <span className="hidden sm:flex items-center gap-1 text-[13px] text-netease-red opacity-0 translate-x-2 group-hover:opacity-100 group-hover:translate-x-0 transition-[opacity,transform] duration-200 font-bold">
                     立即加入
-                    <ArrowRight className="w-4 h-4 transition-transform duration-300 group-hover:translate-x-0.5" />
+                    <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
                   </span>
                 )}
               </span>
@@ -317,6 +319,7 @@ const RoomCard = memo(function RoomCard({
   return (
     <TiltedCard
       disabled={hardLocked}
+      isScrolling={isScrolling}
       rotateAmplitude={11}
       scaleOnHover={1.025}
       spotlightColor="rgba(255, 77, 85, 0.2)"
@@ -328,6 +331,7 @@ const RoomCard = memo(function RoomCard({
     </TiltedCard>
   );
 }, (prev, next) => prev.onJoin === next.onJoin
+  && prev.isScrolling === next.isScrolling
   && prev.guideAnchor === next.guideAnchor
   && areRoomListsEqual([prev.room], [next.room]));
 
@@ -466,14 +470,13 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
   roomsRef.current = rooms;
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const heroSectionRef = useRef<HTMLElement | null>(null);
-  const lobbySectionRef = useRef<HTMLDivElement | null>(null);
   const motionActivityRef = useRef({
     scrolling: false,
     heroHidden: false,
-    scrollListeners: new Set<(paused: boolean) => void>(),
-    backdropListeners: new Set<(paused: boolean) => void>(),
+    scrollListeners: new Set<(scrolling: boolean) => void>(),
   });
-  const subscribeScrollPause = useCallback((listener: (paused: boolean) => void) => {
+  const isHomeScrolling = useCallback(() => motionActivityRef.current.scrolling, []);
+  const subscribeScrolling = useCallback((listener: (scrolling: boolean) => void) => {
     const state = motionActivityRef.current;
     state.scrollListeners.add(listener);
     listener(state.scrolling);
@@ -481,24 +484,18 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
       state.scrollListeners.delete(listener);
     };
   }, []);
-  const subscribeBackdropPause = useCallback((listener: (paused: boolean) => void) => {
-    const state = motionActivityRef.current;
-    state.backdropListeners.add(listener);
-    listener(state.scrolling || state.heroHidden);
-    return () => {
-      state.backdropListeners.delete(listener);
-    };
-  }, []);
 
   const heroCopyRef = useRef<HTMLParagraphElement | null>(null);
   const heroCopyRectRef = useRef<DOMRect | null>(null);
   const handleHeroCopyEnter = useCallback(() => {
+    if (motionActivityRef.current.scrolling) return;
     heroCopyRectRef.current = heroCopyRef.current?.getBoundingClientRect() ?? null;
   }, []);
   const handleHeroCopyLeave = useCallback(() => {
     heroCopyRectRef.current = null;
   }, []);
   const handleHeroCopyMove = useCallback((e: React.MouseEvent) => {
+    if (motionActivityRef.current.scrolling) return;
     const el = heroCopyRef.current;
     if (!el) return;
     const rect = heroCopyRectRef.current ?? el.getBoundingClientRect();
@@ -510,9 +507,11 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
 
   const btnRectMapRef = useRef(new WeakMap<HTMLButtonElement, DOMRect>());
   const handleBtnEnter = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
+    if (motionActivityRef.current.scrolling) return;
     btnRectMapRef.current.set(e.currentTarget, e.currentTarget.getBoundingClientRect());
   }, []);
   const handleBtnTilt = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
+    if (motionActivityRef.current.scrolling) return;
     const el = e.currentTarget;
     let rect = btnRectMapRef.current.get(el);
     if (!rect) {
@@ -591,10 +590,21 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
       void fetchRooms();
     }
     const POLL_MS = 8000;
-    const timer = setInterval(() => {
+    let deferredPollTimer: number | null = null;
+    const triggerSilentPoll = () => {
       if (isHostPageHidden()) return;
+      // 滚屏瞬间顺延静默刷新，避免整页房间列表 diff 撞上滚屏主线程帧预算
+      if (motionActivityRef.current.scrolling) {
+        if (deferredPollTimer !== null) window.clearTimeout(deferredPollTimer);
+        deferredPollTimer = window.setTimeout(() => {
+          deferredPollTimer = null;
+          if (!isHostPageHidden()) void fetchRooms(true);
+        }, 600);
+        return;
+      }
       void fetchRooms(true);
-    }, POLL_MS);
+    };
+    const timer = setInterval(triggerSilentPoll, POLL_MS);
     const onVisible = () => {
       if (!isHostPageHidden()) void fetchRooms(true);
     };
@@ -602,6 +612,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
     return () => {
       roomsFetchSeq.current += 1;
       clearInterval(timer);
+      if (deferredPollTimer !== null) window.clearTimeout(deferredPollTimer);
       unsubscribeVisibility();
     };
   }, [fetchRooms, initialPrefetchedRooms]);
@@ -647,7 +658,8 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
     };
   }, []);
 
-  // 零 React 重渲染监听大厅滚动与 Hero 可见性：仅作用于 Hero/Lobby 局部节点，避免根节点样式全树重算
+  // 零 DOM 写入追踪滚动状态（仅用于延后后台预热与跳过滚屏中的悬停测量），绝不冻结可见特效；
+  // Hero 动画仅在完全滚出视口后暂停，顶部极光与顶栏飘雪始终保持丝滑运行
   useEffect(() => {
     const mainEl = mainScrollRef.current;
     const heroEl = heroSectionRef.current;
@@ -656,35 +668,24 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
     const state = motionActivityRef.current;
     let scrollEndTimer: number | null = null;
 
-    const syncHeroAndBackdrop = () => {
-      const paused = state.scrolling || state.heroHidden;
-      if (heroEl) {
-        if (paused) heroEl.dataset.heroPaused = 'true';
-        else delete heroEl.dataset.heroPaused;
-      }
-      for (const listener of state.backdropListeners) {
-        listener(paused);
-      }
+    const syncHeroHidden = () => {
+      if (!heroEl) return;
+      if (state.heroHidden) heroEl.dataset.heroPaused = 'true';
+      else delete heroEl.dataset.heroPaused;
     };
 
     const setScrolling = (next: boolean) => {
       if (state.scrolling === next) return;
       state.scrolling = next;
-      const lobbyEl = lobbySectionRef.current;
-      if (lobbyEl) {
-        if (next) lobbyEl.dataset.lobbyScrolling = 'true';
-        else delete lobbyEl.dataset.lobbyScrolling;
-      }
       for (const listener of state.scrollListeners) {
         listener(next);
       }
-      syncHeroAndBackdrop();
     };
 
     const setHeroHidden = (next: boolean) => {
       if (state.heroHidden === next) return;
       state.heroHidden = next;
-      syncHeroAndBackdrop();
+      syncHeroHidden();
     };
 
     const onScroll = () => {
@@ -694,7 +695,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
       scrollEndTimer = window.setTimeout(() => {
         scrollEndTimer = null;
         setScrolling(false);
-      }, 140);
+      }, 120);
     };
 
     mainEl.addEventListener('scroll', onScroll, { passive: true });
@@ -913,11 +914,10 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
       data-home-covered={homeOverlayCovered || undefined}
       className={`home-page h-full flex flex-col relative overflow-hidden bg-[#050505] text-white font-sans selection:bg-netease-red/30${titleHandoff ? ' home-hero-handoff' : ''}`}
     >
-      {/* React Bits Aurora 背景（弱设备 / 移动端自动降级；全屏弹层遮挡或离开首屏时自动暂停） */}
+      {/* React Bits Aurora 背景（弱设备 / 移动端自动降级；仅开屏延迟与全屏遮罩暂停，滚动始终丝滑不闪） */}
       <HomeAuroraBackdrop
         paused={homeBackgroundPaused}
-        roomCount={rooms.length}
-        subscribeSoftPause={subscribeBackdropPause}
+        deferMount={entranceActive}
       />
 
       {/* 首页下雪特效（1:1 复刻 AGY：仅在输入框与顶部顶栏正上方局部飘雪、顶沿积雪与边角冰霜，关闭时不加载） */}
@@ -925,7 +925,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
         <Suspense fallback={null}>
           <HomeSnowStage
             paused={homeBackgroundPaused}
-            subscribeScrollPause={subscribeScrollPause}
+            subscribeScrolling={subscribeScrolling}
             headerRef={headerSnowRef}
             consoleDriftHostRef={consoleDriftHostRef}
             consoleFrostHostRef={consoleFrostHostRef}
@@ -1040,14 +1040,14 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
       </header>
 
       {/* 滚动内容区 */}
-      <main ref={mainScrollRef} className="relative z-10 flex-1 overflow-y-auto [overflow-anchor:none] pb-20 custom-scrollbar">
+      <main ref={mainScrollRef} className="home-main-scroll relative z-10 flex-1 overflow-y-auto [overflow-anchor:none] pb-20 custom-scrollbar">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-12 sm:pt-16">
           
           {/* 精简居中版 Hero Section */}
           <section ref={heroSectionRef} className="home-hero mb-16 flex flex-col items-center text-center max-w-3xl mx-auto">
             {/* 状态徽章 */}
             <div data-home-reveal className="home-hero-stage home-hero-stage--badge mb-6 inline-flex">
-              <div className="om-liquid-pill inline-flex items-center gap-2 px-4 py-1.5 rounded-full backdrop-blur-md text-xs sm:text-[13px] font-medium">
+              <div className="om-liquid-pill inline-flex items-center gap-2 px-4 py-1.5 rounded-full backdrop-blur-sm text-xs sm:text-[13px] font-medium">
                 <span className="relative flex h-2 w-2">
                   <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
                   <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
@@ -1078,7 +1078,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
               <span className="relative inline-block sm:ml-4 align-baseline home-hero-gradient-enter">
                 <span
                   aria-hidden
-                  className="home-gradient-glow pointer-events-none absolute inset-0 select-none blur-2xl"
+                  className="home-gradient-glow pointer-events-none absolute inset-0 select-none blur-xl"
                 >
                   <GradientText
                     className="text-4xl sm:text-5xl lg:text-[68px] font-black tracking-tight leading-[1.1]"
@@ -1124,11 +1124,13 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                   bloom={0.55}
                   edgeProximity
                   edgeZone={48}
+                  isScrolling={isHomeScrolling}
                 >
                   <SpotlightCard
                     surfaceRef={consoleFrostHostRef}
                     className="home-liquid-console w-full rounded-[28px] sm:rounded-full border-0 p-2.5"
                     spotlightColor="rgba(255, 77, 85, 0.22)"
+                    isScrolling={isHomeScrolling}
                   >
                     <div className="flex flex-col sm:flex-row gap-2.5">
                       <div className="relative flex-1 group" data-guide="home-nickname">
@@ -1369,7 +1371,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
               </button>
             </div>
           ) : (
-            <div ref={lobbySectionRef} className="home-lobby space-y-10">
+            <div className="home-lobby space-y-10">
               {recentRooms.length > 0 && (
                 <section>
                   <div className="flex items-center gap-2 mb-6">
@@ -1387,6 +1389,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                         <RoomCard
                           room={room}
                           onJoin={handleRoomCardClick}
+                          isScrolling={isHomeScrolling}
                           guideAnchor={index === 0}
                         />
                       </div>
@@ -1413,6 +1416,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                         <RoomCard
                           room={room}
                           onJoin={handleRoomCardClick}
+                          isScrolling={isHomeScrolling}
                           guideAnchor={recentRooms.length === 0 && index === 0}
                         />
                       </div>

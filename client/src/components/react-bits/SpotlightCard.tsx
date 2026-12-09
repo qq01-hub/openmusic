@@ -5,6 +5,7 @@ export interface SpotlightCardProps {
   className?: string;
   spotlightColor?: string;
   surfaceRef?: MutableRefObject<HTMLDivElement | null>;
+  isScrolling?: () => boolean;
 }
 
 /** React Bits SpotlightCard — RAF 平滑跟随的聚光卡片。 */
@@ -13,6 +14,7 @@ export default function SpotlightCard({
   className = '',
   spotlightColor = 'rgba(255, 77, 85, 0.18)',
   surfaceRef,
+  isScrolling,
 }: SpotlightCardProps) {
   const divRef = useRef<HTMLDivElement>(null);
   const assignRef = useCallback((node: HTMLDivElement | null) => {
@@ -24,6 +26,26 @@ export default function SpotlightCard({
   const rafRef = useRef<number | null>(null);
   const rectRef = useRef<DOMRect | null>(null);
   const posRef = useRef({ x: 0, y: 0, opacity: 0 });
+  const invalidateCleanupRef = useRef<(() => void) | null>(null);
+
+  const clearRectCache = () => {
+    rectRef.current = null;
+    invalidateCleanupRef.current?.();
+    invalidateCleanupRef.current = null;
+  };
+
+  const ensureRectInvalidation = () => {
+    if (invalidateCleanupRef.current) return;
+    const invalidate = () => {
+      rectRef.current = null;
+    };
+    window.addEventListener('scroll', invalidate, { passive: true, capture: true });
+    window.addEventListener('resize', invalidate, { passive: true });
+    invalidateCleanupRef.current = () => {
+      window.removeEventListener('scroll', invalidate, true);
+      window.removeEventListener('resize', invalidate);
+    };
+  };
 
   const paint = () => {
     const spot = spotRef.current;
@@ -39,11 +61,13 @@ export default function SpotlightCard({
   };
 
   const handleMouseMove: MouseEventHandler<HTMLDivElement> = (e) => {
-    if (!divRef.current) return;
+    if (!divRef.current || isScrolling?.()) return;
+    ensureRectInvalidation();
     const rect = rectRef.current ?? divRef.current.getBoundingClientRect();
     rectRef.current = rect;
     posRef.current.x = e.clientX - rect.left;
     posRef.current.y = e.clientY - rect.top;
+    if (posRef.current.opacity === 0) posRef.current.opacity = 1;
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
@@ -51,17 +75,9 @@ export default function SpotlightCard({
     });
   };
 
-  useEffect(() => {
-    const invalidate = () => {
-      rectRef.current = null;
-    };
-    window.addEventListener('scroll', invalidate, { passive: true, capture: true });
-    window.addEventListener('resize', invalidate, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', invalidate, true);
-      window.removeEventListener('resize', invalidate);
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    };
+  useEffect(() => () => {
+    clearRectCache();
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
   }, []);
 
   return (
@@ -69,12 +85,14 @@ export default function SpotlightCard({
       ref={assignRef}
       onMouseMove={handleMouseMove}
       onMouseEnter={() => {
+        if (isScrolling?.()) return;
+        ensureRectInvalidation();
         rectRef.current = divRef.current?.getBoundingClientRect() ?? null;
         posRef.current.opacity = 1;
         paint();
       }}
       onMouseLeave={() => {
-        rectRef.current = null;
+        clearRectCache();
         posRef.current.opacity = 0;
         paint();
       }}

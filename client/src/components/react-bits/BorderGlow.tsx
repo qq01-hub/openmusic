@@ -26,6 +26,7 @@ export interface BorderGlowProps {
   /** 边缘感应宽度（px） */
   edgeZone?: number;
   disabled?: boolean;
+  isScrolling?: () => boolean;
 }
 
 /**
@@ -43,11 +44,32 @@ export default function BorderGlow({
   edgeProximity = true,
   edgeZone = 52,
   disabled = false,
+  isScrolling,
 }: BorderGlowProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number | null>(null);
   const rectRef = useRef<DOMRect | null>(null);
   const strengthRef = useRef(0);
+  const invalidateCleanupRef = useRef<(() => void) | null>(null);
+
+  const clearRectCache = () => {
+    rectRef.current = null;
+    invalidateCleanupRef.current?.();
+    invalidateCleanupRef.current = null;
+  };
+
+  const ensureRectInvalidation = () => {
+    if (invalidateCleanupRef.current) return;
+    const invalidate = () => {
+      rectRef.current = null;
+    };
+    window.addEventListener('scroll', invalidate, { passive: true, capture: true });
+    window.addEventListener('resize', invalidate, { passive: true });
+    invalidateCleanupRef.current = () => {
+      window.removeEventListener('scroll', invalidate, true);
+      window.removeEventListener('resize', invalidate);
+    };
+  };
 
   const paint = (strength: number, xPct: number, yPct: number) => {
     const el = rootRef.current;
@@ -59,12 +81,14 @@ export default function BorderGlow({
   };
 
   const handleEnter = () => {
-    if (disabled || !edgeProximity || !rootRef.current) return;
+    if (disabled || !edgeProximity || !rootRef.current || isScrolling?.()) return;
+    ensureRectInvalidation();
     rectRef.current = rootRef.current.getBoundingClientRect();
   };
 
   const handleMove: MouseEventHandler<HTMLDivElement> = (e) => {
-    if (disabled || !edgeProximity || !rootRef.current) return;
+    if (disabled || !edgeProximity || !rootRef.current || isScrolling?.()) return;
+    ensureRectInvalidation();
     const rect = rectRef.current ?? rootRef.current.getBoundingClientRect();
     rectRef.current = rect;
     if (rect.width <= 0 || rect.height <= 0) return;
@@ -82,7 +106,7 @@ export default function BorderGlow({
   };
 
   const handleLeave = () => {
-    rectRef.current = null;
+    clearRectCache();
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -90,17 +114,9 @@ export default function BorderGlow({
     paint(0, 50, 50);
   };
 
-  useEffect(() => {
-    const invalidate = () => {
-      rectRef.current = null;
-    };
-    window.addEventListener('scroll', invalidate, { passive: true, capture: true });
-    window.addEventListener('resize', invalidate, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', invalidate, true);
-      window.removeEventListener('resize', invalidate);
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    };
+  useEffect(() => () => {
+    clearRectCache();
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
   }, []);
 
   useEffect(() => {

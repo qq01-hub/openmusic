@@ -23,7 +23,8 @@ import { isWeakPlaybackDevice } from '../../lib/weakPlaybackDevice';
 
 export interface HomeSnowStageProps {
   paused?: boolean;
-  subscribeScrollPause?: (listener: (paused: boolean) => void) => () => void;
+  /** 仅用于滚动期间跳过鼠标拂雪的 rect 读取，不暂停可见飘雪动画 */
+  subscribeScrolling?: (listener: (scrolling: boolean) => void) => () => void;
   headerRef: RefObject<HTMLDivElement | null>;
   consoleDriftHostRef: RefObject<HTMLDivElement | null>;
   consoleFrostHostRef: RefObject<HTMLDivElement | null>;
@@ -65,7 +66,7 @@ const SNOW_WRAPPER_STYLE: CSSProperties = {
   position: 'absolute',
   inset: 0,
   pointerEvents: 'none',
-  contain: 'layout',
+  contain: 'layout style',
 };
 
 function readCornerRadius(
@@ -124,7 +125,7 @@ function setupCanvasBacking(
  */
 const HomeSnowStage = memo(function HomeSnowStage({
   paused = false,
-  subscribeScrollPause,
+  subscribeScrolling,
   headerRef,
   consoleDriftHostRef,
   consoleFrostHostRef,
@@ -136,7 +137,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
   const consoleFrostCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
-  const scrollPausedRef = useRef(false);
+  const scrollingRef = useRef(false);
   const syncLoopStateRef = useRef<(() => void) | null>(null);
   const invalidateRectsRef = useRef<(() => void) | null>(null);
 
@@ -145,18 +146,15 @@ const HomeSnowStage = memo(function HomeSnowStage({
   }, [paused]);
 
   useEffect(() => {
-    if (!subscribeScrollPause) {
-      scrollPausedRef.current = false;
-      syncLoopStateRef.current?.();
+    if (!subscribeScrolling) {
+      scrollingRef.current = false;
       return;
     }
-    return subscribeScrollPause((nextPaused) => {
+    return subscribeScrolling((nextScrolling) => {
       invalidateRectsRef.current?.();
-      if (scrollPausedRef.current === nextPaused) return;
-      scrollPausedRef.current = nextPaused;
-      syncLoopStateRef.current?.();
+      scrollingRef.current = nextScrolling;
     });
-  }, [subscribeScrollPause]);
+  }, [subscribeScrolling]);
 
   const [targets, setTargets] = useState<{
     header: HTMLDivElement | null;
@@ -404,7 +402,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
     };
 
     const applyPointerDisturb = (clientX: number, clientY: number, dx: number, dy: number, forceRidgePuff = false) => {
-      if (pausedRef.current || scrollPausedRef.current || isHostPageHidden()) return;
+      if (pausedRef.current || scrollingRef.current || isHostPageHidden()) return;
       const now = performance.now();
       const moveDist = Math.hypot(dx, dy);
       const intensity = reducedMotion ? 0.65 : 1;
@@ -437,7 +435,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
     };
 
     const handlePointerMove = (event: PointerEvent) => {
-      if (event.pointerType === 'touch' || pausedRef.current || scrollPausedRef.current || isHostPageHidden()) return;
+      if (event.pointerType === 'touch' || pausedRef.current || scrollingRef.current || isHostPageHidden()) return;
       latestPointerX = event.clientX;
       latestPointerY = event.clientY;
       if (pointerRafId) return;
@@ -466,37 +464,18 @@ const HomeSnowStage = memo(function HomeSnowStage({
     syncAll(true);
 
     let rafId = 0;
-    let timerId: number | null = null;
     let running = false;
     let lastDrawTs = 0;
     let lastStepTs = 0;
     let elapsedSec = 0;
 
     const hasVisibleTarget = () => runtimes.some((item) => item.inView);
-    const shouldAnimate = () => !pausedRef.current && !scrollPausedRef.current && !isHostPageHidden() && hasVisibleTarget();
+    const shouldAnimate = () => !pausedRef.current && !isHostPageHidden() && hasVisibleTarget();
 
     const clearScheduledFrame = () => {
-      if (timerId !== null) {
-        window.clearTimeout(timerId);
-        timerId = null;
-      }
       if (rafId) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
-      }
-    };
-
-    const scheduleNext = (highFreq: boolean) => {
-      if (!running || !shouldAnimate()) return;
-      if (highFreq) {
-        rafId = window.requestAnimationFrame(tick);
-      } else {
-        // 30fps 节能节奏下休眠等待下一帧，避免高刷屏空转 120Hz rAF 唤醒主线程 Style Recalc
-        timerId = window.setTimeout(() => {
-          timerId = null;
-          if (!running || !shouldAnimate()) return;
-          rafId = window.requestAnimationFrame(tick);
-        }, 32);
       }
     };
 
@@ -513,7 +492,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
         (item) => item.sim.hasActiveMotion() || (!reducedMotion && item.frostGrow < 0.997),
       );
       if (!anyActivePuffOrGrow && lastDrawTs > 0 && ts - lastDrawTs < 30) {
-        scheduleNext(false);
+        rafId = window.requestAnimationFrame(tick);
         return;
       }
 
@@ -542,7 +521,9 @@ const HomeSnowStage = memo(function HomeSnowStage({
         }
       }
 
-      scheduleNext(anyActivePuffOrGrow);
+      if (running && shouldAnimate()) {
+        rafId = window.requestAnimationFrame(tick);
+      }
     };
 
     function syncLoopState() {
@@ -551,7 +532,6 @@ const HomeSnowStage = memo(function HomeSnowStage({
           running = true;
           lastDrawTs = 0;
           lastStepTs = 0;
-          syncAll(false);
           rafId = window.requestAnimationFrame(tick);
         }
       } else {

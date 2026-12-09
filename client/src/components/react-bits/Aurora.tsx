@@ -1,6 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { Renderer, Program, Mesh, Color, Triangle } from 'ogl';
 import { isHostPageHidden, subscribeHostVisibility } from '../../hooks/useVisualRenderPolicy';
+import {
+  advanceAuroraElapsedMs,
+  computeAuroraRenderDpr,
+  computeAuroraTimeUniform,
+} from '../../lib/auroraTimeline';
 
 const VERT = `#version 300 es
 in vec2 position;
@@ -17,6 +22,7 @@ uniform float uAmplitude;
 uniform vec3 uColorStops[3];
 uniform vec2 uResolution;
 uniform float uBlend;
+uniform float uVerticalFade;
 
 out vec4 fragColor;
 
@@ -104,7 +110,22 @@ void main() {
 
   vec3 auroraColor = intensity * rampColor;
 
-  fragColor = vec4(auroraColor * auroraAlpha, auroraAlpha);
+  float vFade = 1.0;
+  if (uVerticalFade > 0.5) {
+    float topT = clamp(1.0 - uv.y, 0.0, 1.0);
+    if (topT >= 0.94) {
+      vFade = 0.0;
+    } else if (topT <= 0.34) {
+      vFade = mix(1.0, 0.82, topT / 0.34);
+    } else if (topT <= 0.64) {
+      vFade = mix(0.82, 0.34, (topT - 0.34) / 0.30);
+    } else {
+      vFade = mix(0.34, 0.0, (topT - 0.64) / 0.30);
+    }
+  }
+
+  float finalAlpha = auroraAlpha * vFade;
+  fragColor = vec4(auroraColor * finalAlpha, finalAlpha);
 }
 `;
 
@@ -114,6 +135,8 @@ export interface AuroraProps {
   blend?: number;
   time?: number;
   speed?: number;
+  /** 在片元着色器内直接完成自上而下柔化衰减，避免 CSS mask-image 触发全屏离屏合成与滚屏闪烁 */
+  verticalFade?: boolean;
   className?: string;
   paused?: boolean;
   subscribeSoftPause?: (listener: (paused: boolean) => void) => () => void;
@@ -121,20 +144,23 @@ export interface AuroraProps {
   onUnavailable?: () => void;
 }
 
+const TARGET_FRAME_INTERVAL_MS = 1000 / 30 - 2;
+
 /** React Bits Aurora — WebGL aurora background (via ogl). */
 export default function Aurora({
   colorStops = ['#5227FF', '#7cff67', '#5227FF'],
   amplitude = 1.0,
   blend = 0.5,
   speed = 1.0,
+  verticalFade = false,
   className = '',
   paused = false,
   subscribeSoftPause,
   onReady,
   onUnavailable,
 }: AuroraProps) {
-  const propsRef = useRef({ colorStops, amplitude, blend, speed, paused, onReady, onUnavailable });
-  propsRef.current = { colorStops, amplitude, blend, speed, paused, onReady, onUnavailable };
+  const propsRef = useRef({ colorStops, amplitude, blend, speed, verticalFade, paused, onReady, onUnavailable });
+  propsRef.current = { colorStops, amplitude, blend, speed, verticalFade, paused, onReady, onUnavailable };
   const syncLoopRef = useRef<(() => void) | null>(null);
   const softPausedRef = useRef(false);
 
@@ -167,6 +193,9 @@ export default function Aurora({
         alpha: true,
         premultipliedAlpha: true,
         antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: true,
       });
     } catch (error) {
       console.warn('首页动态背景初始化失败，已使用静态背景', error);
@@ -186,24 +215,27 @@ export default function Aurora({
     gl.canvas.style.height = '100%';
     gl.canvas.style.display = 'block';
     gl.canvas.style.backgroundColor = 'transparent';
+    gl.canvas.style.transform = 'translate3d(0, 0, 0)';
 
     let program: Program | undefined;
     let mesh: Mesh | undefined;
     let animateId = 0;
-    let timerId: number | null = null;
-    let lastFrame = -Infinity;
+    let lastRenderTs = -Infinity;
+    let prevStepTs: number | null = null;
+    let elapsedMs = performance.now() % 600_000;
     let visible = true;
     let readyNotified = false;
     let lastCssWidth = 0;
     let lastCssHeight = 0;
     let heldStops = propsRef.current.colorStops;
 
-    const renderFrame = (timestamp: number) => {
+    const drawCurrent = () => {
       if (!program || !mesh) return;
       const current = propsRef.current;
-      program.uniforms.uTime.value = timestamp * 0.01 * current.speed * 0.1;
+      program.uniforms.uTime.value = computeAuroraTimeUniform(elapsedMs, current.speed);
       program.uniforms.uAmplitude.value = current.amplitude;
       program.uniforms.uBlend.value = current.blend;
+      program.uniforms.uVerticalFade.value = current.verticalFade ? 1 : 0;
       if (heldStops !== current.colorStops) {
         heldStops = current.colorStops;
         program.uniforms.uColorStops.value = heldStops.map((hex) => {
@@ -218,13 +250,20 @@ export default function Aurora({
       }
     };
 
+    const renderFrame = (timestamp: number) => {
+      const step = advanceAuroraElapsedMs(elapsedMs, prevStepTs, timestamp);
+      elapsedMs = step.elapsedMs;
+      prevStepTs = step.frameTs;
+      drawCurrent();
+    };
+
     function resize() {
       if (!ctn) return;
       const width = ctn.offsetWidth;
       const height = ctn.offsetHeight;
       if (width <= 0 || height <= 0) return;
-      // 柔和极光以低频噪声平滑过渡，36 万像素双线性放大肉眼无损，片元着色开销降 60%
-      const nextDpr = Math.min(1, Math.sqrt(360_000 / Math.max(1, width * height)));
+      // 柔和极光以低频噪声平滑过渡，18 万像素双线性放大肉眼无损，显著降低 GPU 片元与带宽压力
+      const nextDpr = computeAuroraRenderDpr(width, height);
       const nextPixelW = Math.max(1, Math.round(width * nextDpr));
       const nextPixelH = Math.max(1, Math.round(height * nextDpr));
       const unchanged =
@@ -239,11 +278,9 @@ export default function Aurora({
       renderer.setSize(width, height);
       if (program) {
         program.uniforms.uResolution.value = [gl.canvas.width, gl.canvas.height];
-        // WebGL setSize 会立刻清空绘制缓冲，同步补画一帧避免 resize 瞬间闪黑
+        // WebGL setSize 会立刻清空绘制缓冲，按当前相位同步补画一帧（不跳跃 uTime），避免闪黑或跳帧
         if (!isHostPageHidden() && visible) {
-          const now = performance.now();
-          lastFrame = now;
-          renderFrame(now);
+          drawCurrent();
         }
       }
     }
@@ -264,11 +301,12 @@ export default function Aurora({
       vertex: VERT,
       fragment: FRAG,
       uniforms: {
-        uTime: { value: performance.now() * 0.01 * propsRef.current.speed * 0.1 },
+        uTime: { value: computeAuroraTimeUniform(elapsedMs, propsRef.current.speed) },
         uAmplitude: { value: propsRef.current.amplitude },
         uColorStops: { value: initialStops },
         uResolution: { value: [Math.max(1, ctn.offsetWidth), Math.max(1, ctn.offsetHeight)] },
         uBlend: { value: propsRef.current.blend },
+        uVerticalFade: { value: propsRef.current.verticalFade ? 1 : 0 },
       },
     });
 
@@ -276,9 +314,7 @@ export default function Aurora({
     // 先定尺寸并同步绘制首帧，再挂载到 DOM，避免空白 WebGL 画布闪黑
     resize();
     if (!readyNotified && !isHostPageHidden()) {
-      const now = performance.now();
-      lastFrame = now;
-      renderFrame(now);
+      drawCurrent();
     }
     ctn.appendChild(gl.canvas);
 
@@ -290,41 +326,29 @@ export default function Aurora({
     );
 
     const clearLoop = () => {
-      if (timerId !== null) {
-        window.clearTimeout(timerId);
-        timerId = null;
-      }
       if (animateId) {
         cancelAnimationFrame(animateId);
         animateId = 0;
       }
     };
 
-    const scheduleNext = () => {
-      if (!shouldAnimate()) return;
-      // 30fps 极光在帧间隔期间休眠，避免高刷屏空转 120Hz rAF 唤醒主线程
-      timerId = window.setTimeout(() => {
-        timerId = null;
-        if (!shouldAnimate()) return;
-        animateId = requestAnimationFrame(update);
-      }, 32);
-    };
-
     const update = (t: number) => {
       animateId = 0;
       if (!shouldAnimate()) return;
-      if (t - lastFrame < 1000 / 30 - 2) {
-        scheduleNext();
-        return;
+      if (t - lastRenderTs >= TARGET_FRAME_INTERVAL_MS) {
+        lastRenderTs = t;
+        renderFrame(t);
       }
-      lastFrame = t;
-      renderFrame(t);
-      scheduleNext();
+      if (shouldAnimate()) {
+        animateId = requestAnimationFrame(update);
+      }
     };
     const syncVisibility = () => {
       clearLoop();
+      // 暂停或恢复时清空上一帧时间戳，确保 elapsedMs 无缝衔接，杜绝跳帧闪动
+      prevStepTs = null;
       if (shouldAnimate()) {
-        lastFrame = -Infinity;
+        lastRenderTs = -Infinity;
         animateId = requestAnimationFrame(update);
       }
     };

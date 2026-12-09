@@ -19,6 +19,8 @@ export interface TiltedCardProps {
   /** 跟手红色聚光（与卡片同层变换，避免外层描边错位） */
   spotlightColor?: string;
   disabled?: boolean;
+  /** 滚动期间跳过合成 mouseenter/mousemove 触发的 3D 倾斜与布局测量，避免滚屏卡顿 */
+  isScrolling?: () => boolean;
   onClick?: () => void;
   'data-guide'?: string;
 }
@@ -34,6 +36,7 @@ export default function TiltedCard({
   scaleOnHover = 1.02,
   spotlightColor,
   disabled = false,
+  isScrolling,
   onClick,
   'data-guide': dataGuide,
 }: TiltedCardProps) {
@@ -42,6 +45,7 @@ export default function TiltedCard({
   const settleTimerRef = useRef<number | null>(null);
   const reduceRef = useRef(false);
   const rectRef = useRef<DOMRect | null>(null);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const invalidateCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -63,29 +67,30 @@ export default function TiltedCard({
     invalidateCleanupRef.current = null;
   }, []);
 
-  const onEnter: MouseEventHandler<HTMLButtonElement> = () => {
+  const ensureRectInvalidation = useCallback(() => {
+    if (invalidateCleanupRef.current) return;
+    const invalidate = () => {
+      rectRef.current = null;
+    };
+    window.addEventListener('scroll', invalidate, { passive: true, capture: true });
+    window.addEventListener('resize', invalidate, { passive: true });
+    invalidateCleanupRef.current = () => {
+      window.removeEventListener('scroll', invalidate, true);
+      window.removeEventListener('resize', invalidate);
+    };
+  }, []);
+
+  const onEnter: MouseEventHandler<HTMLButtonElement> = (e) => {
     if (disabled || reduceRef.current) return;
-    const el = ref.current;
-    if (!el) return;
+    // 滚动过程中卡片从静止指针下滑过时会触发合成 mouseenter；仅记录入口坐标，等真实鼠标移动再开启 3D 倾斜
+    lastPointerRef.current = { x: e.clientX, y: e.clientY };
     clearSettleTimer();
-    el.dataset.tilting = 'true';
-    rectRef.current = el.getBoundingClientRect();
-    if (!invalidateCleanupRef.current) {
-      const invalidate = () => {
-        rectRef.current = null;
-      };
-      window.addEventListener('scroll', invalidate, { passive: true, capture: true });
-      window.addEventListener('resize', invalidate, { passive: true });
-      invalidateCleanupRef.current = () => {
-        window.removeEventListener('scroll', invalidate, true);
-        window.removeEventListener('resize', invalidate);
-      };
-    }
   };
 
   const reset = useCallback(() => {
     clearRectCache();
     clearSettleTimer();
+    lastPointerRef.current = null;
     const el = ref.current;
     if (!el) return;
     if (rafRef.current) {
@@ -110,9 +115,13 @@ export default function TiltedCard({
   }, [clearRectCache, clearSettleTimer]);
 
   const onMove: MouseEventHandler<HTMLButtonElement> = (e) => {
-    if (disabled || reduceRef.current) return;
+    if (disabled || reduceRef.current || isScrolling?.()) return;
+    const prevPointer = lastPointerRef.current;
+    if (prevPointer && prevPointer.x === e.clientX && prevPointer.y === e.clientY) return;
+    lastPointerRef.current = { x: e.clientX, y: e.clientY };
     const el = ref.current;
     if (!el) return;
+    ensureRectInvalidation();
     const rect = rectRef.current ?? el.getBoundingClientRect();
     rectRef.current = rect;
     if (rect.width <= 0 || rect.height <= 0) return;
@@ -121,6 +130,7 @@ export default function TiltedCard({
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
+      if (isScrolling?.()) return;
       clearSettleTimer();
       el.dataset.tilting = 'true';
       el.style.willChange = 'transform';
@@ -142,7 +152,7 @@ export default function TiltedCard({
     ? externalStyle
     : {
         ...externalStyle,
-        transition: 'transform 0.18s ease-out, border-color 0.3s ease, box-shadow 0.3s ease',
+        transition: 'transform 0.18s ease-out, border-color 0.24s ease',
       };
 
   const buttonProps: ButtonHTMLAttributes<HTMLButtonElement> = {
