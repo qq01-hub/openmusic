@@ -243,7 +243,7 @@ export default function OverviewDashboard({
   const redisInfo = overview.redisInfo;
   const redisHighMem = Boolean(redisInfo?.usagePercent !== null && redisInfo?.usagePercent !== undefined && redisInfo.usagePercent >= 80);
   const riskSummary = overview.riskSummary;
-  const riskAttentionCount = (riskSummary?.watchCount || 0) + (riskSummary?.blockedCount || 0);
+  const riskAttentionCount = (riskSummary?.highRiskCount || 0) + (riskSummary?.watchCount || 0);
 
   const criticalAlerts = (!overview.redisEnabled ? 1 : 0) + unhealthyCount + aiCoolingCount + (redisHighMem ? 1 : 0);
   const attentionCount = openReportCount + pendingPermanentCount + unhealthyCount + aiCoolingCount;
@@ -525,13 +525,13 @@ export default function OverviewDashboard({
           onClick={onGoRisk}
         >
           <span className="overview-signal__top">
-            <span className="overview-signal__name"><SafetyCertificateOutlined /> 风控关注/封禁</span>
-            <StatusBeacon size="sm" tone={riskSummary?.blockedCount ? 'danger' : riskSummary?.watchCount ? 'warning' : 'healthy'} />
+            <span className="overview-signal__name"><SafetyCertificateOutlined /> 风控待复核/关注</span>
+            <StatusBeacon size="sm" tone={riskSummary?.highRiskCount ? 'danger' : riskSummary?.watchCount ? 'warning' : 'healthy'} />
           </span>
           <strong><AnimatedNumber value={riskAttentionCount} /></strong>
           <small>
             {riskSummary
-              ? `观察 ${riskSummary.watchCount} · 封禁 ${riskSummary.blockedCount} · 总计 ${number(riskSummary.totalAccounts)}`
+              ? `待复核 ${riskSummary.highRiskCount} · 关注 ${riskSummary.watchCount} · 已限制 ${riskSummary.blockedCount}`
               : '风控索引统计暂不可用'}
           </small>
         </button>

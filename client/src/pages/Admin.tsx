@@ -1056,7 +1056,7 @@ function AdminPage() {
   );
   const musicAiAlertCount = unhealthyUpstreamCount + aiCoolingCount + openCustomCircuitCount;
   const runtimeErrorCount = overview?.runtimeEventStats?.errorCount || 0;
-  const riskAttentionCount = (overview?.riskSummary?.watchCount || 0) + (overview?.riskSummary?.blockedCount || 0);
+  const riskAttentionCount = (overview?.riskSummary?.highRiskCount || 0) + (overview?.riskSummary?.watchCount || 0);
   const overviewAlertCount = (!overview?.redisEnabled && overview ? 1 : 0) + musicAiAlertCount;
 
   const filteredBans = useMemo(() => {
@@ -1212,7 +1212,7 @@ function AdminPage() {
             : tab.id === 'rooms'
               ? renderNavLabel(tab.label, pendingPermanentCount)
               : tab.id === 'security'
-                ? renderNavLabel(tab.label, riskAttentionCount + bans.length, Boolean(overview?.riskSummary?.blockedCount))
+                ? renderNavLabel(tab.label, riskAttentionCount, Boolean(overview?.riskSummary?.highRiskCount))
                 : tab.label,
   }));
   const menuItems = [
@@ -2084,7 +2084,6 @@ function AdminPage() {
                     <Space size={6}>
                       <StopOutlined />
                       <span>全站封禁</span>
-                      {bans.length > 0 ? <Tag color="error" style={{ margin: 0 }}>{bans.length}</Tag> : null}
                     </Space>
                   ),
                   children: (

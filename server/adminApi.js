@@ -1105,20 +1105,20 @@ export function mountAdminApi(app, {
       });
     }
 
-    if ((riskSummary?.highRiskCount ?? 0) > 0 || (riskSummary?.blockedCount ?? 0) > 0) {
+    if ((riskSummary?.highRiskCount ?? 0) > 0) {
       score -= 4;
       checks.push({
         id: 'risk',
         label: '全站账户风控态势',
         status: 'warn',
-        summary: `限制 ${riskSummary?.blockedCount ?? 0} · 高风险 ${riskSummary?.highRiskCount ?? 0} · 关注 ${riskSummary?.watchCount ?? 0}`,
+        summary: `待复核高风险 ${riskSummary?.highRiskCount ?? 0} · 关注 ${riskSummary?.watchCount ?? 0}${riskSummary?.blockedCount ? `（已限制 ${riskSummary.blockedCount}）` : ''}`,
       });
     } else {
       checks.push({
         id: 'risk',
         label: '全站账户风控态势',
         status: 'ok',
-        summary: `已纳管 ${riskSummary?.totalAccounts ?? 0} 个账户，暂无高危告警`,
+        summary: `已纳管 ${riskSummary?.totalAccounts ?? 0} 个账户，暂无待复核高危${riskSummary?.blockedCount ? `（已限制 ${riskSummary.blockedCount}）` : ''}`,
       });
     }
 

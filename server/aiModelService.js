@@ -39,7 +39,7 @@ export const AI_FORBIDDEN_ROOM_TOOL_NAMES = new Set([
 
 const SILICONFLOW_WINDOW_MS = 60_000;
 const AI_CONCURRENCY_TARGET_LATENCY_MS = 10_000;
-const AI_CONCURRENCY_ESTIMATED_TOKENS = 4_500;
+const AI_CONCURRENCY_ESTIMATED_TOKENS = 2_000;
 const AI_CONCURRENCY_HARD_MAX = 64;
 const DEFAULT_AI_CONTEXT_WINDOW_TOKENS = 256 * 1024;
 const AI_CONTEXT_SAFETY_TOKENS = 256;
@@ -209,7 +209,7 @@ function getAiRateLimits(options = {}) {
 function getPoolConcurrencyLimit(rateLimits) {
   const rpmCapacity = (rateLimits.maxRequestsPerMinute * AI_CONCURRENCY_TARGET_LATENCY_MS) / SILICONFLOW_WINDOW_MS;
   const tpmCapacity = ((rateLimits.maxTokensPerMinute / AI_CONCURRENCY_ESTIMATED_TOKENS) * AI_CONCURRENCY_TARGET_LATENCY_MS) / SILICONFLOW_WINDOW_MS;
-  return Math.max(1, Math.min(Math.floor(Math.min(rpmCapacity, tpmCapacity) * 0.8), AI_CONCURRENCY_HARD_MAX));
+  return Math.max(1, Math.min(Math.floor(Math.min(rpmCapacity, tpmCapacity)), AI_CONCURRENCY_HARD_MAX));
 }
 
 function estimateJsonTokens(value) {

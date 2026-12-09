@@ -424,7 +424,9 @@ export default function MusicAiMonitorPanel({
 
         <MotionCard className="mai-kpi" delay={0.12}>
           <div className="mai-kpi__head">
-            <span className="mai-kpi__label">AI 实时并发负载</span>
+            <Tooltip title="根据已启用模型池的 RPM / TPM 限额动态计算（默认 50,000 TPM 对应并发 4），可在「系统设置 → 聊天室 AI」调高供应商 TPM 以提升并发上限">
+              <span className="mai-kpi__label" style={{ cursor: 'help' }}>AI 实时并发负载</span>
+            </Tooltip>
             <span className="mai-kpi__icon is-amber">
               <ThunderboltOutlined />
             </span>
@@ -434,7 +436,7 @@ export default function MusicAiMonitorPanel({
             <span className="mai-kpi__sub">/ {aiStatus?.concurrencyLimit ?? 0} 上限</span>
           </div>
           <div className="mai-kpi__foot">
-            当前排队 <strong>{aiStatus?.queuedRequests ?? 0}</strong> 个请求
+            当前排队 <strong>{aiStatus?.queuedRequests ?? 0}</strong> 个请求 · 按池 TPM 核算
           </div>
         </MotionCard>
       </div>
