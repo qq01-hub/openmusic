@@ -16,9 +16,64 @@ const FAIL_COOLDOWN_MS = 60_000;
 const UPSTREAM_ATTEMPTS = 2;
 const MAX_RECENT_ERRORS = 20;
 const METING_RESPONSE_CACHE_MAX = 4096;
+/** 明确的 type=url 403 无源结果短时负缓存，避免房间多人重试持续放大上游降级与风控 */
+const URL_NO_URL_NEGATIVE_CACHE_TTL_MS = 45_000;
+const PREMIUM_METING_QUALITIES = new Set([
+  'dolby',
+  'jymaster',
+  'master',
+  'atmos',
+  'sky',
+  'jyeffect',
+  'hires',
+  'lossless',
+  'flac',
+]);
+
+export function isPremiumMetingQuality(quality) {
+  return PREMIUM_METING_QUALITIES.has(String(quality || '').trim().toLowerCase());
+}
+
+/**
+ * 按请求类型与音质档位分配单次上游超时预算：
+ * - 高音质 type=url 在上游可能沿多档音质链降级（遇网易 -460 时实测约 13s+），需要更宽裕的单次预算，
+ *   配合“超时不再原地重试”既不拉长总等待，又能完整拿到 200 或 403 no url，避免误杀成 502 阻断跨源切歌。
+ */
+export function resolveMetingRequestTimeoutMs(query, explicitTimeoutMs) {
+  const explicit = Number(explicitTimeoutMs);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  const type = String(query?.type || '').trim().toLowerCase();
+  if (type === 'lrc' && String(query?.format || '').trim().toLowerCase() === 'json') {
+    return 30_000;
+  }
+  if (type === 'url') {
+    return isPremiumMetingQuality(query?.quality) ? 20_000 : 12_000;
+  }
+  return 10_000;
+}
+
+export function isNonRetryableUpstreamError(err) {
+  if (!err || typeof err !== 'object') return false;
+  if (err.code === 'METING_TIMEOUT' || err.code === 'ETIMEDOUT' || err.code === 'ABORT_ERR') {
+    return true;
+  }
+  if (err.name === 'AbortError' || err.name === 'TimeoutError') {
+    return true;
+  }
+  return /请求超时|已取消/u.test(String(err.message || ''));
+}
+
 const METING_RESPONSE_CACHE = createMetingResponseCache({
   maxEntries: METING_RESPONSE_CACHE_MAX,
-  shouldCache: (snapshot) => snapshot.status >= 200 && snapshot.status < 400 && snapshot.cacheable !== false,
+  shouldCache: (snapshot) => (
+    (snapshot.status >= 200 && snapshot.status < 400 && snapshot.cacheable !== false)
+    || Number(snapshot.negativeCacheTtlMs) > 0
+  ),
+  resolveTtlMs: (snapshot, requestedTtlMs) => (
+    Number(snapshot?.negativeCacheTtlMs) > 0
+      ? Number(snapshot.negativeCacheTtlMs)
+      : requestedTtlMs
+  ),
 });
 
 const METING_CACHE_TTLS = {
@@ -382,11 +437,15 @@ export const __test = {
   buildUpstreamRequest,
   buildMetingCacheKey,
   resolveMetingCacheTtlMs,
+  resolveMetingRequestTimeoutMs,
+  isPremiumMetingQuality,
+  isNonRetryableUpstreamError,
   extractUrlCandidateFromPayload,
   isNeteaseFakeOuterUrl,
   isCacheableMetingSnapshot,
   snapshotMetingResponse,
   markFailure,
+  requestUpstream,
   metingResponseCache: METING_RESPONSE_CACHE,
 };
 
@@ -505,6 +564,9 @@ async function snapshotMetingResponse(response, type = '') {
     location: response.headers?.get?.('location') || '',
   };
   snapshot.cacheable = isCacheableMetingSnapshot(snapshot, type);
+  if (type === 'url' && snapshot.status === 403 && isNoUrlPayload(snapshot.body)) {
+    snapshot.negativeCacheTtlMs = URL_NO_URL_NEGATIVE_CACHE_TTL_MS;
+  }
   return snapshot;
 }
 
@@ -570,7 +632,8 @@ async function requestUpstream(upstream, query, options, timeoutMs) {
     } catch (err) {
       lastError = err;
       const status = Number(err?.status || 0);
-      const retryable = !status || status >= 500;
+      // 超时或主动取消不再原地重试同一上游，避免 10s+10s 翻倍阻塞与上游风控雪崩
+      const retryable = !isNonRetryableUpstreamError(err) && (!status || status >= 500);
       if (!retryable || attempt + 1 >= UPSTREAM_ATTEMPTS) throw err;
     }
   }
@@ -795,8 +858,9 @@ export function invalidateMetingUrlCache(server, id) {
  * 统一缓存所有公共 Meting API 请求，并合并相同请求的并发 Promise。
  * 私有房间请求通过 roomId 纳入 key，避免不同房间共享私有账号结果。
  */
-export async function fetchMetingApi(query, options = {}, timeoutMs = 10000) {
+export async function fetchMetingApi(query, options = {}, timeoutMs) {
   syncUpstreams();
+  const effectiveTimeoutMs = resolveMetingRequestTimeoutMs(query, timeoutMs);
   const type = String(query?.type || '').trim().toLowerCase();
   // 漫游每批推荐需要重新请求，仅合并并发请求，避免缓存同一批导致已播去重后持续为空
   const ttlMs = resolveMetingCacheTtlMs(query, type);
@@ -804,12 +868,12 @@ export async function fetchMetingApi(query, options = {}, timeoutMs = 10000) {
   const { bypassCache = false, ...fetchOptions } = rawOptions;
   let snapshot;
   if (type === 'fm') {
-    snapshot = await snapshotMetingResponse(await fetchMetingApiUncached(query, fetchOptions, timeoutMs), type);
+    snapshot = await snapshotMetingResponse(await fetchMetingApiUncached(query, fetchOptions, effectiveTimeoutMs), type);
   } else {
     const key = buildMetingCacheKey(query, fetchOptions);
     if (bypassCache) {
-      snapshot = await snapshotMetingResponse(await fetchMetingApiUncached(query, fetchOptions, timeoutMs), type);
-      if (ttlMs > 0 && snapshot.status >= 200 && snapshot.status < 400 && snapshot.cacheable !== false) {
+      snapshot = await snapshotMetingResponse(await fetchMetingApiUncached(query, fetchOptions, effectiveTimeoutMs), type);
+      if (ttlMs > 0 && ((snapshot.status >= 200 && snapshot.status < 400 && snapshot.cacheable !== false) || Number(snapshot.negativeCacheTtlMs) > 0)) {
         METING_RESPONSE_CACHE.set(key, snapshot, ttlMs);
       } else {
         METING_RESPONSE_CACHE.delete(key);
@@ -817,7 +881,7 @@ export async function fetchMetingApi(query, options = {}, timeoutMs = 10000) {
     } else {
       snapshot = await METING_RESPONSE_CACHE.get(
         key,
-        async () => snapshotMetingResponse(await fetchMetingApiUncached(query, fetchOptions, timeoutMs), type),
+        async () => snapshotMetingResponse(await fetchMetingApiUncached(query, fetchOptions, effectiveTimeoutMs), type),
         ttlMs,
       );
     }

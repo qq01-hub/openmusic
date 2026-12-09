@@ -2,7 +2,12 @@
  * 轻量进程内响应缓存：同一 key 的并发加载共享同一个 Promise。
  * 失败不写入缓存，避免上游短暂故障被放大成缓存故障。
  */
-export function createMetingResponseCache({ ttlMs = 30_000, maxEntries = 2048, shouldCache = () => true } = {}) {
+export function createMetingResponseCache({
+  ttlMs = 30_000,
+  maxEntries = 2048,
+  shouldCache = () => true,
+  resolveTtlMs = (_value, requestedTtlMs) => requestedTtlMs,
+} = {}) {
   const values = new Map();
   const inflight = new Map();
   const keyEpochs = new Map();
@@ -51,7 +56,7 @@ export function createMetingResponseCache({ ttlMs = 30_000, maxEntries = 2048, s
     const request = Promise.resolve()
       .then(loader)
       .then((value) => {
-        const effectiveTtlMs = Math.max(0, Number(requestedTtlMs) || 0);
+        const effectiveTtlMs = Math.max(0, Number(resolveTtlMs(value, requestedTtlMs)) || 0);
         const unchanged = globalEpoch === startGlobalEpoch && (keyEpochs.get(cacheKey) || 0) === startKeyEpoch;
         if (unchanged && effectiveTtlMs > 0 && shouldCache(value)) {
           values.delete(cacheKey);
@@ -75,7 +80,7 @@ export function createMetingResponseCache({ ttlMs = 30_000, maxEntries = 2048, s
       const cacheKey = String(key);
       bumpKeyEpoch(cacheKey);
       inflight.delete(cacheKey);
-      const effectiveTtlMs = Math.max(0, Number(requestedTtlMs) || 0);
+      const effectiveTtlMs = Math.max(0, Number(resolveTtlMs(value, requestedTtlMs)) || 0);
       if (effectiveTtlMs <= 0 || !shouldCache(value)) {
         values.delete(cacheKey);
         return false;

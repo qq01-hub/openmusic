@@ -176,3 +176,24 @@ test('fetchMeting 在复用的空闲长连接被对端重置时自动重试一�
     if (server.listening) await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('fetchMeting 请求超时抛出稳定错误码 METING_TIMEOUT', async () => {
+  const server = http.createServer((_request, response) => {
+    setTimeout(() => {
+      if (!response.destroyed) {
+        response.writeHead(200);
+        response.end('late');
+      }
+    }, 500);
+  });
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    await assert.rejects(
+      fetchMeting(`${baseUrl}/slow`, {}, 80),
+      (err) => err?.code === 'METING_TIMEOUT' && /Meting 请求超时/.test(err?.message || ''),
+    );
+  } finally {
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+  }
+});

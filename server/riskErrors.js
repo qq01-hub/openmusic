@@ -6,6 +6,7 @@ const REASONS = {
   COVER_UNAVAILABLE: ['resource', '没有可用的封面'],
   SOURCE_DISABLED: ['configuration', '音源已关闭'],
   METING_NOT_CONFIGURED: ['configuration', 'Meting 服务未配置'],
+  METING_TIMEOUT: ['upstream', 'Meting 上游请求超时'],
   METING_CONNECTION_FAILED: ['upstream', '无法连接 Meting 服务'],
   UPSTREAM_UNAVAILABLE: ['upstream', '音源上游暂不可用'],
   LYRIC_UPSTREAM_REDIRECT: ['upstream', '歌词上游返回不支持的重定向'],

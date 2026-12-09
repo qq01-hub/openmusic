@@ -223,15 +223,16 @@ function requestOnce(url, options = {}, timeoutMs = 10000) {
       req.destroy(error);
     };
     signal?.addEventListener('abort', abortRequest, { once: true });
+    const createTimeoutError = () => Object.assign(new Error('Meting 请求超时'), { code: 'METING_TIMEOUT' });
     const deadline = timeoutMs > 0 ? setTimeout(() => {
-      req.destroy(new Error('Meting 请求超时'));
+      req.destroy(createTimeoutError());
     }, timeoutMs) : null;
     req.once('close', () => {
       if (deadline) clearTimeout(deadline);
       signal?.removeEventListener('abort', abortRequest);
     });
     req.setTimeout(timeoutMs, () => {
-      req.destroy(new Error('Meting 请求超时'));
+      req.destroy(createTimeoutError());
     });
 
     if (options.body) req.write(options.body);

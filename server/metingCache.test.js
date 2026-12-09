@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { createMetingResponseCache } from './metingCache.js';
 import {
   __test as metingUpstreamTest,
@@ -337,4 +338,95 @@ test('网易云云盘仅对当前云盘曲目的 type=url 借用上传者 Cookie
   } finally {
     registerMetingRoomResolver(null);
   }
+});
+
+test('高音质 type=url 分配更宽裕超时预算，且请求超时后不再原地二次重试同一上游', async () => {
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'jyeffect' }), 20_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'dolby' }), 20_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'lossless' }), 20_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'standard' }), 12_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'lrc', format: 'json' }), 30_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'search' }), 10_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'jyeffect' }, 6_000), 6_000);
+
+  let hitCount = 0;
+  const server = http.createServer((_req, res) => {
+    hitCount += 1;
+    setTimeout(() => {
+      if (!res.destroyed) {
+        res.writeHead(200);
+        res.end('too-late');
+      }
+    }, 400);
+  });
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const upstream = {
+      base: `http://127.0.0.1:${server.address().port}`,
+      auth: 'test-token',
+      hostname: '127.0.0.1',
+    };
+    await assert.rejects(
+      metingUpstreamTest.requestUpstream(
+        upstream,
+        { server: 'netease', type: 'url', id: '25653005', quality: 'jyeffect' },
+        { redirect: 'manual' },
+        80,
+      ),
+      (err) => err?.code === 'METING_TIMEOUT',
+    );
+    assert.equal(hitCount, 1, '超时请求不得原地重试同一上游，避免 10s+10s 翻倍雪崩');
+  } finally {
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('明确 403 no url 使用短时负缓存且可被 invalidateMetingUrlCache 立即淘汰，不污染 5xx/非无源错误', async () => {
+  const noUrlSnapshot = await metingUpstreamTest.snapshotMetingResponse(
+    new Response(JSON.stringify({ success: false, error: 'no url', code: 'MUSIC_URL_UNAVAILABLE' }), { status: 403 }),
+    'url',
+  );
+  assert.equal(noUrlSnapshot.cacheable, false);
+  assert.equal(noUrlSnapshot.negativeCacheTtlMs, 45_000);
+
+  const deniedSnapshot = await metingUpstreamTest.snapshotMetingResponse(
+    new Response(JSON.stringify({ error: 'forbidden', code: 'OPENMUSIC_AUTH_REQUIRED' }), { status: 403 }),
+    'url',
+  );
+  assert.equal(deniedSnapshot.negativeCacheTtlMs, undefined);
+
+  const serverErrorSnapshot = await metingUpstreamTest.snapshotMetingResponse(
+    new Response(JSON.stringify({ error: 'upstream error' }), { status: 502 }),
+    'url',
+  );
+  assert.equal(serverErrorSnapshot.negativeCacheTtlMs, undefined);
+
+  const cache = createMetingResponseCache({
+    ttlMs: 10 * 60_000,
+    shouldCache: (snap) => (snap.status >= 200 && snap.status < 400 && snap.cacheable !== false) || Number(snap.negativeCacheTtlMs) > 0,
+    resolveTtlMs: (snap, requestedTtlMs) => (Number(snap?.negativeCacheTtlMs) > 0 ? Number(snap.negativeCacheTtlMs) : requestedTtlMs),
+  });
+  let loads = 0;
+  const loader = async () => {
+    loads += 1;
+    return { status: 403, body: '{"error":"no url"}', cacheable: false, negativeCacheTtlMs: 50 };
+  };
+  const first = await cache.get('neg:25653005', loader);
+  const second = await cache.get('neg:25653005', loader);
+  assert.equal(loads, 1);
+  assert.equal(first.status, 403);
+  assert.equal(second.status, 403);
+
+  // 超过短时 TTL 后自动恢复重新探测
+  await new Promise((resolve) => setTimeout(resolve, 65));
+  await cache.get('neg:25653005', loader);
+  assert.equal(loads, 2);
+
+  // 支持通过 invalidateMetingUrlCache 主动淘汰负缓存条目
+  const key = metingUpstreamTest.buildMetingCacheKey(
+    { server: 'netease', type: 'url', id: '25653005', quality: 'jyeffect' },
+    {},
+  );
+  assert.equal(metingUpstreamTest.metingResponseCache.set(key, noUrlSnapshot, 10 * 60_000), true);
+  assert.ok(invalidateMetingUrlCache('netease', '25653005') >= 1);
 });

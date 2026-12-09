@@ -39,6 +39,9 @@ import { fetchMeting } from './metingFetch.js';
 import {
   fetchMetingApi,
   isMetingApiHostname,
+  isNonRetryableUpstreamError,
+  isPremiumMetingQuality,
+  resolveMetingRequestTimeoutMs,
   getMetingUpstreamBases,
   isConfiguredMetingUrl,
   getMetingUpstreamStatus,
@@ -1156,7 +1159,11 @@ async function resolveMetingMediaUrl(query, depth = 0) {
   const params = { server: query.server, type: query.type, id: query.id };
   if (query.quality) params.quality = query.quality;
 
-  const response = await fetchMetingApi(params, { redirect: 'manual' }, 15000);
+  const response = await fetchMetingApi(
+    params,
+    { redirect: 'manual' },
+    resolveMetingRequestTimeoutMs(params, params.type === 'url' ? undefined : 15000),
+  );
 
   if (response.status >= 300 && response.status < 400) {
     const location = normalizeMetingResolvedUrl(response.headers.get('location'));
@@ -1471,7 +1478,24 @@ async function proxyMetingResponse(metingQuery, res, thumbPx = 0, metingType = '
   }
 
   const structuredLyrics = metingType === 'lrc' && metingQuery.format === 'json';
-  const response = await fetchMetingApi(metingQuery, { redirect: 'manual', ...(structuredLyrics ? { maxResponseBytes: 4 * 1024 * 1024 } : {}) }, structuredLyrics ? 30000 : 10000);
+  const fetchOptions = { redirect: 'manual', ...(structuredLyrics ? { maxResponseBytes: 4 * 1024 * 1024 } : {}) };
+  let response;
+  try {
+    response = await fetchMetingApi(metingQuery, fetchOptions, resolveMetingRequestTimeoutMs(metingQuery));
+  } catch (err) {
+    // 高音质（如 jyeffect/dolby/jymaster）在上游多档降级链路超时时，快速单档回退 standard（实测 ~1s），
+    // 优先拿到可播降级流或明确的 403 no url（让前端立即跨源切平台），避免卡死在 502/504 超时重试死循环
+    if (
+      metingType === 'url'
+      && isPremiumMetingQuality(metingQuery.quality)
+      && isNonRetryableUpstreamError(err)
+      && err?.name !== 'AbortError'
+    ) {
+      response = await fetchMetingApi({ ...metingQuery, quality: 'standard' }, fetchOptions, 6_000);
+    } else {
+      throw err;
+    }
+  }
   for (const name of ['X-OpenMusic-Upstream-Count', 'X-OpenMusic-Upstream-Page']) {
     const value = response.headers.get(name);
     if (value) res.set(name, value);
@@ -2186,6 +2210,9 @@ app.get('/api/meting', async (req, res) => {
     }
     if (/未配置 Meting API Token/.test(message)) {
       return res.status(502).json({ error: message });
+    }
+    if (err?.code === 'METING_TIMEOUT') {
+      return res.status(504).json({ error: 'Meting 请求超时，请稍后重试', code: 'METING_TIMEOUT' });
     }
     if (/均已禁用|均不可用/.test(message)) {
       return res.status(502).json({ error: '音源上游暂不可用，请稍后重试' });
