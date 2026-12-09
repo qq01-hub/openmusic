@@ -24,8 +24,10 @@ import { stripApiSignParams } from './signedApiUrl';
 import {
   getDowngradedQuality,
   getLowestQuality,
+  getQualityLabel,
   getUserPlaybackQuality,
 } from '../api/music/quality';
+import { sanitizeQualityLabelForSource } from './playbackQualityLabel';
 import {
   classifySongUrlFetchError,
   classifySongUrlFetchFailure,
@@ -186,6 +188,15 @@ export function clearTrackSourceError(song: Pick<QueueItem, 'queueId' | 'id' | '
   notifySourceErrors();
 }
 
+/** 原平台重新取链成功时清除旧的跨源标记，避免队列标「跨源取链」但底栏显示原平台音质 */
+export function clearTrackCrossSource(song: Pick<QueueItem, 'queueId' | 'id' | 'source'>) {
+  const key = trackKeyOf(song);
+  const removedCross = crossSourceKeys.delete(key);
+  const removedFrom = crossSourceFromByKey.delete(key);
+  if (!removedCross && !removedFrom) return;
+  notifySourceErrors();
+}
+
 /** 移除已不在播放列表中的源错误/跨源标记，避免 Set 无限增长 */
 export function pruneSourceErrors(activeSongs: Array<Pick<QueueItem, 'queueId' | 'id' | 'source'>>) {
   const activeKeys = new Set(activeSongs.map(trackKeyOf));
@@ -256,8 +267,8 @@ function publishActualQuality(
   qualityLabel?: string,
   actualSource?: MusicSource,
 ) {
-  const label = qualityLabel?.trim();
   const source = normalizeMusicSource(actualSource);
+  const label = sanitizeQualityLabelForSource(qualityLabel, source);
   // 无音质时仍允许写入实际平台：跨源取链可能没有 quality，但底栏来源必须跟真实取链平台一致。
   if (!label && !source) return;
   useAudioStore.getState().setActualMedia(trackKeyOf(song), { qualityLabel: label, source });
@@ -576,21 +587,34 @@ async function fetchCrossSourceFallback(song: QueueItem): Promise<CachedUrlEntry
           ?? normalizeDuration(candidate.duration);
 
         const from = normalizeMusicSource(candidate.source);
+        const resolvedQualityLabel = sanitizeQualityLabelForSource(info.qualityLabel, from)
+          || (quality && from ? getQualityLabel(quality, from) : undefined);
         const entry: CachedUrlEntry = {
           url: info.url,
           expiresAt: Date.now() + URL_CACHE_TTL_MS,
-          qualityLabel: info.qualityLabel,
+          qualityLabel: resolvedQualityLabel,
           crossSource: true,
           crossSourceFrom: from,
           loudness: info.loudness,
           duration: resolvedDurationMs,
         };
-        urlCache.set(urlCacheKey(song, getEffectivePlaybackQuality(song)), entry);
+        const effectiveQuality = getEffectivePlaybackQuality(song);
+        const identityPrefix = `${songSourceOf(song)}:${song.id}:`;
+        for (const cachedIdentityKey of [...identityUrlCache.keys()]) {
+          if (cachedIdentityKey.startsWith(identityPrefix)) {
+            identityUrlCache.delete(cachedIdentityKey);
+          }
+        }
+        urlCache.set(urlCacheKey(song, effectiveQuality), entry);
         urlCache.set(trackKeyOf(song), entry);
+        identityUrlCache.set(identityUrlCacheKey(song, effectiveQuality), {
+          expiresAt: Date.now() + IDENTITY_URL_CACHE_TTL_MS,
+          entry,
+        });
         trimUrlCache();
         // 取链成功即打标（含下一曲预取）；中途未拿到 URL 前不会走到这里
         markTrackCrossSource(song, from);
-        publishActualQuality(song, info.qualityLabel, from);
+        publishActualQuality(song, resolvedQualityLabel, from);
         return entry;
       } catch (error) {
         if (isAuthPlaybackError(error) || isSessionBootstrapLoginRequired()) return null;
@@ -861,8 +885,9 @@ async function fetchSongUrl(
   const first = await fetchSongUrlOnce(song, quality, options);
   if (first.ok) {
     clearTrackSourceError(song);
-    // 命中跨源缓存时补打标，避免刷新/重取后标丢失
+    // 命中跨源缓存时补打标，原平台取链成功时清除旧跨源标，确保队列与底栏来源一致
     if (first.crossSource) markTrackCrossSource(song, first.crossSourceFrom);
+    else clearTrackCrossSource(song);
     publishActualQuality(song, first.qualityLabel, first.crossSource ? first.crossSourceFrom : songSourceOf(song));
     return {
       url: first.url,
@@ -885,6 +910,7 @@ async function fetchSongUrl(
     if (fallback.ok) {
       clearTrackSourceError(song);
       if (fallback.crossSource) markTrackCrossSource(song, fallback.crossSourceFrom);
+      else clearTrackCrossSource(song);
       publishActualQuality(song, fallback.qualityLabel, fallback.crossSource ? fallback.crossSourceFrom : songSourceOf(song));
       return {
         url: fallback.url,
@@ -930,6 +956,8 @@ export async function fetchServiceFallbackEntry(
     const fallback = await tryLowestQualityFetch(song);
     if (!fallback.ok && fallback.errorClass === 'auth') return null;
     if (fallback.ok) {
+      if (fallback.crossSource) markTrackCrossSource(song, fallback.crossSourceFrom);
+      else clearTrackCrossSource(song);
       publishActualQuality(song, fallback.qualityLabel, fallback.crossSource ? fallback.crossSourceFrom : songSourceOf(song));
       return {
         url: fallback.url,
@@ -958,6 +986,7 @@ export async function fetchServiceFallbackEntry(
       urlCache.set(urlCacheKey(song, quality), entry);
       urlCache.set(trackKeyOf(song), entry);
       trimUrlCache();
+      clearTrackCrossSource(song);
       publishActualQuality(song, step.qualityLabel, songSourceOf(song));
       return entry;
     }
@@ -984,16 +1013,31 @@ export function rememberSongUrl(
   duration?: number,
 ) {
   const existing = urlCache.get(trackKey);
-  const from = normalizeMusicSource(crossSourceFrom) || existing?.crossSourceFrom;
-  urlCache.set(trackKey, {
+  const nextCrossSource = crossSource !== undefined ? Boolean(crossSource) : Boolean(existing?.crossSource);
+  const nextFrom = nextCrossSource
+    ? (normalizeMusicSource(crossSourceFrom) || existing?.crossSourceFrom)
+    : undefined;
+  const platformChanged = Boolean(
+    existing
+    && (Boolean(existing.crossSource) !== nextCrossSource || existing.crossSourceFrom !== nextFrom),
+  );
+  const nextQuality = sanitizeQualityLabelForSource(qualityLabel, nextFrom)
+    || (platformChanged ? undefined : sanitizeQualityLabelForSource(existing?.qualityLabel, nextFrom) || undefined);
+  const nextEntry: CachedUrlEntry = {
     url,
     expiresAt: Date.now() + URL_CACHE_TTL_MS,
-    qualityLabel: qualityLabel?.trim() || existing?.qualityLabel,
-    crossSource: crossSource ?? existing?.crossSource,
-    crossSourceFrom: from,
+    qualityLabel: nextQuality,
+    crossSource: nextCrossSource || undefined,
+    crossSourceFrom: nextFrom,
     loudness: loudness || existing?.loudness,
     duration: normalizeDuration(duration) || existing?.duration,
-  });
+  };
+  for (const cachedKey of [...urlCache.keys()]) {
+    if (cachedKey.startsWith(`${trackKey}:`)) {
+      urlCache.set(cachedKey, nextEntry);
+    }
+  }
+  urlCache.set(trackKey, nextEntry);
   trimUrlCache();
 }
 
@@ -1046,11 +1090,21 @@ export function seedSharedSongUrl(
   const stripped = stripApiSignParams(raw);
   if (!stripped) return false;
 
-  const qualityLabel = entry.qualityLabel?.trim() || undefined;
-  const key = urlCacheKey(song, getEffectivePlaybackQuality(song));
+  const effectiveQuality = getEffectivePlaybackQuality(song);
   const crossSource = Boolean(entry.crossSource);
-  const crossSourceFrom = normalizeMusicSource(entry.crossSourceFrom);
+  const crossSourceFrom = crossSource ? normalizeMusicSource(entry.crossSourceFrom) : undefined;
+  // 本机已经完成跨源兜底，或已拥有本曲有效本地播放链时，禁止被房间周期性 playback_state / 其他成员共享链回写覆盖
+  if (isTrackCrossSource(song) && !crossSource) {
+    return false;
+  }
+  const existing = getValidCachedUrlEntry(song, effectiveQuality);
+  if (existing && !isBlockedPlaybackUrl(existing.url)) {
+    return false;
+  }
+
   const effectiveSource = crossSource ? (crossSourceFrom || songSourceOf(song)) : songSourceOf(song);
+  const qualityLabel = sanitizeQualityLabelForSource(entry.qualityLabel, crossSource ? crossSourceFrom : songSourceOf(song)) || undefined;
+  const key = urlCacheKey(song, effectiveQuality);
   const url = effectiveSource !== 'qishui' && shouldProxyPlaybackUrl(
     stripped,
     shouldProxySongPlaybackUrl() || (isIOS() && effectiveSource === 'kugou'),
@@ -1068,7 +1122,7 @@ export function seedSharedSongUrl(
   };
   urlCache.set(key, cached);
   urlCache.set(trackKeyOf(song), cached);
-  identityUrlCache.set(identityUrlCacheKey(song, getEffectivePlaybackQuality(song)), {
+  identityUrlCache.set(identityUrlCacheKey(song, effectiveQuality), {
     expiresAt: Date.now() + IDENTITY_URL_CACHE_TTL_MS,
     entry: cached,
   });
@@ -1076,8 +1130,11 @@ export function seedSharedSongUrl(
 
   if (crossSource) {
     markTrackCrossSource(song, crossSourceFrom);
-  } else if (sourceErrorKeys.delete(trackKeyOf(song))) {
-    notifySourceErrors();
+  } else {
+    clearTrackCrossSource(song);
+    if (sourceErrorKeys.delete(trackKeyOf(song))) {
+      notifySourceErrors();
+    }
   }
   publishActualQuality(song, qualityLabel, crossSource ? crossSourceFrom : songSourceOf(song));
   return true;
@@ -1133,11 +1190,20 @@ export function applySharedPlaybackMediaFromState(
   });
 }
 
-/** 从缓存恢复当前曲实际音质（跳过重新加载时用） */
+/** 从缓存恢复当前曲实际音质与跨源状态（跳过重新加载时用） */
 export function syncActualQualityFromCache(song: Pick<QueueItem, 'queueId' | 'id' | 'source' | 'url'>) {
   const cached = getValidCachedUrlEntry(song);
-  if (cached?.qualityLabel) {
-    publishActualQuality(song, cached.qualityLabel, cached.crossSource ? normalizeMusicSource(cached.crossSourceFrom) : songSourceOf(song));
+  if (!cached) return;
+  const actualSource = cached.crossSource
+    ? normalizeMusicSource(cached.crossSourceFrom)
+    : songSourceOf(song);
+  if (cached.crossSource) {
+    markTrackCrossSource(song, actualSource);
+  } else {
+    clearTrackCrossSource(song);
+  }
+  if (cached.qualityLabel || actualSource) {
+    publishActualQuality(song, cached.qualityLabel, actualSource);
   }
 }
 

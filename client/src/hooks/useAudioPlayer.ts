@@ -67,6 +67,7 @@ import {
   syncActualQualityFromCache,
   isTrackSourceError,
   clearTrackSourceError,
+  clearTrackCrossSource,
   fetchServiceFallbackEntry,
   invalidateTrackUrlCache,
   invalidateUnloadedSongUrlCache,
@@ -932,7 +933,29 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           if (!isCurrentRecovery() || !liveNow?.isPlaying) return;
           if (fallbackEntry?.url) {
             currentLoudnessRef.current = fallbackEntry.loudness;
-            const signedFallback = await prepareRecoveryUrl(fallbackEntry.url, fallbackEntry.crossSourceFrom || song.source, isProxied);
+            const fallbackCrossSource = Boolean(fallbackEntry.crossSource);
+            const fallbackSource = fallbackCrossSource
+              ? (fallbackEntry.crossSourceFrom || getCachedUrlCrossSourceFrom(song) || song.source || 'netease')
+              : (song.source || 'netease');
+            if (fallbackCrossSource) {
+              markTrackCrossSource(song, fallbackSource);
+            } else {
+              clearTrackCrossSource(song);
+            }
+            useAudioStore.getState().setActualMedia(trackKeyOf(song), {
+              qualityLabel: fallbackEntry.qualityLabel ?? null,
+              source: fallbackSource,
+            });
+            const signedFallback = await prepareRecoveryUrl(fallbackEntry.url, fallbackSource, isProxied);
+            rememberSongUrl(
+              trackKeyOf(song),
+              signedFallback,
+              fallbackEntry.qualityLabel,
+              fallbackCrossSource,
+              fallbackCrossSource ? fallbackSource : undefined,
+              fallbackEntry.loudness,
+              fallbackEntry.duration,
+            );
             await applyUrlOnAudio(signedFallback, true);
             const nextLabel = useAudioStore.getState().actualQualityByTrack[trackKeyOf(song)];
             const now = Date.now();
@@ -1314,11 +1337,30 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
                 notifyLocalRecoveryToast(song, { qualityDowngraded, reason: 'media_quality_fallback' });
               }
               runtime.tempRetries.current = 0;
-              if (isCachedUrlCrossSource(song) || isTrackCrossSource(song)) {
-                markTrackCrossSource(song, getCachedUrlCrossSourceFrom(song));
+              const fallbackCrossSource = Boolean(fallbackEntry.crossSource);
+              const fallbackSource = fallbackCrossSource
+                ? (fallbackEntry.crossSourceFrom || getCachedUrlCrossSourceFrom(song) || song.source || 'netease')
+                : (song.source || 'netease');
+              if (fallbackCrossSource) {
+                markTrackCrossSource(song, fallbackSource);
+              } else {
+                clearTrackCrossSource(song);
               }
-              const freshFallback = await prepareRecoveryUrl(fallbackEntry.url, fallbackEntry.crossSourceFrom || song.source);
+              useAudioStore.getState().setActualMedia(trackKeyOf(song), {
+                qualityLabel: fallbackEntry.qualityLabel ?? null,
+                source: fallbackSource,
+              });
+              const freshFallback = await prepareRecoveryUrl(fallbackEntry.url, fallbackSource);
               if (!isCurrentError()) return;
+              rememberSongUrl(
+                trackKeyOf(song),
+                freshFallback,
+                fallbackEntry.qualityLabel,
+                fallbackCrossSource,
+                fallbackCrossSource ? fallbackSource : undefined,
+                fallbackEntry.loudness,
+                fallbackEntry.duration,
+              );
               await controller.exec(async () => {
                 if (!isCurrentError()) return;
                 runtime.currentLoudnessRef.current = fallbackEntry.loudness;
@@ -1761,7 +1803,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
               resolvedMeta = {
                 ...resolvedMeta,
                 url: playbackUrl,
-                qualityLabel: fallbackEntry.qualityLabel ?? resolvedMeta.qualityLabel,
+                qualityLabel: fallbackEntry.qualityLabel,
                 loudness: fallbackEntry.loudness,
                 duration: fallbackEntry.duration ?? resolvedMeta.duration,
                 crossSource: true,
@@ -1777,16 +1819,20 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
             }
           }
           qualityLabel = resolvedMeta.qualityLabel;
-          crossSource = Boolean(resolvedMeta.crossSource)
-            || isTrackCrossSource(current)
-            || isCachedUrlCrossSource(current);
-          crossSourceFrom = resolvedMeta.crossSourceFrom
-            || getCachedUrlCrossSourceFrom(current)
-            || getTrackCrossSourceFrom(current);
+          crossSource = Boolean(resolvedMeta.crossSource);
+          crossSourceFrom = crossSource
+            ? (resolvedMeta.crossSourceFrom
+              || getCachedUrlCrossSourceFrom(current)
+              || getTrackCrossSourceFrom(current))
+            : undefined;
           loudness = resolvedMeta.loudness;
           duration = resolvedMeta.duration;
           audioCacheKey = songAudioCacheKey(current, qualityLabel || getUserPlaybackQuality(current.source || 'netease'));
-          if (crossSource) markTrackCrossSource(current, crossSourceFrom);
+          if (crossSource) {
+            markTrackCrossSource(current, crossSourceFrom);
+          } else {
+            clearTrackCrossSource(current);
+          }
           if (resolveFailCountRef.current?.queueId === queueId) {
             resolveFailCountRef.current = null;
           }

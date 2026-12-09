@@ -5,12 +5,13 @@ import type { QueueItem } from '../types';
 import { useTrackLyrics } from '../hooks/useTrackLyrics';
 import { useSmoothPlaybackTime } from '../hooks/useSmoothPlaybackTime';
 import { useTrackDuration, clampPlaybackTime } from '../hooks/useTrackDuration';
-import { filterDisplayLyrics, getCoverUrl, LYRIC_SYNC_LEAD_SEC } from '../api/music';
+import { filterDisplayLyrics, getCoverUrl, getTrackKey, LYRIC_SYNC_LEAD_SEC } from '../api/music';
 import { findActiveLyricIndex } from '../lib/lyricActiveIndex';
 import { createElectronLyricsPayload, isElectronRenderer } from '../lib/electronLyrics';
 import { getSourceShortLabel } from '../lib/sourceLabels';
 import { useSignedApiUrl } from '../lib/signedApiUrl';
 import { useFavorites } from '../hooks/useFavorites';
+import { useAudioStore } from '../stores/audioStore';
 import { useChatSystemToastStore } from '../stores/chatSystemToastStore';
 import Tooltip from './Tooltip';
 
@@ -50,6 +51,9 @@ function useDesktopLyricsState(song: QueueItem | null) {
 
 function DesktopLyricsContent({ song }: Props) {
   const { displayLines, activeIndex } = useDesktopLyricsState(song);
+  const trackKey = song ? getTrackKey(song) : '';
+  const actualSource = useAudioStore((s) => (trackKey ? s.actualMediaByTrack[trackKey]?.source : undefined));
+  const displaySource = actualSource || song?.source || 'netease';
   const rawCoverUrl = song ? getCoverUrl(song, 'thumb') : null;
   const signedCoverUrl = useSignedApiUrl(rawCoverUrl);
   if (!song) {
@@ -65,7 +69,7 @@ function DesktopLyricsContent({ song }: Props) {
   return (
     <main className="desktop-lyrics" aria-live="polite">
       {signedCoverUrl && <img key={`${song.source}:${song.id}:${signedCoverUrl}`} className="desktop-lyrics__art" src={signedCoverUrl} alt="" aria-hidden="true" referrerPolicy="no-referrer" onError={event => { event.currentTarget.style.opacity = '0'; }} />}
-      <div className="desktop-lyrics__meta"><span className="desktop-lyrics__title">{song.name}</span><span>·</span><span>{song.artist}</span><span>·</span><span>{getSourceShortLabel(song.source || 'netease')}</span></div>
+      <div className="desktop-lyrics__meta"><span className="desktop-lyrics__title">{song.name}</span><span>·</span><span>{song.artist}</span><span>·</span><span>{getSourceShortLabel(displaySource)}</span></div>
       <div className="desktop-lyrics__stage">
         {active ? <><div className="desktop-lyrics__line desktop-lyrics__line--active">{active.text}</div>{active.translation && <div className="desktop-lyrics__translation">{active.translation}</div>}{next && <div className="desktop-lyrics__line desktop-lyrics__line--near">{next.text}</div>}</> : <div className="desktop-lyrics__empty">{displayLines.length ? displayLines[0].text : '暂无歌词'}</div>}
         {!active && displayLines.length === 0 && <div className="desktop-lyrics__subtle">{song.name}</div>}
@@ -76,6 +80,9 @@ function DesktopLyricsContent({ song }: Props) {
 
 function ElectronLyrics({ song, onClose }: Props & { onClose: () => void }) {
   const { displayLines, activeIndex } = useDesktopLyricsState(song);
+  const trackKey = song ? getTrackKey(song) : '';
+  const actualSource = useAudioStore((s) => (trackKey ? s.actualMediaByTrack[trackKey]?.source : undefined));
+  const displaySource = actualSource || song?.source || 'netease';
   const rawCoverUrl = song ? getCoverUrl(song, 'thumb') : null;
   const signedCoverUrl = useSignedApiUrl(rawCoverUrl);
   const api = window.electronAPI!;
@@ -100,13 +107,13 @@ function ElectronLyrics({ song, onClose }: Props & { onClose: () => void }) {
     api.updateLyrics(createElectronLyricsPayload({
       title: song.name,
       artist: song.artist,
-      source: getSourceShortLabel(song.source || 'netease'),
+      source: getSourceShortLabel(displaySource),
       pic: signedCoverUrl || song.pic,
       activeText: active?.text || (displayLines.length ? displayLines[0].text : '暂无歌词'),
       translation: active?.translation,
       nextText: next?.text,
     }));
-  }, [active?.text, active?.translation, api, displayLines, next?.text, signedCoverUrl, song]);
+  }, [active?.text, active?.translation, api, displayLines, displaySource, next?.text, signedCoverUrl, song]);
 
   return null;
 }

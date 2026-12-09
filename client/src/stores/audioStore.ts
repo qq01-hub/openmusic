@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { applyAllAudioVolume } from '../lib/audioVolume';
+import { sanitizeQualityLabelForSource } from '../lib/playbackQualityLabel';
 import type { MusicSource } from '../types';
 
 const VOLUME_KEY = 'openmusic:volume';
@@ -96,13 +97,18 @@ export const useAudioStore = create<AudioStore>((set) => ({
   actualMediaByTrack: {},
   setActualMedia: (trackKey, media) => set((state) => {
     if (!trackKey) return state;
-    const trimmed = media.qualityLabel?.trim() || '';
-    const source = media.source || undefined;
     const prev = state.actualQualityByTrack[trackKey];
     const prevMedia = state.actualMediaByTrack[trackKey];
-    // 取链成功但上游未返回音质时，只更新实际平台，不抹掉先前已确认的音质。
-    const effectiveQuality = trimmed || prevMedia?.qualityLabel || prev || '';
-    if (!trimmed && !source) {
+    const incomingSource = media.source || undefined;
+    const effectiveSource = incomingSource || prevMedia?.source || undefined;
+    const sourceChanged = Boolean(prevMedia?.source && incomingSource && prevMedia.source !== incomingSource);
+    const trimmed = sanitizeQualityLabelForSource(media.qualityLabel, effectiveSource);
+    // 同平台取链成功但上游未返回音质时保留原音质；跨源切换平台后绝不沿用旧平台的音质标签（如把网易「臻音」带到 QQ）。
+    const inheritedQuality = sourceChanged
+      ? ''
+      : sanitizeQualityLabelForSource(prevMedia?.qualityLabel || prev || '', effectiveSource);
+    const effectiveQuality = trimmed || inheritedQuality;
+    if (!trimmed && !incomingSource) {
       if (!prev && !prevMedia) return state;
       const nextQuality = { ...state.actualQualityByTrack };
       const nextMedia = { ...state.actualMediaByTrack };
@@ -110,7 +116,11 @@ export const useAudioStore = create<AudioStore>((set) => ({
       delete nextMedia[trackKey];
       return { actualQualityByTrack: nextQuality, actualMediaByTrack: nextMedia };
     }
-    if (prev === effectiveQuality && prevMedia?.qualityLabel === (effectiveQuality || undefined) && prevMedia?.source === source) {
+    if (
+      prev === (effectiveQuality || undefined)
+      && prevMedia?.qualityLabel === (effectiveQuality || undefined)
+      && prevMedia?.source === effectiveSource
+    ) {
       return state;
     }
     const nextQuality = { ...state.actualQualityByTrack };
@@ -120,7 +130,7 @@ export const useAudioStore = create<AudioStore>((set) => ({
       ...state.actualMediaByTrack,
       [trackKey]: {
         ...(effectiveQuality ? { qualityLabel: effectiveQuality } : {}),
-        ...(source ? { source } : {}),
+        ...(effectiveSource ? { source: effectiveSource } : {}),
       },
     };
     const keys = Object.keys(nextMedia);

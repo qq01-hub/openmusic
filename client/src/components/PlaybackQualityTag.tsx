@@ -1,6 +1,7 @@
 /** 歌名旁实际音质标：网易红 / QQ 绿 / 汽水黄 / 酷狗蓝，简洁短标 */
 
 import type { MusicSource } from '../types';
+import { sanitizeQualityLabelForSource } from '../lib/playbackQualityLabel';
 import Tooltip from './Tooltip';
 
 interface Props {
@@ -111,12 +112,13 @@ function tierClassForSource(source: MusicSource | null | undefined, tier: Qualit
 }
 
 export default function PlaybackQualityTag({ label, source, className = '' }: Props) {
-  // 酷狗上游不回传音质，默认按「标准」展示
-  const raw = label?.trim() || (source === 'kugou' ? '标准' : '');
+  // 酷狗上游不回传音质，默认按「标准」展示；过滤明显属于其他平台专属的音质名称
+  const sanitized = sanitizeQualityLabelForSource(label, source);
+  const raw = sanitized || (source === 'kugou' ? '标准' : '');
   if (!raw) return null;
 
   const short = shortenLabel(raw, source);
-  const tier = source === 'kugou' && !label?.trim() ? 'standard' : resolveTier(raw);
+  const tier = source === 'kugou' && !sanitized ? 'standard' : resolveTier(raw);
   const tierClass = tierClassForSource(source, tier);
 
   return (
