@@ -1232,6 +1232,7 @@ async function executeTool(name, args, ctx) {
         name: item.name,
         artist: item.artist,
         server: item.source || 'netease',
+        ...(item.isCloud === true && (item.source || 'netease') === 'netease' ? { isCloud: true } : {}),
         requestedBy: item.requestedBy || null,
       }));
       rememberSongCandidates(ctx, songs);
@@ -1391,13 +1392,15 @@ async function executeTool(name, args, ctx) {
             failed.push({ id: itemId, error: '不在已查询的真实候选中' });
             continue;
           }
+          const source = matched.server || itemServer || 'netease';
           const song = {
             id: matched.id,
             name: matched.name,
             artist: matched.artist,
             pic: matched.pic,
             url: '',
-            source: matched.server || itemServer || 'netease',
+            source,
+            ...(source === 'netease' && matched.isCloud === true ? { isCloud: true } : {}),
           };
           const songLedgerKey = `requested_song:${song.source}:${song.id}`;
           if (ctx.executionLedger.has(songLedgerKey)) {
@@ -1413,7 +1416,15 @@ async function executeTool(name, args, ctx) {
             failed.push({ id: song.id, error: '网易云歌曲 ID 无效' });
             continue;
           }
-          const res = await addToQueue(roomId, song, { id: userId, nickname: userNickname || '用户' });
+          const cloudOwner = typeof ctx.resolveCloudOwner === 'function'
+            ? await ctx.resolveCloudOwner(song)
+            : null;
+          const res = await addToQueue(
+            roomId,
+            cloudOwner ? { ...song, isCloud: true } : { ...song, isCloud: undefined },
+            { id: userId, nickname: userNickname || '用户' },
+            cloudOwner ? { cloudOwner } : undefined,
+          );
           if (res.error) {
             failed.push({ id: song.id, error: res.error });
             continue;
@@ -1466,13 +1477,15 @@ async function executeTool(name, args, ctx) {
           hint: '由模型结合上下文选择对应候选的 id 和 server 再调用点歌，无需用户重复确认',
         };
       }
+      const singleSource = matched.server || requestedServer || 'netease';
       const song = {
         id: matched.id,
         name: matched.name,
         artist: matched.artist,
         pic: matched.pic,
         url: '',
-        source: matched.server || requestedServer || 'netease',
+        source: singleSource,
+        ...(singleSource === 'netease' && matched.isCloud === true ? { isCloud: true } : {}),
       };
       const songLedgerKey = `requested_song:${song.source}:${song.id}`;
       if (ctx.executionLedger.has(songLedgerKey)) return ctx.executionLedger.get(songLedgerKey);
@@ -1489,10 +1502,18 @@ async function executeTool(name, args, ctx) {
         return { success: false, error: '网易云搜索结果缺少有效歌曲 ID，请换一首再试' };
       }
 
-      const result = await addToQueue(roomId, song, {
-        id: userId,
-        nickname: userNickname || '用户',
-      });
+      const cloudOwner = typeof ctx.resolveCloudOwner === 'function'
+        ? await ctx.resolveCloudOwner(song)
+        : null;
+      const result = await addToQueue(
+        roomId,
+        cloudOwner ? { ...song, isCloud: true } : { ...song, isCloud: undefined },
+        {
+          id: userId,
+          nickname: userNickname || '用户',
+        },
+        cloudOwner ? { cloudOwner } : undefined,
+      );
       if (result.error) return { success: false, error: result.error };
       if (!isSongQueuedOrPlaying(result.room, song)) {
         return { success: false, error: '未能确认歌曲已加入当前播放或待播队列' };
@@ -2011,6 +2032,7 @@ export async function handleRoomAiChat(params = {}) {
     emitChat: params.emitChat,
     emitSystem: params.emitSystem,
     broadcastRoom: params.broadcastRoom,
+    resolveCloudOwner: typeof params.resolveCloudOwner === 'function' ? params.resolveCloudOwner : null,
     requestDeskPet: params.requestDeskPet,
     permissions,
     requestText,

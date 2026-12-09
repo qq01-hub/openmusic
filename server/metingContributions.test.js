@@ -21,9 +21,16 @@ import {
   addUser,
   adminDestroyRoom,
   createRoom,
+  finishCurrentSong,
+  getRoom,
   getRoomCloudTrackOwner,
+  getRoomHistoryCloudTrackOwner,
+  getRoomTrackCloudContext,
+  getSongHistory,
+  markActiveRoomTrackAsCloud,
   mergeSharedMusicAccount,
   removeFromQueue,
+  removeUser,
 } from './roomManager.js';
 
 test('合并首页共享与房间共享有效 VIP/SVIP，过滤免费兜底号与失效号', () => {
@@ -735,6 +742,80 @@ test('房间云盘归属仅在服务端保存且绝不广播给前端，移出�
     const removed = removeFromQueue(roomId, 'owner-u1', publicEntry.queueId, 'sock-owner-1');
     assert.equal(removed.error, undefined);
     assert.equal(getRoomCloudTrackOwner(roomId, '30003'), null);
+  } finally {
+    adminDestroyRoom(roomId);
+  }
+});
+
+test('云盘歌曲播完进入播放历史后保留 isCloud 与原上传者复播授权，离开房间的普通成员自动回收', async () => {
+  const createdRoom = await createRoom({
+    name: '云盘历史复播测试房',
+    creatorId: 'owner-u1',
+    ownerAccountId: 'acct_owner_123456789012',
+  });
+  const roomId = createdRoom.id;
+  try {
+    addUser(roomId, 'owner-u1', '房主', { connectionId: 'sock-owner-1', accountId: 'acct_owner_123456789012' });
+    addUser(roomId, 'member-u2', '成员B', { connectionId: 'sock-member-2', accountId: 'acct_member_123456789012' });
+
+    // 成员 B 点播自己的云盘歌曲，直接开始播放进入 current 与 songHistory
+    const added = await addToQueue(
+      roomId,
+      { id: '40004', source: 'netease', name: '成员云盘曲', artist: '歌手D', isCloud: true },
+      { id: 'member-u2', nickname: '成员B' },
+      { connectionId: 'sock-member-2', cloudOwner: { userId: 'member-u2', accountId: 'acct_member_123456789012' } },
+    );
+    assert.equal(added.error, undefined);
+    assert.equal('historyCloudTrackOwners' in added.room, false);
+    assert.equal(added.room.current?.isCloud, true);
+
+    // 再点一首普通歌并切掉当前云盘歌，模拟云盘歌听完
+    await addToQueue(
+      roomId,
+      { id: '40005', source: 'netease', name: '普通下一首', artist: '歌手E' },
+      { id: 'owner-u1', nickname: '房主' },
+      { connectionId: 'sock-owner-1' },
+    );
+    const finished = await finishCurrentSong(roomId, 'owner-u1', 'sock-owner-1', added.room.current.queueId);
+    assert.equal(finished.error, undefined);
+
+    // 活跃队列归属立即回收（维持既有最小权限契约）
+    assert.equal(getRoomCloudTrackOwner(roomId, '40004'), null);
+
+    // 播放历史对客户端保留 isCloud=true，且绝不泄露 accountId / historyCloudTrackOwners
+    const historyRes = getSongHistory(roomId, { limit: 10 });
+    const historyItem = historyRes.songs.find((s) => s.id === '40004');
+    assert.equal(historyItem?.isCloud, true);
+    assert.equal('accountId' in (historyItem || {}), false);
+    const publicRoom = getRoom(roomId);
+    assert.equal('historyCloudTrackOwners' in publicRoom, false);
+    assert.equal('accountId' in (publicRoom.users.find((u) => u.id === 'member-u2') || {}), false);
+
+    // 成员 B 仍在房内时，历史复播可解析原上传者
+    const historyOwnerOnline = getRoomHistoryCloudTrackOwner(roomId, '40004');
+    assert.deepEqual(
+      { userId: historyOwnerOnline?.userId, accountId: historyOwnerOnline?.accountId },
+      { userId: 'member-u2', accountId: 'acct_member_123456789012' },
+    );
+
+    // 成员 B 离开房间后，历史复播权限立即失效
+    removeUser(roomId, 'member-u2', 'sock-member-2', { reason: 'leave' });
+    assert.equal(getRoomHistoryCloudTrackOwner(roomId, '40004'), null);
+
+    // 旧数据自愈：未标记 isCloud 的在播曲被实时识别为云盘曲后，自动回补房间标记与归属
+    const trackCtx = getRoomTrackCloudContext(roomId, '40005');
+    assert.equal(trackCtx?.isMarkedCloud, false);
+    assert.equal(trackCtx?.activeRequesterOwner?.userId, 'owner-u1');
+    assert.equal(trackCtx?.activeRequesterOwner?.accountId, 'acct_owner_123456789012');
+
+    const upgraded = markActiveRoomTrackAsCloud(roomId, '40005', {
+      userId: 'owner-u1',
+      accountId: 'acct_owner_123456789012',
+    });
+    assert.equal(upgraded, true);
+    assert.equal(getRoom(roomId).current?.isCloud, true);
+    assert.equal(getRoomCloudTrackOwner(roomId, '40005')?.userId, 'owner-u1');
+    assert.equal(getRoomHistoryCloudTrackOwner(roomId, '40005')?.userId, 'owner-u1');
   } finally {
     adminDestroyRoom(roomId);
   }

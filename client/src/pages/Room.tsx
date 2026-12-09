@@ -8,7 +8,7 @@ import { filterCrossPlatformDuplicates, type FavoriteDuplicateMode } from '../li
 
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 
-import { Search, Loader2, Check, LogOut, X, Heart, Plus, Download, ListMusic, Upload, History, ListPlus, Pencil, Share2, Lock, LockOpen, ChevronLeft, SlidersHorizontal, Shield, Maximize2, Smartphone, ImagePlus, MoreHorizontal, RefreshCw, Users, Trash2, Shuffle, Dices, Megaphone, Radio, Library } from 'lucide-react';
+import { Search, Loader2, Check, LogOut, X, Heart, Plus, Download, ListMusic, Upload, History, ListPlus, Pencil, Share2, Lock, LockOpen, ChevronLeft, SlidersHorizontal, Shield, Maximize2, Smartphone, ImagePlus, MoreHorizontal, RefreshCw, Users, Trash2, Shuffle, Dices, Megaphone, Radio, Library, Cloud } from 'lucide-react';
 import { copyToClipboard } from '../lib/copyToClipboard';
 import { isSongInRoomQueue } from '../lib/roomSongStatus';
 
@@ -4939,6 +4939,12 @@ export default function Room() {
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex min-w-0 items-center gap-2">
                             <p className="truncate text-sm font-medium">{song.name}</p>
+                            {song.source === 'netease' && song.isCloud === true && (
+                              <span className="inline-flex flex-shrink-0 items-center gap-0.5 rounded-full bg-sky-400/20 px-1.5 py-0.5 text-[10px] font-medium leading-none text-sky-200 select-none">
+                                <Cloud className="h-2.5 w-2.5" />
+                                云盘
+                              </span>
+                            )}
                             <SourceBadge source={song.source} variant="muted" />
                           </div>
                           <p className="truncate text-xs text-netease-muted">{song.artist}{song.album ? ` · ${song.album}` : ''}</p>

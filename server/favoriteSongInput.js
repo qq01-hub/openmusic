@@ -7,8 +7,10 @@ export function sanitizeFavoriteSongInput(raw) {
   if (!song) return null;
   const rawCategory = String(raw?.category || '').trim();
   const category = rawCategory.length <= MAX_CATEGORY_LENGTH ? rawCategory : '';
+  const isCloud = song.source === 'netease' && raw?.isCloud === true;
   return {
     ...song,
+    ...(isCloud ? { isCloud: true } : {}),
     ...(category ? { category } : {}),
   };
 }

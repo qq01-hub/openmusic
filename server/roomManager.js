@@ -934,6 +934,7 @@ export function snapshotRoomForStorage(room) {
     musicAccounts: normalizeMusicAccounts(room.musicAccounts),
     musicAccountSecrets: normalizeMusicAccountSecrets(room.musicAccountSecrets),
     cloudTrackOwners: pruneRoomCloudTrackOwners(room),
+    historyCloudTrackOwners: pruneRoomHistoryCloudTrackOwners(room),
     playMode: normalizePlayMode(room.playMode),
     artistShuffle: room.artistShuffle || null,
     artistShuffleSongs: room.artistShuffleSongs || [],
@@ -1062,6 +1063,7 @@ export function restoreRoomFromStorage(data) {
   room.musicAccounts = normalizeMusicAccounts(data.musicAccounts);
   room.musicAccountSecrets = normalizeMusicAccountSecrets(data.musicAccountSecrets);
   room.cloudTrackOwners = normalizeCloudTrackOwners(data.cloudTrackOwners, room);
+  room.historyCloudTrackOwners = normalizeHistoryCloudTrackOwners(data.historyCloudTrackOwners, room);
   room.playMode = normalizePlayMode(data.playMode);
   room.artistShuffle = normalizeArtistShuffleOptions(data.artistShuffle);
   room.artistShuffleSongs = normalizeArtistShuffleSongs(data.artistShuffleSongs, room.artistShuffle?.source);
@@ -1555,6 +1557,10 @@ function createEmptyRoom(roomId, name, passwordHash = null) {
     musicAccountSecrets: { netease: null, tencent: null, kugou: null, qishui: null },
     /** 网易云云盘曲目上传者归属（仅服务端内部用于 type=url 定向换链，绝不广播给客户端） */
     cloudTrackOwners: {},
+    /** 播放历史中网易云云盘曲目的上传者归属（仅服务端内部用于复播校验，绝不广播给客户端） */
+    historyCloudTrackOwners: {},
+    /** 预取下一首随机曲目（收藏随机/全房合拍）的内部云盘归属（绝不广播） */
+    nextRandomCloudOwner: null,
     playMode: DEFAULT_PLAY_MODE,
     artistShuffle: null,
     artistShuffleSongs: [],
@@ -3310,6 +3316,7 @@ export function addUser(roomId, userId, nickname, options = {}) {
       .slice(0, 12),
     clientIp,
     deviceId: options.deviceId || existing?.deviceId || null,
+    accountId: String(options.accountId || existing?.accountId || "").trim().slice(0, 128) || null,
     chatVisibleSince,
   });
   const safeDeviceId = sanitizeCreatorId(deviceId);
@@ -3706,6 +3713,60 @@ function pruneRoomCloudTrackOwners(room) {
   return room.cloudTrackOwners;
 }
 
+function collectHistoryNeteaseCloudSongIds(room) {
+  const ids = new Set();
+  if (!room) return ids;
+  for (const entry of room.songHistory || []) {
+    if ((entry?.source || "netease") === "netease" && entry?.id) {
+      ids.add(String(entry.id).trim());
+    }
+  }
+  return ids;
+}
+
+function normalizeHistoryCloudTrackOwners(raw, room = null) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const historyIds = room ? collectHistoryNeteaseCloudSongIds(room) : null;
+  const result = {};
+  for (const [rawSongId, rawEntry] of Object.entries(raw)) {
+    const songId = String(rawSongId || "").trim();
+    if (!songId || songId.length > 128) continue;
+    if (historyIds && !historyIds.has(songId)) continue;
+    if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) continue;
+    const accountId = String(rawEntry.accountId || "").trim().slice(0, 128);
+    const userId = String(rawEntry.userId || "").trim().slice(0, 128);
+    if (!accountId && !userId) continue;
+    result[songId] = {
+      accountId,
+      userId,
+      addedAt: Number(rawEntry.addedAt) || Date.now(),
+    };
+  }
+  return result;
+}
+
+function pruneRoomHistoryCloudTrackOwners(room) {
+  if (!room) return {};
+  room.historyCloudTrackOwners = normalizeHistoryCloudTrackOwners(room.historyCloudTrackOwners, room);
+  return room.historyCloudTrackOwners;
+}
+
+function resolveRoomMemberCloudOwner(room, userId) {
+  const cleanUserId = String(userId || "").trim().slice(0, 128);
+  if (!room || !cleanUserId) return null;
+  const user = room.users.get(cleanUserId);
+  const accountId = String(
+    user?.accountId
+    || (room.creatorId === cleanUserId ? room.ownerAccountId : "")
+    || "",
+  ).trim().slice(0, 128);
+  return {
+    userId: cleanUserId,
+    accountId,
+    addedAt: Date.now(),
+  };
+}
+
 /** 查询当前房间队列/在播中网易云云盘歌曲的上传者归属（仅服务端内部使用）。 */
 export function getRoomCloudTrackOwner(roomId, songId) {
   const room = rooms.get(String(roomId || "").trim().toUpperCase());
@@ -3723,6 +3784,125 @@ export function getRoomCloudTrackOwner(roomId, songId) {
     userId: String(entry.userId || "").trim(),
     addedAt: Number(entry.addedAt) || 0,
   };
+}
+
+/** 查询播放历史中云盘歌曲的原上传者（仅限原上传者仍在房内或为房主时允许房间内复播）。 */
+export function getRoomHistoryCloudTrackOwner(roomId, songId) {
+  const room = rooms.get(String(roomId || "").trim().toUpperCase());
+  const cleanId = String(songId || "").trim();
+  if (!room || !cleanId) return null;
+  const entry = room.historyCloudTrackOwners?.[cleanId];
+  if (!entry) return null;
+  const historyIds = collectHistoryNeteaseCloudSongIds(room);
+  if (!historyIds.has(cleanId)) {
+    delete room.historyCloudTrackOwners[cleanId];
+    return null;
+  }
+  const ownerUserId = String(entry.userId || "").trim();
+  const ownerStillAuthorized = Boolean(
+    ownerUserId && (room.creatorId === ownerUserId || room.users.has(ownerUserId)),
+  );
+  if (!ownerStillAuthorized) return null;
+  const liveAccountId = String(
+    entry.accountId
+    || room.users.get(ownerUserId)?.accountId
+    || (room.creatorId === ownerUserId ? room.ownerAccountId : "")
+    || "",
+  ).trim().slice(0, 128);
+  return {
+    accountId: liveAccountId,
+    userId: ownerUserId,
+    addedAt: Number(entry.addedAt) || 0,
+  };
+}
+
+/** 内部查询房间内某首网易云曲目的云盘标记与点歌人归属（用于收藏补标与旧收藏自愈）。 */
+export function getRoomTrackCloudContext(roomId, songId) {
+  const room = rooms.get(String(roomId || "").trim().toUpperCase());
+  const cleanId = String(songId || "").trim();
+  if (!room || !cleanId) return null;
+
+  let isMarkedCloud = false;
+  let activeRequesterOwner = null;
+  const checkActive = (item) => {
+    if (!item || (item.source || "netease") !== "netease" || String(item.id || "").trim() !== cleanId) return;
+    if (item.isCloud === true) isMarkedCloud = true;
+    if (!activeRequesterOwner) {
+      const candidateUserId = String(item.requestedById || "").trim()
+        || (item.requestedBy === "收藏随机" ? String(room.favoriteShuffleUserId || "").trim() : "")
+        || (item.requestedBy === "全房合拍" ? String(room.lastBlendContributorId || "").trim() : "");
+      if (candidateUserId) {
+        activeRequesterOwner = resolveRoomMemberCloudOwner(room, candidateUserId);
+      }
+    }
+  };
+
+  checkActive(room.current);
+  for (const entry of room.queue || []) checkActive(entry);
+  if (!isMarkedCloud) {
+    for (const entry of room.songHistory || []) {
+      if ((entry?.source || "netease") === "netease" && String(entry.id || "").trim() === cleanId && entry.isCloud === true) {
+        isMarkedCloud = true;
+        break;
+      }
+    }
+  }
+
+  return {
+    isMarkedCloud,
+    activeRequesterOwner,
+    historyCloudOwner: getRoomHistoryCloudTrackOwner(room.id, cleanId),
+  };
+}
+
+/** 当旧收藏/旧历史曲目被实时确认为网易云云盘曲目时，回补房间当前队列与历史标记。 */
+export function markActiveRoomTrackAsCloud(roomId, songId, cloudOwner) {
+  const room = rooms.get(String(roomId || "").trim().toUpperCase());
+  const cleanId = String(songId || "").trim();
+  if (!room || !cleanId || !cloudOwner) return false;
+  const accountId = String(cloudOwner.accountId || "").trim().slice(0, 128);
+  const userId = String(cloudOwner.userId || "").trim().slice(0, 128);
+  if (!accountId && !userId) return false;
+
+  const ownerEntry = { accountId, userId, addedAt: Date.now() };
+  let activeMatched = false;
+  let historyMatched = false;
+
+  if (room.current && (room.current.source || "netease") === "netease" && String(room.current.id || "").trim() === cleanId) {
+    room.current.isCloud = true;
+    activeMatched = true;
+  }
+  for (const entry of room.queue || []) {
+    if (entry && (entry.source || "netease") === "netease" && String(entry.id || "").trim() === cleanId) {
+      entry.isCloud = true;
+      activeMatched = true;
+    }
+  }
+  for (const entry of room.songHistory || []) {
+    if (entry && (entry.source || "netease") === "netease" && String(entry.id || "").trim() === cleanId) {
+      entry.isCloud = true;
+      historyMatched = true;
+    }
+  }
+
+  if (activeMatched) {
+    if (!room.cloudTrackOwners || typeof room.cloudTrackOwners !== "object") {
+      room.cloudTrackOwners = {};
+    }
+    room.cloudTrackOwners[cleanId] = ownerEntry;
+  }
+  if (historyMatched) {
+    if (!room.historyCloudTrackOwners || typeof room.historyCloudTrackOwners !== "object") {
+      room.historyCloudTrackOwners = {};
+    }
+    room.historyCloudTrackOwners[cleanId] = ownerEntry;
+    pruneRoomHistoryCloudTrackOwners(room);
+  }
+  if (activeMatched || historyMatched) {
+    persistRoom(room);
+    return true;
+  }
+  return false;
 }
 
 
@@ -5369,6 +5549,7 @@ export function clearQueue(roomId, userId, connectionId = null) {
 
 function clearNextRandom(room) {
   room.nextRandom = null;
+  room.nextRandomCloudOwner = null;
   room.nextRandomPromise = null;
   room.randomBatch = [];
 }
@@ -5473,6 +5654,9 @@ async function fetchRandomForRoom(room) {
       ...song,
       requestedBy: "收藏随机",
       requestedById: "",
+      ...((song.source || "netease") === "netease" && song.isCloud === true
+        ? { _cloudOwner: resolveRoomMemberCloudOwner(room, room.favoriteShuffleUserId) }
+        : {}),
     };
   }
   if ((!room.playlistRoaming || room.playlistRoaming.enabled === false) && normalizePlayMode(room.playMode) === "room-blend") {
@@ -5512,6 +5696,9 @@ async function fetchRandomForRoom(room) {
       requestedBy: "全房合拍",
       requestedById: "",
       blendLabel: picked.blendLabel,
+      ...((picked.song.source || "netease") === "netease" && picked.song.isCloud === true
+        ? { _cloudOwner: resolveRoomMemberCloudOwner(room, picked.contributorId) }
+        : {}),
     };
   }
   const source = normalizeFmSource(room.fmSource);
@@ -5596,6 +5783,7 @@ async function ensureNextRandom(room) {
           && (!room.playlistRoaming || room.playlistRoaming.enabled === false) && room.randomPlayedKeys.has(key))) continue;
 
         room.nextRandom = buildPendingRandomItem(song, song.requestedBy || "私人漫游", song.requestedById || "");
+        room.nextRandomCloudOwner = song._cloudOwner || null;
         break;
       }
       persistRoom(room);
@@ -5625,6 +5813,7 @@ async function withPlaybackLock(room, task) {
 function recordSongPlayHistory(room, song) {
   if (!song?.id || !song?.name) return;
   const playedAt = Date.now();
+  const isCloud = (song.source || "netease") === "netease" && song.isCloud === true;
   room.songHistory = [
     serializeSongHistoryForClient({
       id: song.id,
@@ -5634,12 +5823,28 @@ function recordSongPlayHistory(room, song) {
       album: song.album,
       pic: song.pic,
       duration: normalizeSongDurationMs(song.duration),
+      ...(isCloud ? { isCloud: true } : {}),
       requestedBy: song.requestedBy || "私人漫游",
       requestedById: song.requestedById || "",
       requestedAt: playedAt,
     }),
     ...(room.songHistory || []),
   ].slice(0, MAX_SONG_HISTORY);
+  if (isCloud) {
+    const cleanId = String(song.id).trim();
+    const activeOwner = room.cloudTrackOwners?.[cleanId];
+    if (activeOwner && (activeOwner.accountId || activeOwner.userId)) {
+      if (!room.historyCloudTrackOwners || typeof room.historyCloudTrackOwners !== "object") {
+        room.historyCloudTrackOwners = {};
+      }
+      room.historyCloudTrackOwners[cleanId] = {
+        accountId: String(activeOwner.accountId || "").trim().slice(0, 128),
+        userId: String(activeOwner.userId || "").trim().slice(0, 128),
+        addedAt: Number(activeOwner.addedAt) || playedAt,
+      };
+    }
+  }
+  pruneRoomHistoryCloudTrackOwners(room);
 }
 
 function setCurrentSong(room, song) {
@@ -5807,9 +6012,12 @@ async function playNextUnlocked(room, options = {}) {
   if (favoriteShuffle) {
     const chooserId = room.favoriteShuffleUserId;
     if (room.nextRandomPromise) await room.nextRandomPromise;
+    const prefetchedNext = room.nextRandom;
+    const prefetchedCloudOwner = room.nextRandomCloudOwner || null;
     let favorite = room.playMode === "favorite-shuffle" && room.favoriteShuffleUserId === chooserId
-      ? room.nextRandom : null;
+      ? prefetchedNext : null;
     room.nextRandom = null;
+    room.nextRandomCloudOwner = null;
     if (!favorite && room.playMode === "favorite-shuffle" && room.users.has(room.favoriteShuffleUserId)) {
       room.randomLoading = true;
       bumpPlaybackState(room);
@@ -5820,6 +6028,15 @@ async function playNextUnlocked(room, options = {}) {
       }
     }
     if (favorite && !isSongArtistBlocked(favorite, getRuntimeConfig().blockedArtistKeywords) && !isSongBanned(room, favorite)) {
+      if ((favorite.source || "netease") === "netease" && favorite.isCloud === true && favorite.id) {
+        const owner = favorite._cloudOwner
+          || (favorite === prefetchedNext ? prefetchedCloudOwner : null)
+          || resolveRoomMemberCloudOwner(room, room.favoriteShuffleUserId);
+        if (owner && (owner.accountId || owner.userId)) {
+          room.cloudTrackOwners ||= {};
+          room.cloudTrackOwners[String(favorite.id).trim()] = owner;
+        }
+      }
       setCurrentSong(room, buildPendingRandomItem(favorite, "收藏随机") || favorite);
       void ensureNextRandom(room);
       return;
@@ -5831,9 +6048,12 @@ async function playNextUnlocked(room, options = {}) {
   let roomBlend = (!room.playlistRoaming || room.playlistRoaming.enabled === false) && normalizePlayMode(room.playMode) === "room-blend";
   if (roomBlend) {
     if (room.nextRandomPromise) await room.nextRandomPromise;
-    let blended = room.playMode === "room-blend" && room.nextRandom?.requestedBy === "全房合拍"
-      ? room.nextRandom : null;
+    const prefetchedNext = room.nextRandom;
+    const prefetchedCloudOwner = room.nextRandomCloudOwner || null;
+    let blended = room.playMode === "room-blend" && prefetchedNext?.requestedBy === "全房合拍"
+      ? prefetchedNext : null;
     room.nextRandom = null;
+    room.nextRandomCloudOwner = null;
     if (!blended && room.playMode === "room-blend") {
       room.randomLoading = true;
       if (typeof bumpPlaybackState === 'function') bumpPlaybackState(room);
@@ -5841,6 +6061,13 @@ async function playNextUnlocked(room, options = {}) {
       if (room.playMode !== "room-blend") blended = null;
     }
     if (blended && !isSongArtistBlocked(blended, getRuntimeConfig().blockedArtistKeywords) && !isSongBanned(room, blended)) {
+      if ((blended.source || "netease") === "netease" && blended.isCloud === true && blended.id) {
+        const owner = blended._cloudOwner || (blended === prefetchedNext ? prefetchedCloudOwner : null);
+        if (owner && (owner.accountId || owner.userId)) {
+          room.cloudTrackOwners ||= {};
+          room.cloudTrackOwners[String(blended.id).trim()] = owner;
+        }
+      }
       setCurrentSong(room, buildPendingRandomItem(blended, "全房合拍") || blended);
       void ensureNextRandom(room);
       return;
@@ -7558,6 +7785,7 @@ function buildPendingRandomItem(song, requestedBy = "私人漫游", requestedByI
     requestedBy,
     requestedById,
     ...(song.blendLabel ? { blendLabel: song.blendLabel } : {}),
+    ...(song.isCloud === true && (song.source || "netease") === "netease" ? { isCloud: true } : {}),
     addedAt: song.addedAt || Date.now(),
   });
 }
@@ -7574,6 +7802,7 @@ function serializeSongMeta(item) {
     album: item.album,
     pic: item.pic,
     duration: normalizeSongDurationMs(item.duration),
+    ...(item.isCloud === true && (item.source || "netease") === "netease" ? { isCloud: true } : {}),
   };
 }
 
@@ -7587,6 +7816,7 @@ function serializeSongHistoryForClient(item) {
     album: item.album,
     pic: item.pic,
     duration: normalizeSongDurationMs(item.duration),
+    ...(item.isCloud === true && (item.source || "netease") === "netease" ? { isCloud: true } : {}),
     requestedBy: item.requestedBy,
     requestedById: item.requestedById,
     requestedAt: item.requestedAt,

@@ -400,6 +400,10 @@ const FAVORITE_SHARE_OWNER_PREFIX = 'openmusic:favorite-share-owner:';
 const FAVORITE_SHARE_TOKEN_BYTES = 6;
 const FAVORITE_SHARE_TOKEN_LENGTH = 8;
 const FAVORITE_SHARE_VERSION = 3;
+const NETEASE_CLOUD_IDS_PREFIX = 'openmusic:netease_cloud_ids:';
+const NETEASE_CLOUD_IDS_TTL_SEC = 90 * 24 * 60 * 60;
+const MAX_NETEASE_CLOUD_IDS_PER_BATCH = 20000;
+const NETEASE_CLOUD_IDS_CHUNK_SIZE = 500;
 const FAVORITES_CAS_SCRIPT = `${FAVORITE_OWNER_ACTIVE_LUA}
 local current = redis.call('GET', KEYS[1])
 if ARGV[1] == '0' then
@@ -479,6 +483,7 @@ function normalizeFavoriteSong(song) {
     duration: Number.isFinite(Number(song.duration)) ? Number(song.duration) : undefined,
     url: song.url ? String(song.url) : undefined,
     lrc: song.lrc ? String(song.lrc) : undefined,
+    ...(source === 'netease' && song.isCloud === true ? { isCloud: true } : {}),
     ...(normalizeFavoriteCategoryName(song.category) ? { category: normalizeFavoriteCategoryName(song.category) } : {}),
     favoritedAt: Date.now(),
   };
@@ -773,6 +778,8 @@ export async function setFavoriteSong(userId, song, favorite) {
       let next = items;
       if (favorite && !exists) {
         next = [clean, ...items];
+      } else if (favorite && exists && clean.isCloud === true) {
+        next = items.map((item) => (songFavoriteId(item) === favId && item.isCloud !== true ? { ...item, isCloud: true } : item));
       } else if (!favorite && exists) {
         next = items.filter((item) => songFavoriteId(item) !== favId);
       }
@@ -910,7 +917,13 @@ export async function importFavoriteShare(userId, code, selectedIds) {
   if (preview.error) return preview;
   if (!Array.isArray(selectedIds) || selectedIds.length === 0 || selectedIds.length > 1000) return { error: '请选择要导入的歌曲' };
   const selected = new Set(selectedIds.map((id) => String(id || '').trim()).filter(Boolean));
-  const songs = preview.songs.filter((song) => selected.has(songFavoriteId(song)) || selected.has(`${song.source || 'netease'}-${song.id}`));
+  const songs = preview.songs
+    .filter((song) => selected.has(songFavoriteId(song)) || selected.has(`${song.source || 'netease'}-${song.id}`))
+    .map((song) => {
+      if (!song || typeof song !== 'object') return song;
+      const { isCloud: _isCloud, ...rest } = song;
+      return rest;
+    });
   if (!songs.length) return { error: '没有可导入的歌曲' };
   return importFavoriteSongs(userId, songs);
 }
@@ -956,5 +969,97 @@ export async function importFavoriteSongs(userId, songs, options = {}) {
     };
   } catch (err) {
     return { error: err.message || '收藏保存失败' };
+  }
+}
+
+function normalizeNeteaseCloudOwnerKey(rawKey) {
+  const clean = String(rawKey || '').trim().slice(0, 140);
+  if (!clean || !/^(acct|uid):[A-Za-z0-9._:-]+$/.test(clean)) return '';
+  return clean;
+}
+
+function neteaseCloudIdsKey(ownerKey) {
+  return `${NETEASE_CLOUD_IDS_PREFIX}${ownerKey}`;
+}
+
+export async function rememberUserNeteaseCloudSongIds(ownerKeys, songIds) {
+  if (!enabled || !redisClient) return false;
+  const keys = Array.from(new Set((Array.isArray(ownerKeys) ? ownerKeys : [ownerKeys])
+    .map(normalizeNeteaseCloudOwnerKey)
+    .filter(Boolean))).slice(0, 4);
+  if (keys.length === 0) return false;
+
+  const cleanIds = [];
+  const seen = new Set();
+  for (const rawId of (Array.isArray(songIds) ? songIds : [songIds])) {
+    const id = String(rawId || '').trim();
+    if (!id || id.length > 128 || seen.has(id)) continue;
+    seen.add(id);
+    cleanIds.push(id);
+    if (cleanIds.length >= MAX_NETEASE_CLOUD_IDS_PER_BATCH) break;
+  }
+  if (cleanIds.length === 0) return false;
+
+  try {
+    for (const ownerKey of keys) {
+      const redisKey = neteaseCloudIdsKey(ownerKey);
+      for (let i = 0; i < cleanIds.length; i += NETEASE_CLOUD_IDS_CHUNK_SIZE) {
+        const chunk = cleanIds.slice(i, i + NETEASE_CLOUD_IDS_CHUNK_SIZE);
+        await redisClient.sAdd(redisKey, chunk);
+      }
+      await redisClient.expire(redisKey, NETEASE_CLOUD_IDS_TTL_SEC);
+    }
+    return true;
+  } catch (err) {
+    log.warn('remember_netease_cloud_ids_failed', { error: err?.message || err });
+    return false;
+  }
+}
+
+export async function hasUserNeteaseCloudSongId(ownerKeys, songId) {
+  if (!enabled || !redisClient) return false;
+  const cleanId = String(songId || '').trim();
+  if (!cleanId || cleanId.length > 128) return false;
+  const keys = Array.from(new Set((Array.isArray(ownerKeys) ? ownerKeys : [ownerKeys])
+    .map(normalizeNeteaseCloudOwnerKey)
+    .filter(Boolean))).slice(0, 4);
+  if (keys.length === 0) return false;
+
+  try {
+    for (const ownerKey of keys) {
+      const exists = await redisClient.sIsMember(neteaseCloudIdsKey(ownerKey), cleanId);
+      if (Boolean(exists)) return true;
+    }
+    return false;
+  } catch (err) {
+    log.warn('check_netease_cloud_id_failed', { error: err?.message || err });
+    return false;
+  }
+}
+
+export async function markFavoriteSongAsCloud(userId, songId) {
+  const id = String(userId || '').trim();
+  const cleanSongId = String(songId || '').trim();
+  if (!id || !cleanSongId || !enabled || !redisClient) return false;
+  try {
+    const targetFavId = `netease:${cleanSongId}`;
+    const existing = await readFavorites(id);
+    if (!existing.some((item) => songFavoriteId(item) === targetFavId && item.isCloud !== true)) {
+      return false;
+    }
+    let changed = false;
+    await mutateFavoritesAtomically(id, (items) => {
+      const next = items.map((item) => {
+        if (songFavoriteId(item) !== targetFavId || item.isCloud === true) return item;
+        changed = true;
+        return { ...item, isCloud: true };
+      });
+      return { items: next };
+    });
+    if (changed) invalidateUserFavoritesCache(id);
+    return changed;
+  } catch (err) {
+    log.warn('mark_favorite_cloud_failed', { userId: id, songId: cleanSongId, error: err?.message || err });
+    return false;
   }
 }

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Plus, Minus, Loader2, Play, Pause, Share2, UserRound, Zap } from 'lucide-react';
+import { Check, Plus, Minus, Loader2, Play, Pause, Share2, UserRound, Zap, Cloud } from 'lucide-react';
 import type { FavoriteSong, SearchResult, Song } from '../types';
 import { formatDuration, songKey } from '../api/music';
 import { usePureModeStore } from '../stores/pureModeStore';
@@ -156,7 +156,15 @@ function SongResultRow({
         )}
       </div>
       <div className="min-w-0 flex-1 space-y-0.5">
-        <TruncateTip text={song.name} as="p" className="truncate text-sm font-medium text-white/95" />
+        <div className="flex min-w-0 items-center gap-1.5">
+          <TruncateTip text={song.name} as="p" className="min-w-0 truncate text-sm font-medium text-white/95" />
+          {song.source === 'netease' && song.isCloud === true && (
+            <span className="inline-flex flex-shrink-0 items-center gap-0.5 rounded-full bg-sky-400/20 px-1.5 py-0.5 text-[10px] font-medium leading-none text-sky-200 select-none">
+              <Cloud className="h-2.5 w-2.5" />
+              云盘
+            </span>
+          )}
+        </div>
         <div className="flex min-w-0 items-center gap-2 text-xs text-white/50">
           <TruncateTip text={artistLine} as="p" className="min-w-0 truncate" />
           {durationLabel && (

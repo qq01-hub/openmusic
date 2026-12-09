@@ -170,6 +170,9 @@ import {
   mergeRoomMusicAccountsWithUpstream,
   getRoomMusicAccountCookie,
   getRoomCloudTrackOwner,
+  getRoomHistoryCloudTrackOwner,
+  getRoomTrackCloudContext,
+  markActiveRoomTrackAsCloud,
   setRoomAnnouncement,
   setRoomCustomCover,
   setChatHistoryVisibleOnJoin,
@@ -257,7 +260,7 @@ import { getHotSongs } from './songHotRank.js';
 import { listRoomHighlights } from './roomHighlights.js';
 import { fetchMusicSuggestions } from './musicSuggestions.js';
 import { normalizeMetingFailure } from './metingError.js';
-import { hasRedisEnvConfig, createFavoriteShare, revokeFavoriteShare, importFavoriteShare, importFavoriteSongs, importFavoriteCategories, listFavoriteSongs, listFavoriteCategories, createFavoriteCategory, renameFavoriteCategory, deleteFavoriteCategory, previewFavoriteShare, setFavoriteSong, setFavoriteCategory, getRedisClient, addRoomToAccountIndex, listRoomIdsForAccount, retainMigratedFavoriteSource } from './roomStorage.js';
+import { hasRedisEnvConfig, createFavoriteShare, revokeFavoriteShare, importFavoriteShare, importFavoriteSongs, importFavoriteCategories, listFavoriteSongs, listFavoriteCategories, createFavoriteCategory, renameFavoriteCategory, deleteFavoriteCategory, previewFavoriteShare, setFavoriteSong, setFavoriteCategory, getRedisClient, addRoomToAccountIndex, listRoomIdsForAccount, retainMigratedFavoriteSource, rememberUserNeteaseCloudSongIds, hasUserNeteaseCloudSongId, markFavoriteSongAsCloud } from './roomStorage.js';
 import { analyzeFavoritesMigration, filterFavoriteCategories } from './favoritesSync.js';
 import { sanitizeFavoriteSongInput } from './favoriteSongInput.js';
 import {
@@ -1437,7 +1440,8 @@ async function finalizeMetingTextResponse(body, metingType) {
   return { url: normalized, quality: '' };
 }
 
-async function proxyMetingResponse(metingQuery, res, thumbPx = 0, metingType = '', req = null) {
+async function proxyMetingResponse(metingQuery, res, thumbPx = 0, metingType = '', req = null, options = {}) {
+  const allowNoUrlRetry = options?.allowNoUrlRetry === true && metingType === 'url';
   if (metingType === 'pic') {
     try {
       const resolved = await resolveCachedMetingCover(metingQuery);
@@ -1482,7 +1486,10 @@ async function proxyMetingResponse(metingQuery, res, thumbPx = 0, metingType = '
       // type=url/lrc 必须返回文本/JSON，不能把浏览器重定向到第三方 CDN（fetch 会触发 CORS）
       if (metingType === 'url') {
         const body = await localizeQishuiPayload(await finalizeMetingTextResponse(location, metingType), metingQuery, req);
-        if (!body.url) return res.status(403).json({ error: 'no url' });
+        if (!body.url) {
+          if (allowNoUrlRetry) return { retryableNoUrl: true, status: 403, payload: { error: 'no url' } };
+          return res.status(403).json({ error: 'no url' });
+        }
         if (String(metingQuery.server || '').toLowerCase() === 'kugou') {
           warmSharedUpstreamMedia(body.url);
         }
@@ -1525,6 +1532,16 @@ async function proxyMetingResponse(metingQuery, res, thumbPx = 0, metingType = '
     let payload;
     try { payload = await response.json(); } catch { payload = null; }
     const failure = normalizeMetingFailure(payload, response.status);
+    if (
+      allowNoUrlRetry
+      && (failure.status === 403 || failure.status === 404 || /no\s*url|空播放|未返回有效媒体|不可播|无权|copyright|vip|付费/i.test(String(failure.error || '')))
+    ) {
+      return {
+        retryableNoUrl: true,
+        status: failure.status,
+        payload: { success: false, error: failure.error, code: failure.code },
+      };
+    }
     return res.status(failure.status).json({ success: false, error: failure.error, code: failure.code });
   }
   if (metingType === 'lrc' && metingQuery.format === 'json') {
@@ -1541,7 +1558,10 @@ async function proxyMetingResponse(metingQuery, res, thumbPx = 0, metingType = '
 
   if (metingType === 'url') {
     const body = await localizeQishuiPayload(await finalizeMetingTextResponse(text, metingType), metingQuery, req);
-    if (!body.url) return res.status(403).json({ error: 'no url' });
+    if (!body.url) {
+      if (allowNoUrlRetry) return { retryableNoUrl: true, status: 403, payload: { error: 'no url' } };
+      return res.status(403).json({ error: 'no url' });
+    }
     if (String(metingQuery.server || '').toLowerCase() === 'kugou') {
       warmSharedUpstreamMedia(body.url);
     }
@@ -2056,9 +2076,21 @@ app.get('/api/meting', async (req, res) => {
     delete query.size;
     const requestPresence = req.riskMetingFallback ? null : presence;
     // 网易云云盘歌曲：仅该曲目的 type=url 借用一次云盘主人 Cookie，其余请求（lrc/pic/普通歌）全部继续走共用通道
+    const isNeteaseUrlRequest = !req.riskMetingFallback && source === 'netease' && query.type === 'url' && Boolean(query.id);
+    const targetSongId = isNeteaseUrlRequest ? String(query.id).trim() : '';
+    const reqAccountId = String(req.account?.id || req.riskAccount?.id || '').trim();
+    const buildCloudContextForEntry = (entry, scope = '') => ({
+      cloudUrlCookie: entry.cookie,
+      cloudUrlSongId: targetSongId,
+      cloudUrlScope: scope,
+      onCloudCookieInvalid: async (failedCookie) => {
+        if (failedCookie === entry.cookie) {
+          await handlePersonalLibraryInvalidation(entry, 'netease');
+        }
+      },
+    });
     let cloudUrlContext = null;
-    if (!req.riskMetingFallback && source === 'netease' && query.type === 'url' && query.id) {
-      const targetSongId = String(query.id).trim();
+    if (isNeteaseUrlRequest) {
       let cloudEntry = null;
       let cloudScope = '';
       if (requestPresence?.roomId) {
@@ -2071,7 +2103,7 @@ app.get('/api/meting', async (req, res) => {
           });
         }
       }
-      if (!cloudEntry && hasRecentUserCloudSongId(identity.userId, targetSongId)) {
+      if (!cloudEntry && await hasKnownUserCloudSongId({ userId: identity.userId, accountId: reqAccountId, songId: targetSongId })) {
         const callerEntries = await resolveCallerMusicLibraryEntries(req, identity, requestPresence?.roomId || '');
         if (callerEntries.netease?.cookie) {
           cloudEntry = callerEntries.netease;
@@ -2079,29 +2111,66 @@ app.get('/api/meting', async (req, res) => {
         }
       }
       if (cloudEntry?.cookie) {
-        cloudUrlContext = {
-          cloudUrlCookie: cloudEntry.cookie,
-          cloudUrlSongId: targetSongId,
-          cloudUrlScope: cloudScope,
-          onCloudCookieInvalid: async (failedCookie) => {
-            if (failedCookie === cloudEntry.cookie) {
-              await handlePersonalLibraryInvalidation(cloudEntry, 'netease');
-            }
-          },
-        };
+        cloudUrlContext = buildCloudContextForEntry(cloudEntry, cloudScope);
       }
     }
-    await runWithMetingRequestContext(
+
+    const runMetingProxy = (extraCtx = null, proxyOptions = undefined) => runWithMetingRequestContext(
       {
         userId: identity.userId,
         userNickname: requestPresence?.userNickname || '',
         clientIp: getRequestIp(req),
         roomId: requestPresence?.roomId || '',
         roomName: requestPresence?.roomName || '',
-        ...(cloudUrlContext || {}),
+        ...(extraCtx || {}),
       },
-      () => proxyMetingResponse(query, res, thumbPx, String(query.type || ''), req),
+      () => proxyMetingResponse(query, res, thumbPx, String(query.type || ''), req, proxyOptions),
     );
+
+    if (isNeteaseUrlRequest && !cloudUrlContext) {
+      let retryResult = null;
+      let initialErr = null;
+      try {
+        retryResult = await runMetingProxy(null, { allowNoUrlRetry: true });
+      } catch (err) {
+        const msg = formatMetingFetchError(err);
+        if (/no\s*url|空播放|未返回有效媒体|不可播外链/i.test(msg)) {
+          initialErr = err;
+        } else {
+          throw err;
+        }
+      }
+
+      if (retryResult?.retryableNoUrl || initialErr) {
+        const fallback = await resolveLegacyNeteaseCloudFallback({
+          req,
+          identity,
+          reqAccountId,
+          requestPresence,
+          targetSongId,
+        });
+        if (fallback?.entry?.cookie) {
+          if (requestPresence?.roomId) {
+            markActiveRoomTrackAsCloud(requestPresence.roomId, targetSongId, {
+              userId: fallback.owner.userId,
+              accountId: fallback.owner.accountId || fallback.entry.accountId || '',
+            });
+          }
+          if (fallback.owner.userId) {
+            void markFavoriteSongAsCloud(fallback.owner.userId, targetSongId);
+          }
+          await runMetingProxy(buildCloudContextForEntry(fallback.entry, fallback.scope));
+          return;
+        }
+        if (retryResult?.retryableNoUrl) {
+          return res.status(retryResult.status).json(retryResult.payload);
+        }
+        throw initialErr;
+      }
+      return;
+    }
+
+    await runMetingProxy(cloudUrlContext);
   } catch (err) {
     const message = formatMetingFetchError(err);
     console.error('Meting proxy error:', message);
@@ -2911,6 +2980,282 @@ function hasRecentUserCloudSongId(userId, songId) {
   return entry.ids.has(sid);
 }
 
+const USER_CLOUD_SYNC_COOLDOWN_MS = 10 * 60 * 1000;
+const USER_CLOUD_SYNC_MAX_OWNERS = 500;
+const userCloudIndexSyncedAt = new Map();
+const userCloudIndexSyncInFlight = new Map();
+
+function buildCloudOwnerKeys(userId = '', accountId = '') {
+  const keys = [];
+  const cleanAccountId = String(accountId || '').trim();
+  const cleanUserId = String(userId || '').trim();
+  if (cleanAccountId) keys.push(`acct:${cleanAccountId}`);
+  if (cleanUserId) keys.push(`uid:${cleanUserId}`);
+  return keys;
+}
+
+function rememberCloudSongIdsPersistent({ userId = '', accountId = '', songs = [], merge = false } = {}) {
+  const ids = [];
+  for (const item of (Array.isArray(songs) ? songs : [songs])) {
+    const id = typeof item === 'string' ? item.trim() : String(item?.id || '').trim();
+    if (id) ids.push(id);
+  }
+  if (ids.length === 0) return;
+  if (userId) {
+    rememberUserCloudSongIds(userId, ids.map((id) => ({ id })), { merge });
+  }
+  const keys = buildCloudOwnerKeys(userId, accountId);
+  if (keys.length > 0) {
+    void rememberUserNeteaseCloudSongIds(keys, ids);
+  }
+}
+
+async function hasKnownUserCloudSongId({ userId = '', accountId = '', songId = '' } = {}) {
+  const cleanSongId = String(songId || '').trim();
+  if (!cleanSongId) return false;
+  if (userId && hasRecentUserCloudSongId(userId, cleanSongId)) return true;
+  const keys = buildCloudOwnerKeys(userId, accountId);
+  if (keys.length === 0) return false;
+  const found = await hasUserNeteaseCloudSongId(keys, cleanSongId);
+  if (found && userId) {
+    rememberUserCloudSongIds(userId, [{ id: cleanSongId }], { merge: true });
+  }
+  return found;
+}
+
+async function syncUserNeteaseCloudIndex({ owner, entry, targetSongId, requestPresence, clientIp }) {
+  const syncKey = String(entry?.accountId || owner?.accountId || owner?.userId || '').trim();
+  if (!syncKey || !entry?.cookie) return false;
+
+  const lastSyncedAt = userCloudIndexSyncedAt.get(syncKey) || 0;
+  if (Date.now() - lastSyncedAt < USER_CLOUD_SYNC_COOLDOWN_MS) {
+    return hasKnownUserCloudSongId({
+      userId: owner.userId,
+      accountId: owner.accountId || entry.accountId || '',
+      songId: targetSongId,
+    });
+  }
+
+  let syncTask = userCloudIndexSyncInFlight.get(syncKey);
+  if (!syncTask) {
+    syncTask = (async () => {
+      const collected = [];
+      const collectedSet = new Set();
+      let offset = 0;
+      let syncedOk = false;
+      for (let page = 0; page < 2; page += 1) {
+        const cloudRes = await runWithMetingRequestContext(
+          {
+            userId: owner.userId || '',
+            userNickname: requestPresence?.userNickname || '',
+            clientIp: clientIp || '',
+            roomId: entry.roomId || requestPresence?.roomId || '',
+            roomName: requestPresence?.roomName || '',
+          },
+          () => fetchMetingUserCloud(entry.cookie, { offset, limit: USER_CLOUD_MAX_LIMIT }),
+        );
+        if (!cloudRes?.ok) {
+          if (cloudRes?.code === 'MUSIC_ACCOUNT_INVALID') {
+            await handlePersonalLibraryInvalidation(entry, 'netease');
+          }
+          break;
+        }
+        syncedOk = true;
+        const pageSongs = Array.isArray(cloudRes.data?.songs) ? cloudRes.data.songs : [];
+        for (const item of pageSongs) {
+          const sid = String(item?.id || '').trim();
+          if (sid && !collectedSet.has(sid)) {
+            collectedSet.add(sid);
+            collected.push(sid);
+          }
+        }
+        if (!cloudRes.data?.hasMore || pageSongs.length === 0) break;
+        const nextOffset = Number(cloudRes.data?.nextOffset ?? (offset + pageSongs.length));
+        if (!Number.isFinite(nextOffset) || nextOffset <= offset) break;
+        offset = nextOffset;
+      }
+      if (syncedOk) {
+        if (collected.length > 0) {
+          rememberCloudSongIdsPersistent({
+            userId: owner.userId,
+            accountId: owner.accountId || entry.accountId || '',
+            songs: collected,
+            merge: true,
+          });
+        }
+        userCloudIndexSyncedAt.delete(syncKey);
+        userCloudIndexSyncedAt.set(syncKey, Date.now());
+        while (userCloudIndexSyncedAt.size > USER_CLOUD_SYNC_MAX_OWNERS) {
+          const oldest = userCloudIndexSyncedAt.keys().next().value;
+          if (oldest === undefined) break;
+          userCloudIndexSyncedAt.delete(oldest);
+        }
+      }
+      return collectedSet;
+    })()
+      .catch(() => new Set())
+      .finally(() => {
+        if (userCloudIndexSyncInFlight.get(syncKey) === syncTask) {
+          userCloudIndexSyncInFlight.delete(syncKey);
+        }
+      });
+    userCloudIndexSyncInFlight.set(syncKey, syncTask);
+  }
+
+  const syncedIds = await syncTask;
+  if (syncedIds.has(targetSongId)) return true;
+  return hasKnownUserCloudSongId({
+    userId: owner.userId,
+    accountId: owner.accountId || entry.accountId || '',
+    songId: targetSongId,
+  });
+}
+
+async function resolveLegacyNeteaseCloudFallback({ req, identity, reqAccountId, requestPresence, targetSongId }) {
+  const candidates = [];
+  const seenCandidates = new Set();
+  const pushCandidate = (candidate) => {
+    const uid = String(candidate?.userId || '').trim();
+    const aid = String(candidate?.accountId || '').trim();
+    const key = `${uid}:${aid}`;
+    if ((!uid && !aid) || seenCandidates.has(key)) return;
+    seenCandidates.add(key);
+    candidates.push({
+      userId: uid,
+      accountId: aid,
+      roomId: String(candidate?.roomId || '').trim().toUpperCase(),
+      isCaller: Boolean(candidate?.isCaller),
+    });
+  };
+
+  if (requestPresence?.roomId) {
+    const roomCloudCtx = getRoomTrackCloudContext(requestPresence.roomId, targetSongId);
+    if (roomCloudCtx?.activeRequesterOwner) {
+      pushCandidate({ ...roomCloudCtx.activeRequesterOwner, roomId: requestPresence.roomId });
+    }
+    if (roomCloudCtx?.historyCloudOwner) {
+      pushCandidate({ ...roomCloudCtx.historyCloudOwner, roomId: requestPresence.roomId });
+    }
+  }
+  pushCandidate({
+    userId: identity.userId,
+    accountId: reqAccountId,
+    roomId: requestPresence?.roomId || '',
+    isCaller: true,
+  });
+
+  const clientIp = getRequestIp(req);
+  for (const candidate of candidates) {
+    let entry = await resolveNeteaseCredentialForOwner({
+      roomId: candidate.roomId,
+      userId: candidate.userId,
+      accountId: candidate.accountId,
+    });
+    if (!entry?.cookie && candidate.isCaller) {
+      const callerEntries = await resolveCallerMusicLibraryEntries(req, identity, candidate.roomId);
+      entry = callerEntries.netease || null;
+    }
+    if (!entry?.cookie) continue;
+
+    const ownerAccountId = candidate.accountId || entry.accountId || '';
+    const verified = await hasKnownUserCloudSongId({
+      userId: candidate.userId,
+      accountId: ownerAccountId,
+      songId: targetSongId,
+    }) || await syncUserNeteaseCloudIndex({
+      owner: { userId: candidate.userId, accountId: ownerAccountId },
+      entry,
+      targetSongId,
+      requestPresence,
+      clientIp,
+    });
+
+    if (verified) {
+      return {
+        owner: { userId: candidate.userId, accountId: ownerAccountId },
+        entry,
+        scope: candidate.isCaller && !requestPresence?.roomId ? identity.userId : '',
+      };
+    }
+  }
+  return null;
+}
+
+async function resolveVerifiedCloudOwnerForAdd({ roomId = '', userId = '', accountId = '', song = null, credCache = null } = {}) {
+  if (!song || song.source !== 'netease') return null;
+  const songId = String(song.id || '').trim();
+  if (!songId) return null;
+
+  const cleanUserId = String(userId || '').trim();
+  const cleanAccountId = String(accountId || '').trim();
+  const historyOwner = roomId ? getRoomHistoryCloudTrackOwner(roomId, songId) : null;
+  const knownUserCloud = await hasKnownUserCloudSongId({
+    userId: cleanUserId,
+    accountId: cleanAccountId,
+    songId,
+  });
+  const isCloudCandidate = song.isCloud === true || knownUserCloud || Boolean(historyOwner);
+  if (!isCloudCandidate) return null;
+
+  const resolveCredCached = async (targetRoomId, targetUserId, targetAccountId) => {
+    const cacheKey = `${targetRoomId}:${targetUserId}:${targetAccountId}`;
+    if (credCache && credCache.has(cacheKey)) return credCache.get(cacheKey);
+    const cred = await resolveNeteaseCredentialForOwner({
+      roomId: targetRoomId,
+      userId: targetUserId,
+      accountId: targetAccountId,
+    });
+    if (credCache) credCache.set(cacheKey, cred);
+    return cred;
+  };
+
+  // 若曲目来自他人上传的房间历史，且不在当前操作者的云盘索引中，优先使用原上传者的凭证复播
+  if (!knownUserCloud && historyOwner && historyOwner.userId && historyOwner.userId !== cleanUserId) {
+    const ownerCred = await resolveCredCached(roomId, historyOwner.userId, historyOwner.accountId);
+    if (ownerCred?.cookie) {
+      return {
+        userId: historyOwner.userId,
+        accountId: historyOwner.accountId || ownerCred.accountId || '',
+      };
+    }
+  }
+
+  // 操作者本人的云盘/收藏/历史复播
+  const callerMayOwn = knownUserCloud
+    || song.isCloud === true
+    || (historyOwner && historyOwner.userId === cleanUserId);
+  if (callerMayOwn) {
+    const callerCred = await resolveCredCached(roomId, cleanUserId, cleanAccountId);
+    if (callerCred?.cookie) {
+      if (!historyOwner || historyOwner.userId === cleanUserId) {
+        rememberCloudSongIdsPersistent({
+          userId: cleanUserId,
+          accountId: cleanAccountId || callerCred.accountId || '',
+          songs: [songId],
+          merge: true,
+        });
+      }
+      return {
+        userId: cleanUserId,
+        accountId: cleanAccountId || callerCred.accountId || '',
+      };
+    }
+  }
+
+  // 回退：原上传者仍在房内或为房主
+  if (historyOwner) {
+    const ownerCred = await resolveCredCached(roomId, historyOwner.userId, historyOwner.accountId);
+    if (ownerCred?.cookie) {
+      return {
+        userId: historyOwner.userId,
+        accountId: historyOwner.accountId || ownerCred.accountId || '',
+      };
+    }
+  }
+
+  return null;
+}
+
 async function resolveNeteaseCredentialForOwner({ roomId = '', userId = '', accountId = '' } = {}) {
   const normalizedRoomId = String(roomId || '').trim().toUpperCase();
   const cleanUserId = String(userId || '').trim();
@@ -3026,7 +3371,12 @@ app.get('/api/music/my-library/cloud', async (req, res) => {
     cloudRes.data?.songs || [],
     getRuntimeConfig().blockedArtistKeywords,
   );
-  rememberUserCloudSongIds(identity.userId, songs, { merge: offset > 0 });
+  rememberCloudSongIdsPersistent({
+    userId: identity.userId,
+    accountId: entry.accountId || '',
+    songs,
+    merge: offset > 0,
+  });
   const nextOffset = Number(cloudRes.data?.nextOffset ?? (offset + songs.length)) || (offset + songs.length);
   return res.json({
     success: true,
@@ -7056,6 +7406,7 @@ io.on('connection', (socket) => {
       // 只读会话不绑定设备，避免后续路径误用本机 deviceId 恢复/改写房主
       deviceId: readOnly ? undefined : (deviceId || undefined),
       clientIp: clientIp || undefined,
+      accountId: String(socket.data?.accountId || '').trim() || undefined,
     });
     if (!joinedRoom) {
       callback?.({ success: false, error: '加入房间失败' });
@@ -8425,11 +8776,7 @@ io.on('connection', (socket) => {
         return;
       }
 
-      const hasCloudCandidate = record.songs.some((item) => item.source === 'netease' && item.isCloud === true);
-      const verifiedCloudOwner = hasCloudCandidate
-        && Boolean(await resolveNeteaseCredentialForOwner({ roomId: auth.roomId, userId: actorId, accountId: ownerAccountId }))
-        ? { userId: actorId, accountId: ownerAccountId }
-        : null;
+      const cloudCredCache = new Map();
 
       let interrupted = false;
       for (const song of record.songs) {
@@ -8444,10 +8791,16 @@ io.on('connection', (socket) => {
           failed += record.songs.length - restored - skipped - failed;
           break;
         }
-        const useCloudOwner = song.source === 'netease' && song.isCloud === true ? verifiedCloudOwner : null;
+        const useCloudOwner = await resolveVerifiedCloudOwnerForAdd({
+          roomId: auth.roomId,
+          userId: actorId,
+          accountId: ownerAccountId,
+          song,
+          credCache: cloudCredCache,
+        });
         const addResult = await addToQueue(
           auth.roomId,
-          useCloudOwner ? song : { ...song, isCloud: undefined },
+          useCloudOwner ? { ...song, isCloud: true } : { ...song, isCloud: undefined },
           { id: actorId, nickname: user.nickname || '房主' },
           {
             connectionId: socket.id,
@@ -8611,19 +8964,21 @@ io.on('connection', (socket) => {
     try {
       const userId = getSocketUserId(socket);
       const socketAccountId = String(socket.data?.accountId || '').trim();
-      const hasCloudCandidate = cleaned.some((item) => item.song.source === 'netease' && item.song.isCloud === true);
-      const verifiedCloudOwner = hasCloudCandidate
-        && Boolean(await resolveNeteaseCredentialForOwner({ roomId, userId, accountId: socketAccountId }))
-        ? { userId, accountId: socketAccountId }
-        : null;
+      const cloudCredCache = new Map();
       for (const item of cleaned) {
         if (!socket.connected || socketToRoom.get(socket.id) !== roomId) { failed += cleaned.length - added - skipped - failed; break; }
         const user = getRoomInternal(roomId)?.users.get(userId);
         if (!user) { failed += cleaned.length - added - skipped; break; }
-        const useCloudOwner = item.song.source === 'netease' && item.song.isCloud === true ? verifiedCloudOwner : null;
+        const useCloudOwner = await resolveVerifiedCloudOwnerForAdd({
+          roomId,
+          userId,
+          accountId: socketAccountId,
+          song: item.song,
+          credCache: cloudCredCache,
+        });
         const result = await addToQueue(
           roomId,
-          useCloudOwner ? item.song : { ...item.song, isCloud: undefined },
+          useCloudOwner ? { ...item.song, isCloud: true } : { ...item.song, isCloud: undefined },
           { id: userId, nickname: user?.nickname || '匿名' },
           { connectionId: socket.id, ...(useCloudOwner ? { cloudOwner: useCloudOwner } : {}) },
         );
@@ -8667,14 +9022,15 @@ io.on('connection', (socket) => {
     const userId = getSocketUserId(socket);
     const user = room?.users.get(userId);
     const socketAccountId = String(socket.data?.accountId || '').trim();
-    const verifiedCloudOwner = clean.song.source === 'netease'
-      && clean.song.isCloud === true
-      && Boolean(await resolveNeteaseCredentialForOwner({ roomId, userId, accountId: socketAccountId }))
-      ? { userId, accountId: socketAccountId }
-      : null;
+    const verifiedCloudOwner = await resolveVerifiedCloudOwnerForAdd({
+      roomId,
+      userId,
+      accountId: socketAccountId,
+      song: clean.song,
+    });
     const result = await addToQueue(
       roomId,
-      verifiedCloudOwner ? clean.song : { ...clean.song, isCloud: undefined },
+      verifiedCloudOwner ? { ...clean.song, isCloud: true } : { ...clean.song, isCloud: undefined },
       {
         id: userId,
         nickname: user?.nickname || '匿名',
@@ -9212,6 +9568,12 @@ io.on('connection', (socket) => {
         },
         emitSystem: (message) => emitSystemChat(roomId, message),
         broadcastRoom: () => emitRoomAndPlayback(roomId, getRoomInternal(roomId)),
+        resolveCloudOwner: (song) => resolveVerifiedCloudOwnerForAdd({
+          roomId,
+          userId,
+          accountId: String(socket.data?.accountId || '').trim(),
+          song,
+        }),
       }, ({ status, queuePosition, pendingCount, attempt, maxAttempts, error, stepText, thoughtSteps }) => io.to(roomId).emit('room_ai_processing', {
         status,
         requestId,
@@ -9450,6 +9812,39 @@ io.on('connection', (socket) => {
       return;
     }
 
+    const activeRoomId = socketToRoom.get(socket.id) || '';
+    const socketAccountId = String(socket.data?.accountId || '').trim();
+    if (Boolean(favorite) && clean.source === 'netease') {
+      const knownCloud = await hasKnownUserCloudSongId({
+        userId: identity.userId,
+        accountId: socketAccountId,
+        songId: clean.id,
+      });
+      const roomCloudOwner = activeRoomId
+        ? (getRoomCloudTrackOwner(activeRoomId, clean.id) || getRoomHistoryCloudTrackOwner(activeRoomId, clean.id))
+        : null;
+      const ownedByActor = Boolean(roomCloudOwner && roomCloudOwner.userId === identity.userId);
+      if (knownCloud || ownedByActor) {
+        clean.isCloud = true;
+        rememberCloudSongIdsPersistent({
+          userId: identity.userId,
+          accountId: socketAccountId,
+          songs: [clean.id],
+          merge: true,
+        });
+      } else if (roomCloudOwner && roomCloudOwner.userId && roomCloudOwner.userId !== identity.userId) {
+        // 他人在房间内播放的云盘曲目，收藏到自己列表时不误标为自己云盘
+        delete clean.isCloud;
+      } else if (clean.isCloud === true) {
+        const hasCred = Boolean(await resolveNeteaseCredentialForOwner({
+          roomId: activeRoomId,
+          userId: identity.userId,
+          accountId: socketAccountId,
+        }));
+        if (!hasCred) delete clean.isCloud;
+      }
+    }
+
     const result = await setFavoriteSong(identity.userId, clean, Boolean(favorite));
     if (result.error) {
       callback?.({ success: false, error: result.error });
@@ -9457,8 +9852,6 @@ io.on('connection', (socket) => {
     }
     callback?.({ success: true, favorites: result.favorites, favorite: result.favorite });
 
-    const activeRoomId = socketToRoom.get(socket.id) || '';
-    const socketAccountId = String(socket.data?.accountId || '').trim();
     const syncPresence = findUserRoomPresence(identity.userId);
     const syncClientIp = getClientIp(socket);
     favoritePlatformSync.schedule({
