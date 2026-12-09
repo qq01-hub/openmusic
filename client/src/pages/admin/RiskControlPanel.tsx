@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, App, Button, ConfigProvider, Drawer, Empty, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Tabs } from 'antd';
-import { DeleteOutlined, ReloadOutlined, SafetyCertificateOutlined, SettingOutlined } from '@ant-design/icons';
+import { Alert, App, Button, ConfigProvider, Drawer, Empty, Form, Input, InputNumber, Modal, Pagination, Segmented, Select, Space, Spin, Switch, Table, Tag, Tabs } from 'antd';
+import { AppstoreOutlined, DeleteOutlined, EnvironmentOutlined, HomeOutlined, ReloadOutlined, SafetyCertificateOutlined, SettingOutlined, UnorderedListOutlined } from '@ant-design/icons';
+import { StatusBeacon } from './AdminMotionPrimitives';
 import { adminFetch, formatRelativeTime } from './utils';
 import { count, errorText, POLICY_LABELS, currentRiskScore, riskColor, RiskSection, STATUS_OPTIONS, statusLabel, time, type AccountDetail, type Decision, type Policy, type RiskAccount, type RiskEvent, type RiskPage, type HumanChallengeState } from './riskControlShared';
 import RiskAccountDetail from './RiskAccountDetail';
@@ -15,6 +16,7 @@ export default function RiskControlPanel({ onOpenRoom, initialAccountId = '', on
   const [status, setStatus] = useState('');
   const [pool, setPool] = useState('main');
   const [order, setOrder] = useState('risk');
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [lookup, setLookup] = useState('');
   const [query, setQuery] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(true);
@@ -175,16 +177,140 @@ export default function RiskControlPanel({ onOpenRoom, initialAccountId = '', on
       [pool === 'blocked' ? '风控池账户' : pool === 'all' ? '全量账户' : '主列表账户', data?.total], ['全站高风险', data?.high], ['风控池总数', data?.blocked],
     ].map(([label, value]) => <div className="risk-summary-item" key={String(label)}><span>{label}</span><strong>{typeof value === 'number' ? count(value) : '—'}</strong></div>)}</div>
     <Tabs className="risk-pool-tabs" activeKey={pool} onChange={changePool} items={[{ key: 'main', label: '待复核' }, { key: 'blocked', label: `风控池 · ${data ? count(data.blocked) : '—'}` }, { key: 'all', label: '全部账户' }]} />
-      <RiskSection title={pool === 'blocked' ? '已限制账户' : pool === 'all' ? '全部账户' : '待复核账户'} actions={<label className="risk-auto-refresh"><Switch size="small" checked={autoRefresh && !query && !status && pool !== 'blocked'} disabled={Boolean(query || status || pool === 'blocked')} onChange={setAutoRefresh} aria-label="自动刷新风险列表" />自动刷新</label>}>
+      <RiskSection
+        title={pool === 'blocked' ? '已限制账户' : pool === 'all' ? '全部账户' : '待复核账户'}
+        actions={(
+          <Space size={12} wrap>
+            <Segmented
+              size="small"
+              value={viewMode}
+              onChange={(val) => setViewMode(val as 'cards' | 'table')}
+              options={[
+                { value: 'cards', icon: <AppstoreOutlined />, label: '卡片' },
+                { value: 'table', icon: <UnorderedListOutlined />, label: '表格' },
+              ]}
+            />
+            <label className="risk-auto-refresh">
+              <Switch size="small" checked={autoRefresh && !query && !status && pool !== 'blocked'} disabled={Boolean(query || status || pool === 'blocked')} onChange={setAutoRefresh} aria-label="自动刷新风险列表" />
+              自动刷新
+            </label>
+          </Space>
+        )}
+      >
       <div className="risk-filters"><Input.Search aria-label="搜索账户" placeholder="名称 / 昵称，或完整账户 ID、邮箱、IP" value={lookup} allowClear onChange={event => { setLookup(event.target.value); if (!event.target.value) { setQuery(''); setPage(1); } }} onSearch={value => { const next = value.trim(); lastListError.current = ''; if (next === query && page === 1) void load(); else { setQuery(next); setPage(1); } }} enterButton="搜索" maxLength={254} /><Select aria-label="账户状态" value={status} disabled={pool === 'blocked'} onChange={value => { setStatus(value); setPage(1); }} options={[{ value: '', label: pool === 'blocked' ? '已限制' : '全部状态' }, ...(pool === 'main' ? STATUS_OPTIONS.filter(option => option.value !== 'blocked') : STATUS_OPTIONS)]} /><Select aria-label="排序方式" value={order} onChange={value => { setOrder(value); setPage(1); }} options={[{ value: 'risk', label: '风险优先' }, { value: 'today', label: '今日请求' }, { value: 'recent', label: '最近活跃' }]} /></div>
-      <p className="risk-mobile-hint">左右滑动查看更多</p>
-      <Table<RiskAccount> className="risk-account-table" rowKey="id" loading={loading} dataSource={data?.items || []} scroll={{ x: 1140 }} rowClassName={account => currentRiskScore(account) >= 60 ? 'risk-row-high' : ''} pagination={{ current: page, pageSize: 20, total: data?.total || 0, showSizeChanger: false, onChange: setPage, showTotal: total => `共 ${count(total)} 个账户` }} locale={{ emptyText: <Empty description={error ? '数据暂不可用，请恢复连接后重试' : query || status || pool !== 'main' ? '没有匹配的账户，请调整筛选条件' : '尚无风控记录，账户后续登录或访问时开始采集'} /> }} columns={[
-        { title: '账户', width: 220, render: (_, account) => <div className="risk-account-cell"><Button type="link" onClick={() => void openDetail(account.id)}>{account.displayName || account.nickname || account.email || account.id}</Button><span className="risk-secondary risk-ellipsis">{account.email && account.email !== account.displayName ? account.email : account.id}</span></div> },
-        { title: '风险与状态', width: 210, render: (_, account) => <div className="risk-cell-stack"><Space size={[6, 4]} wrap><Tag color={riskColor(currentRiskScore(account))}>{currentRiskScore(account)} 分</Tag>{(account.queueScore ?? account.sampledScore) !== currentRiskScore(account) && <Tag>排序采样 {account.queueScore ?? account.sampledScore} 分</Tag>}<Tag color={account.status === 'blocked' ? 'red' : account.status === 'watch' ? 'orange' : 'green'}>{account.deletedAt ? '已注销' : statusLabel(account.status)}</Tag>{account.status === 'blocked' && Number(account.blockedUntil || 0) > 0 && <Tag color="volcano">临时</Tag>}{(account.tags || []).slice(0, 2).map(tag => <Tag key={tag} color="purple">{tag}</Tag>)}</Space></div> },
-        { title: '今日请求', width: 220, render: (_, account) => <div className="risk-metric-cell"><strong>{count(account.daily.requests)}</strong><span>音乐 {count(account.daily.music)} · 实时 {count(account.daily.socketRequests)} · AI {count(account.daily.aiRequests)}</span>{account.daily.denied > 0 && <em>拒绝 {count(account.daily.denied)}</em>}</div> },
-        { title: '网络', width: 190, render: (_, account) => <div className="risk-cell-stack"><code className="risk-code-pill">{account.lastRequestIp || account.lastLoginIp || '—'}</code><span className="risk-secondary">{count(account.ipCount)} 个 IP · {count(account.roomCount)} 个房间</span></div> },
-        { title: '最近活动', width: 160, render: (_, account) => <div className="risk-cell-stack"><span className="risk-secondary">{formatRelativeTime(account.lastSeenAt)}</span><Button className="risk-detail-link" type="link" onClick={() => void openDetail(account.id)}>查看画像</Button></div> },
-      ]} />
+      {viewMode === 'cards' ? (
+        <Spin spinning={loading}>
+          {(data?.items?.length || 0) > 0 ? (
+            <>
+              <div className="risk-card-grid">
+                {(data?.items || []).map((account) => {
+                  const score = currentRiskScore(account);
+                  const tone = score >= 60 ? 'danger' : score >= 30 ? 'warning' : 'healthy';
+                  const music = Number(account.daily?.music || 0);
+                  const socket = Number(account.daily?.socketRequests || 0);
+                  const ai = Number(account.daily?.aiRequests || 0);
+                  const total = Math.max(1, music + socket + ai);
+                  const mPct = Math.round((music / total) * 100);
+                  const sPct = Math.round((socket / total) * 100);
+                  const aPct = Math.max(0, 100 - mPct - sPct);
+                  return (
+                    <div
+                      key={account.id}
+                      className={`risk-acct-card is-${tone}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => void openDetail(account.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          void openDetail(account.id);
+                        }
+                      }}
+                    >
+                      <div className="risk-acct-card__top">
+                        <div className={`risk-score-orb is-${tone}`}>
+                          <strong>{score}</strong>
+                          <small>分</small>
+                        </div>
+                        <div className="risk-acct-card__ident">
+                          <div className="risk-acct-card__name">
+                            <strong>{account.displayName || account.nickname || account.email || account.id}</strong>
+                            <StatusBeacon
+                              size="sm"
+                              tone={account.status === 'blocked' ? 'danger' : account.status === 'watch' ? 'warning' : 'healthy'}
+                              label={account.deletedAt ? '已注销' : statusLabel(account.status)}
+                            />
+                          </div>
+                          <span className="risk-acct-card__sub">
+                            {account.email && account.email !== account.displayName ? account.email : account.id}
+                          </span>
+                        </div>
+                      </div>
+
+                      {(account.tags?.length || (account.status === 'blocked' && Number(account.blockedUntil || 0) > 0)) ? (
+                        <div className="risk-acct-card__tags">
+                          {account.status === 'blocked' && Number(account.blockedUntil || 0) > 0 ? <Tag color="volcano">临时限制</Tag> : null}
+                          {(account.tags || []).slice(0, 3).map((tag) => <Tag key={tag} color="purple">{tag}</Tag>)}
+                        </div>
+                      ) : null}
+
+                      <div className="risk-acct-card__metrics">
+                        <div className="risk-acct-card__req-head">
+                          <span>今日请求 <b>{count(account.daily?.requests)}</b></span>
+                          {account.daily?.denied > 0 ? <em>拒绝 {count(account.daily.denied)}</em> : <span>活跃 {formatRelativeTime(account.lastSeenAt)}</span>}
+                        </div>
+                        <div className="rd-mini-stack-bar" aria-hidden="true">
+                          <span style={{ width: `${account.daily?.requests ? mPct : 0}%`, background: '#7c3aed' }} />
+                          <span style={{ width: `${account.daily?.requests ? sPct : 0}%`, background: '#2563eb' }} />
+                          <span style={{ width: `${account.daily?.requests ? aPct : 0}%`, background: '#06b6d4' }} />
+                        </div>
+                        <div className="risk-acct-card__req-sub">
+                          <span>音乐 {count(music)} · 实时 {count(socket)} · AI {count(ai)}</span>
+                        </div>
+                      </div>
+
+                      <div className="risk-acct-card__foot">
+                        <span className="risk-acct-card__net">
+                          <EnvironmentOutlined />
+                          <code>{account.lastRequestIp || account.lastLoginIp || '—'}</code>
+                        </span>
+                        <span className="risk-acct-card__rooms">
+                          <HomeOutlined /> {count(account.roomCount)} 房 · {count(account.ipCount)} IP
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {(data?.total || 0) > 20 ? (
+                <div className="rd-pager">
+                  <Pagination
+                    current={page}
+                    pageSize={20}
+                    total={data?.total || 0}
+                    showSizeChanger={false}
+                    onChange={setPage}
+                    showTotal={(total) => `共 ${count(total)} 个账户`}
+                  />
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <Empty description={error ? '数据暂不可用，请恢复连接后重试' : query || status || pool !== 'main' ? '没有匹配的账户，请调整筛选条件' : '尚无风控记录，账户后续登录或访问时开始采集'} />
+          )}
+        </Spin>
+      ) : (
+        <>
+          <p className="risk-mobile-hint">左右滑动查看更多</p>
+          <Table<RiskAccount> className="risk-account-table" rowKey="id" loading={loading} dataSource={data?.items || []} scroll={{ x: 1140 }} rowClassName={account => currentRiskScore(account) >= 60 ? 'risk-row-high' : ''} pagination={{ current: page, pageSize: 20, total: data?.total || 0, showSizeChanger: false, onChange: setPage, showTotal: total => `共 ${count(total)} 个账户` }} locale={{ emptyText: <Empty description={error ? '数据暂不可用，请恢复连接后重试' : query || status || pool !== 'main' ? '没有匹配的账户，请调整筛选条件' : '尚无风控记录，账户后续登录或访问时开始采集'} /> }} columns={[
+            { title: '账户', width: 220, render: (_, account) => <div className="risk-account-cell"><Button type="link" onClick={() => void openDetail(account.id)}>{account.displayName || account.nickname || account.email || account.id}</Button><span className="risk-secondary risk-ellipsis">{account.email && account.email !== account.displayName ? account.email : account.id}</span></div> },
+            { title: '风险与状态', width: 210, render: (_, account) => <div className="risk-cell-stack"><Space size={[6, 4]} wrap><Tag color={riskColor(currentRiskScore(account))}>{currentRiskScore(account)} 分</Tag>{(account.queueScore ?? account.sampledScore) !== currentRiskScore(account) && <Tag>排序采样 {account.queueScore ?? account.sampledScore} 分</Tag>}<Tag color={account.status === 'blocked' ? 'red' : account.status === 'watch' ? 'orange' : 'green'}>{account.deletedAt ? '已注销' : statusLabel(account.status)}</Tag>{account.status === 'blocked' && Number(account.blockedUntil || 0) > 0 && <Tag color="volcano">临时</Tag>}{(account.tags || []).slice(0, 2).map(tag => <Tag key={tag} color="purple">{tag}</Tag>)}</Space></div> },
+            { title: '今日请求', width: 220, render: (_, account) => <div className="risk-metric-cell"><strong>{count(account.daily.requests)}</strong><span>音乐 {count(account.daily.music)} · 实时 {count(account.daily.socketRequests)} · AI {count(account.daily.aiRequests)}</span>{account.daily.denied > 0 && <em>拒绝 {count(account.daily.denied)}</em>}</div> },
+            { title: '网络', width: 190, render: (_, account) => <div className="risk-cell-stack"><code className="risk-code-pill">{account.lastRequestIp || account.lastLoginIp || '—'}</code><span className="risk-secondary">{count(account.ipCount)} 个 IP · {count(account.roomCount)} 个房间</span></div> },
+            { title: '最近活动', width: 160, render: (_, account) => <div className="risk-cell-stack"><span className="risk-secondary">{formatRelativeTime(account.lastSeenAt)}</span><Button className="risk-detail-link" type="link" onClick={() => void openDetail(account.id)}>查看画像</Button></div> },
+          ]} />
+        </>
+      )}
       <div className="risk-section-footer"><span>更新于 {time(data?.generatedAt || 0)} · 北京时间</span><span>{query || status || pool === 'blocked' ? '手动刷新' : autoRefresh ? '每 30 秒刷新' : '自动刷新已暂停'}</span></div>
     </RiskSection>
     <Modal title="清除全站风控历史数据" open={clearOpen} onCancel={() => { if (!clearingRequest.current) setClearOpen(false); }} onOk={() => void clearHistory()} confirmLoading={clearing} closable={!clearing} keyboard={!clearing} cancelButtonProps={{ disabled: clearing }} okButtonProps={{ danger: true }} okText="确认清除" cancelText="取消">

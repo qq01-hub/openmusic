@@ -1,9 +1,29 @@
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Form, Input, Table, Tag } from 'antd';
-import { adminFetch } from './utils';
-import { RiskSection, time } from './riskControlShared';
+import {
+  CheckCircleOutlined,
+  ClockCircleOutlined,
+  DisconnectOutlined,
+  EnvironmentOutlined,
+  KeyOutlined,
+  ReloadOutlined,
+  WarningOutlined,
+} from '@ant-design/icons';
+import { Alert, App, Button, Empty, Form, Input, Space, Spin, Tag, Tooltip } from 'antd';
+import { StatusBeacon } from './AdminMotionPrimitives';
+import { count, time } from './riskControlShared';
+import { adminFetch, formatRelativeTime } from './utils';
 
-type Session = { id: string; createdAt: number; expiresAt: number; deviceBound: boolean; lastIp: string; lastSeenAt: number; ipCount: number; ipChanges: number; sharedAt: number };
+type Session = {
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  deviceBound: boolean;
+  lastIp: string;
+  lastSeenAt: number;
+  ipCount: number;
+  ipChanges: number;
+  sharedAt: number;
+};
 
 export default function RiskSessions({ accountId }: { accountId: string }) {
   const { modal, message } = App.useApp();
@@ -11,37 +31,115 @@ export default function RiskSessions({ accountId }: { accountId: string }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true); setError(''); setItems([]);
-    void adminFetch<{ items: Session[] }>(`/api/admin/risk/accounts/${encodeURIComponent(accountId)}/sessions`, { signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) setItems(data.items); })
-      .catch(reason => { if (!controller.signal.aborted) setError(reason.message || '会话读取失败'); })
+    setLoading(true);
+    setError('');
+    setItems([]);
+    void adminFetch<{ items: Session[] }>(
+      `/api/admin/risk/accounts/${encodeURIComponent(accountId)}/sessions`,
+      { signal: controller.signal },
+    )
+      .then((data) => { if (!controller.signal.aborted) setItems(data.items); })
+      .catch((reason) => { if (!controller.signal.aborted) setError(reason.message || '会话读取失败'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [accountId, revision]);
+
   const revoke = (session: Session) => {
     let reason = '';
-    modal.confirm({ title: '撤销此登录会话？', okText: '撤销', cancelText: '取消', okButtonProps: { danger: true },
-      content: <Form layout="vertical"><Form.Item label="撤销原因" required><Input maxLength={200} onChange={event => { reason = event.target.value; }} /></Form.Item></Form>,
+    modal.confirm({
+      title: '撤销此登录会话？',
+      okText: '撤销',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      content: (
+        <Form layout="vertical">
+          <Form.Item label="撤销原因" required>
+            <Input maxLength={200} onChange={(event) => { reason = event.target.value; }} />
+          </Form.Item>
+        </Form>
+      ),
       onOk: async () => {
-        if (!reason.trim()) { message.error('请填写撤销原因'); throw new Error('请输入原因'); }
+        if (!reason.trim()) {
+          message.error('请填写撤销原因');
+          throw new Error('请输入原因');
+        }
         try {
-          await adminFetch(`/api/admin/risk/accounts/${encodeURIComponent(accountId)}/sessions/${encodeURIComponent(session.id)}`, { method: 'DELETE', body: JSON.stringify({ reason: reason.trim() }) });
-          message.success('会话已撤销'); setRevision(value => value + 1);
-        } catch (reason) { message.error(reason instanceof Error ? reason.message : '撤销失败'); throw reason; }
+          await adminFetch(
+            `/api/admin/risk/accounts/${encodeURIComponent(accountId)}/sessions/${encodeURIComponent(session.id)}`,
+            { method: 'DELETE', body: JSON.stringify({ reason: reason.trim() }) },
+          );
+          message.success('会话已撤销');
+          setRevision((value) => value + 1);
+        } catch (err) {
+          message.error(err instanceof Error ? err.message : '撤销失败');
+          throw err;
+        }
       },
     });
   };
-  return <RiskSection title="登录会话" actions={<Button loading={loading} onClick={() => setRevision(value => value + 1)}>刷新</Button>} description="仅列出升级后建立的有效会话，最多 32 个，设备证明有效的请求在 10 分钟窗口内出现至少 3 个 IP 且切换至少 6 次时标记疑似共享，不因单次换网自动封禁">
-    {error && <Alert type="error" showIcon title={error} />}
-    <Table<Session> size="small" rowKey="id" loading={loading} dataSource={items} scroll={{ x: 760 }} pagination={{ pageSize: 8, showSizeChanger: false }} columns={[
-      { title: '设备验证', render: (_, row) => <Tag color={row.deviceBound ? 'green' : 'orange'}>{row.deviceBound ? '已绑定' : '需重登'}</Tag> },
-      { title: '最近 IP', dataIndex: 'lastIp', render: value => value ? <Tag color="cyan" className="risk-ip-tag">{value}</Tag> : <Tag>暂无请求</Tag> },
-      { title: '最近请求', dataIndex: 'lastSeenAt', render: value => value ? time(value) : '—' },
-      { title: '网络行为', render: (_, row) => row.sharedAt ? <Tag color="orange">疑似共享</Tag> : <Tag color="green">正常</Tag> },
-      { title: '登录时间', dataIndex: 'createdAt', render: time },
-      { title: '操作', render: (_, row) => <Button type="text" danger onClick={() => revoke(row)}>撤销</Button> },
-    ]} />
-  </RiskSection>;
+
+  return (
+    <div className="rd-glass-card">
+      <div className="rd-card-header">
+        <div>
+          <h3><KeyOutlined /> 活跃登录会话</h3>
+          <p>最多保留 32 个有效会话；10 分钟内出现 ≥3 个 IP 且切换 ≥6 次标记疑似共享，支持单会话即时吊销</p>
+        </div>
+        <Space size={8}>
+          <Tag color="blue">{items.length} 个会话</Tag>
+          <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => setRevision((value) => value + 1)}>
+            刷新
+          </Button>
+        </Space>
+      </div>
+      {error ? <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} /> : null}
+      <Spin spinning={loading}>
+        {items.length > 0 ? (
+          <div className="rd-session-grid">
+            {items.map((row) => (
+              <div key={row.id} className={`rd-session-card ${row.sharedAt ? 'is-shared' : ''}`}>
+                <div className="rd-session-card__top">
+                  <Space size={6} wrap>
+                    <StatusBeacon
+                      size="sm"
+                      tone={row.sharedAt ? 'warning' : row.deviceBound ? 'healthy' : 'idle'}
+                    />
+                    <Tag color={row.deviceBound ? 'success' : 'warning'} icon={row.deviceBound ? <CheckCircleOutlined /> : <WarningOutlined />}>
+                      {row.deviceBound ? '设备已绑定' : '需重新登录'}
+                    </Tag>
+                    {row.sharedAt ? <Tag color="volcano">疑似共享</Tag> : <Tag color="blue">行为正常</Tag>}
+                  </Space>
+                  <Button size="small" type="text" danger icon={<DisconnectOutlined />} onClick={() => revoke(row)}>
+                    撤销
+                  </Button>
+                </div>
+
+                <div className="rd-session-card__ip">
+                  <EnvironmentOutlined />
+                  <code>{row.lastIp || '暂无请求 IP'}</code>
+                  <span className="rd-muted-sm">
+                    IP {count(row.ipCount)} · 切换 {count(row.ipChanges)} 次
+                  </span>
+                </div>
+
+                <div className="rd-session-card__foot">
+                  <Tooltip title={`登录时间：${time(row.createdAt)}`}>
+                    <span><ClockCircleOutlined /> 登录 {formatRelativeTime(row.createdAt)}</span>
+                  </Tooltip>
+                  <Tooltip title={row.lastSeenAt ? `最近请求：${time(row.lastSeenAt)}` : '尚无请求记录'}>
+                    <span>活跃 {row.lastSeenAt ? formatRelativeTime(row.lastSeenAt) : '—'}</span>
+                  </Tooltip>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前没有活跃登录会话" />
+        )}
+      </Spin>
+    </div>
+  );
 }
