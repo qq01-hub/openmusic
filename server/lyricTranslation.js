@@ -4,7 +4,8 @@ import { createMetingResponseCache } from './metingCache.js';
 
 const CHINESE = /[\u3400-\u9fff]/u;
 const FOREIGN = /[A-Za-z\u3040-\u30ff\uac00-\ud7af]/u;
-const CREDIT = /^(?:作词|作曲|编曲|制作|翻译|词|曲|lyrics?|composer|producer|translation)\s*[:：]/iu;
+const CREDIT = /^(?:(?:作词|作曲|编曲|制作|翻译|词|曲|歌手|演唱|原唱|专辑|来源|OP|SP|ISRC|版权|未经许可|宣传|策划|统筹|发行|出品方?|监制|配唱|监唱|录音|混音|母带|吉他|贝斯|鼓|键盘|和声|弦乐|钢琴|打击乐|营销推广|音乐制作|音乐监制|歌曲监制|和声编写|弦乐编写|混音工程师|录音工程师|母带工程师|制作统筹|人声|弦乐演奏|吉他演奏|贝斯演奏|鼓演奏|lyrics?|lyricist|composer|arranger|producer|executive\s+producer|translation|vocal|guitar|bass|drums?|keyboard|mix(?:ed|ing)?|master(?:ed|ing)?|record(?:ed|ing)?|studio|publisher|label|copyright|distributed)\s*[:：]|ISRC\b|(?:produced|written|composed|arranged|mixed|mastered|recorded|distributed|published)\s+by\b|[©℗])/iu;
+const PROMO = /(网易飓风计划|现金激励|流量扶持|业务联系|vip\.163\.com|来自〖|〗)/iu;
 
 function parseLines(lrc = '') {
   const lines = [];
@@ -32,7 +33,9 @@ export function createLyricTranslator({ complete = aiChatCompletions } = {}) {
     const lines = parseLines(raw);
     if (lines.length > 300) return [];
     const existing = parseLines(lyrics.translation);
-    const foreign = lines.filter(line => FOREIGN.test(line.text) && !CHINESE.test(line.text) && !CREDIT.test(line.text));
+    const foreign = lines.filter(
+      (line) => FOREIGN.test(line.text) && !CHINESE.test(line.text) && !CREDIT.test(line.text) && !PROMO.test(line.text),
+    );
     const aligned = foreign.map(line => ({
       ...line,
       translation: [...existing, ...lines].find(other => Math.abs(other.time - line.time) < 0.051 && CHINESE.test(other.text))?.text || '',
@@ -58,13 +61,27 @@ export function createLyricTranslator({ complete = aiChatCompletions } = {}) {
           ],
         });
         let translated;
-        try { translated = JSON.parse(extractAssistantText(completion).replace(/^```(?:json)?\s*|\s*```$/gu, '')); } catch { /* 统一走输出校验 */ }
+        try {
+          const rawText = extractAssistantText(completion).trim().replace(/^```(?:json)?\s*|\s*```$/gu, '').trim();
+          translated = JSON.parse(rawText);
+        } catch { /* 统一走输出校验 */ }
         if (!Array.isArray(translated) || translated.length !== missing.length
-          || translated.some(text => typeof text !== 'string' || !CHINESE.test(text) || text.length > 500 || /[\r\n]/u.test(text))) {
+          || translated.some((text) => typeof text !== 'string' || text.length > 500 || /[\r\n]/u.test(text.trim()))) {
           throw Object.assign(new Error('invalid translation'), { code: 'LYRIC_TRANSLATION_INVALID' });
         }
-        const byText = new Map(missing.map((text, index) => [text, translated[index].trim()]));
-        return aligned.map(line => ({ ...line, translation: line.translation || byText.get(line.text) }));
+        const normalized = translated.map((text) => text.trim());
+        const hasChinese = normalized.some((text) => CHINESE.test(text));
+        if (!hasChinese) {
+          // 仅剩少量语气词/专有名词等无需翻译的行时，优雅返回空译文并缓存，避免反复触发 503
+          if (missing.length <= 3) return aligned;
+          throw Object.assign(new Error('invalid translation'), { code: 'LYRIC_TRANSLATION_INVALID' });
+        }
+        // 单句拟声词/专有名词（如 Oh / La la la / DJ）保留原样不含中文时，不附重复译文，不再整首打成 503
+        const byText = new Map(missing.map((text, index) => [
+          text,
+          CHINESE.test(normalized[index]) ? normalized[index] : '',
+        ]));
+        return aligned.map(line => ({ ...line, translation: line.translation || byText.get(line.text) || '' }));
       } finally {
         active--;
       }

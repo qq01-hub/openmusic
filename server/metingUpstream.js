@@ -30,26 +30,39 @@ const PREMIUM_METING_QUALITIES = new Set([
   'flac',
 ]);
 
+const MULTI_STEP_METING_QUALITIES = new Set([
+  ...PREMIUM_METING_QUALITIES,
+  'exhigh',
+  'higher',
+]);
+
 export function isPremiumMetingQuality(quality) {
   return PREMIUM_METING_QUALITIES.has(String(quality || '').trim().toLowerCase());
 }
 
+export function isMultiStepMetingQuality(quality) {
+  return MULTI_STEP_METING_QUALITIES.has(String(quality || '').trim().toLowerCase());
+}
+
 /**
  * 按请求类型与音质档位分配单次上游超时预算：
- * - 高音质 type=url 在上游可能沿多档音质链降级（遇网易 -460 时实测约 13s+），需要更宽裕的单次预算，
- *   配合“超时不再原地重试”既不拉长总等待，又能完整拿到 200 或 403 no url，避免误杀成 502 阻断跨源切歌。
+ * - 高音质 type=url 在上游可能沿多档音质链降级（遇网易 -460 时实测常达 13s~24s），需要更宽裕的单次预算，
+ *   配合“超时不再原地重试”既不拉长总等待，又能完整拿到 200 或 403 no url，避免误杀成 502/504 阻断跨源切歌；
+ * - 普通 lrc（非 format=json）与跨境 standard/higher/exhigh 也给予更稳健的单次预算，减少偶发抖动告警。
  */
 export function resolveMetingRequestTimeoutMs(query, explicitTimeoutMs) {
   const explicit = Number(explicitTimeoutMs);
   if (Number.isFinite(explicit) && explicit > 0) return explicit;
   const type = String(query?.type || '').trim().toLowerCase();
-  if (type === 'lrc' && String(query?.format || '').trim().toLowerCase() === 'json') {
-    return 30_000;
+  if (type === 'lrc') {
+    return String(query?.format || '').trim().toLowerCase() === 'json' ? 30_000 : 20_000;
   }
   if (type === 'url') {
-    return isPremiumMetingQuality(query?.quality) ? 20_000 : 12_000;
+    if (isPremiumMetingQuality(query?.quality)) return 25_000;
+    if (isMultiStepMetingQuality(query?.quality)) return 18_000;
+    return 15_000;
   }
-  return 10_000;
+  return 12_000;
 }
 
 export function isNonRetryableUpstreamError(err) {
@@ -439,6 +452,7 @@ export const __test = {
   resolveMetingCacheTtlMs,
   resolveMetingRequestTimeoutMs,
   isPremiumMetingQuality,
+  isMultiStepMetingQuality,
   isNonRetryableUpstreamError,
   extractUrlCandidateFromPayload,
   isNeteaseFakeOuterUrl,

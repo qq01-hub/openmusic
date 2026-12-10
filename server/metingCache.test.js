@@ -341,13 +341,19 @@ test('网易云云盘仅对当前云盘曲目的 type=url 借用上传者 Cookie
 });
 
 test('高音质 type=url 分配更宽裕超时预算，且请求超时后不再原地二次重试同一上游', async () => {
-  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'jyeffect' }), 20_000);
-  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'dolby' }), 20_000);
-  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'lossless' }), 20_000);
-  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'standard' }), 12_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'jyeffect' }), 25_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'dolby' }), 25_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'lossless' }), 25_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'exhigh' }), 18_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'higher' }), 18_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'standard' }), 15_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'lrc' }), 20_000);
   assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'lrc', format: 'json' }), 30_000);
-  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'search' }), 10_000);
+  assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'search' }), 12_000);
   assert.equal(metingUpstreamTest.resolveMetingRequestTimeoutMs({ type: 'url', quality: 'jyeffect' }, 6_000), 6_000);
+  assert.equal(metingUpstreamTest.isMultiStepMetingQuality('jyeffect'), true);
+  assert.equal(metingUpstreamTest.isMultiStepMetingQuality('higher'), true);
+  assert.equal(metingUpstreamTest.isMultiStepMetingQuality('standard'), false);
 
   let hitCount = 0;
   const server = http.createServer((_req, res) => {

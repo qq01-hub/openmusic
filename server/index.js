@@ -39,8 +39,8 @@ import { fetchMeting } from './metingFetch.js';
 import {
   fetchMetingApi,
   isMetingApiHostname,
+  isMultiStepMetingQuality,
   isNonRetryableUpstreamError,
-  isPremiumMetingQuality,
   resolveMetingRequestTimeoutMs,
   getMetingUpstreamBases,
   isConfiguredMetingUrl,
@@ -1483,15 +1483,15 @@ async function proxyMetingResponse(metingQuery, res, thumbPx = 0, metingType = '
   try {
     response = await fetchMetingApi(metingQuery, fetchOptions, resolveMetingRequestTimeoutMs(metingQuery));
   } catch (err) {
-    // 高音质（如 jyeffect/dolby/jymaster）在上游多档降级链路超时时，快速单档回退 standard（实测 ~1s），
+    // 多档降级音质（如 jyeffect/dolby/lossless/exhigh/higher）在上游超时时，单档回退 standard，
     // 优先拿到可播降级流或明确的 403 no url（让前端立即跨源切平台），避免卡死在 502/504 超时重试死循环
     if (
       metingType === 'url'
-      && isPremiumMetingQuality(metingQuery.quality)
+      && isMultiStepMetingQuality(metingQuery.quality)
       && isNonRetryableUpstreamError(err)
       && err?.name !== 'AbortError'
     ) {
-      response = await fetchMetingApi({ ...metingQuery, quality: 'standard' }, fetchOptions, 6_000);
+      response = await fetchMetingApi({ ...metingQuery, quality: 'standard' }, fetchOptions, 10_000);
     } else {
       throw err;
     }
