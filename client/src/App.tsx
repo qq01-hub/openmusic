@@ -9,6 +9,12 @@ import { lazyWithRetry } from './lib/lazyWithRetry';
 import StartupSplash from './components/StartupSplash';
 
 const STARTUP_SEEN_KEY = 'openmusic:startup-splash-seen-day';
+const SEARCH_CRAWLER_UA_RE = /Googlebot|Baiduspider|bingbot|360Spider|Sogou|Bytespider|YisouSpider|YandexBot|Applebot|PetalBot|DuckDuckBot|OAI-SearchBot|GPTBot|PerplexityBot|HeadlessChrome/i;
+
+function isSearchCrawlerBrowser() {
+  if (typeof navigator === 'undefined') return false;
+  return SEARCH_CRAWLER_UA_RE.test(navigator.userAgent || '');
+}
 
 function currentChinaDate() {
   return new Intl.DateTimeFormat('zh-CN', {
@@ -33,6 +39,8 @@ import { prefetchRooms } from './api/meting';
 const AccountGate = lazyWithRetry(() => import('./components/AccountGate'), 'AccountGate');
 
 const Home = lazyWithRetry(() => import('./pages/Home'), 'Home');
+const GuidePage = lazyWithRetry(() => import('./pages/GuidePage'), 'GuidePage');
+const DownloadPage = lazyWithRetry(() => import('./pages/DownloadPage'), 'DownloadPage');
 const Room = lazyWithRetry(() => import('./pages/Room'), 'Room');
 const TvDisplay = lazyWithRetry(() => import('./pages/TvDisplay'), 'TvDisplay');
 const Admin = lazyWithRetry(() => import('./pages/Admin'), 'Admin');
@@ -172,7 +180,9 @@ function AdminGate() {
 export default function App() {
   const location = useLocation();
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
-  const [startupEntered, setStartupEntered] = useState(() => location.pathname !== '/' || hasSeenStartupToday());
+  const [startupEntered, setStartupEntered] = useState(
+    () => location.pathname !== '/' || hasSeenStartupToday() || isSearchCrawlerBrowser(),
+  );
   const [startupSettled, setStartupSettled] = useState(false);
   const [homeReady, setHomeReady] = useState(false);
   const handleHomeReady = useCallback(() => setHomeReady(true), []);
@@ -218,6 +228,8 @@ export default function App() {
               <Setup />
             ) : (
               <Routes>
+                <Route path="/guide" element={<GuidePage />} />
+                <Route path="/download" element={<DownloadPage />} />
                 <Route
                   element={
                     <AccountGate

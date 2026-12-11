@@ -5,7 +5,13 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypt
 import { fileURLToPath } from 'url';
 import { isBlockedMediaHostname } from './mediaProxy.js';
 import { normalizeMusicApis } from './customMusicApi.js';
-import { buildPublicSiteSeo } from './seoFiles.js';
+import {
+  buildPublicSiteSeo,
+  normalizeSeoLocaleRole,
+  sanitizeBaiduVerificationCode,
+  sanitizeIndexNowKey,
+  sanitizeVerificationCode,
+} from './seoFiles.js';
 import { normalizeMusicSourcesEnabled } from './musicSources.js';
 import { normalizeArtistFilterKeywords } from './songArtistFilter.js';
 import { normalizeAiThinkingAdapter, normalizeAiThinkingEffort, normalizeAiThinkingBudget } from './aiThinking.js';
@@ -192,7 +198,17 @@ function envDefaults() {
     seoKeywords: '',
     seoSiteName: '',
     seoCanonicalUrl: envText('SITE_CANONICAL_URL'),
+    seoAlternateOrigin: '',
+    seoLocaleRole: 'default',
     seoBaiduVerification: '',
+    seoGoogleVerification: '',
+    seoBingVerification: '',
+    seo360Verification: '',
+    seoSogouVerification: '',
+    seoShenmaVerification: '',
+    seoBytedanceVerification: '',
+    seoYandexVerification: '',
+    seoIndexNowKey: '',
     seoOgImage: '',
     seoHeroHeadline: '',
     seoHeroSubline: '',
@@ -515,7 +531,17 @@ function normalize(config) {
     seoKeywords: String(config.seoKeywords || '').trim().slice(0, 400),
     seoSiteName: String(config.seoSiteName || '').trim().slice(0, 80),
     seoCanonicalUrl: trimTrailingSlash(config.seoCanonicalUrl).slice(0, 200),
-    seoBaiduVerification: String(config.seoBaiduVerification || '').trim().slice(0, 120),
+    seoAlternateOrigin: trimTrailingSlash(config.seoAlternateOrigin).slice(0, 200),
+    seoLocaleRole: normalizeSeoLocaleRole(config.seoLocaleRole),
+    seoBaiduVerification: sanitizeBaiduVerificationCode(config.seoBaiduVerification),
+    seoGoogleVerification: sanitizeVerificationCode(config.seoGoogleVerification),
+    seoBingVerification: sanitizeVerificationCode(config.seoBingVerification),
+    seo360Verification: sanitizeVerificationCode(config.seo360Verification),
+    seoSogouVerification: sanitizeVerificationCode(config.seoSogouVerification),
+    seoShenmaVerification: sanitizeVerificationCode(config.seoShenmaVerification),
+    seoBytedanceVerification: sanitizeVerificationCode(config.seoBytedanceVerification),
+    seoYandexVerification: sanitizeVerificationCode(config.seoYandexVerification),
+    seoIndexNowKey: sanitizeIndexNowKey(config.seoIndexNowKey),
     seoOgImage: String(config.seoOgImage || '').trim().slice(0, 500),
     seoHeroHeadline: String(config.seoHeroHeadline || '').trim().slice(0, 40),
     seoHeroSubline: String(config.seoHeroSubline || '').trim().slice(0, 80),
@@ -1026,6 +1052,7 @@ export function setRuntimeConfig(raw = {}) {
     validateHttpUrl(normalized.qiniuDomain, '七牛云域名', { allowEmpty: true }),
     validateHttpUrl(normalized.apihzBaseUrl, '接口盒子地址'),
     validateHttpUrl(normalized.seoCanonicalUrl, 'SEO 规范域名', { allowEmpty: true }),
+    validateHttpUrl(normalized.seoAlternateOrigin, 'SEO 双站对端域名', { allowEmpty: true }),
     validateHttpUrl(normalized.aiApiBaseUrl, 'AI Base URL', { allowPrivate: true }),
   ].filter(Boolean);
   if (urlChecks.length) return { success: false, error: urlChecks[0] };

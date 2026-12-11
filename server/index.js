@@ -104,7 +104,13 @@ import { ACCOUNT_REFRESH_COOKIE, AccountTokenError, accountTokenSessionId } from
 import { createWechatAccountLogin, WechatAccountLoginError, WECHAT_ACCOUNT_LOGIN_COOKIE, WECHAT_ACCOUNT_LOGIN_TTL_SEC } from './wechatAccountLogin.js';
 import { getAdminEntryPath } from './adminConfig.js';
 import { isSetupRequired, mountSetupApi } from './setupApi.js';
-import { buildRobotsTxt, buildSitemapXml, resolveSiteOrigin } from './seoFiles.js';
+import {
+  buildRobotsTxt,
+  buildSitemapXml,
+  isIndexableSeoPath,
+  resolveSiteOrigin,
+  sanitizeIndexNowKey,
+} from './seoFiles.js';
 import { patchClientIndexHtml, readClientIndexHtml } from './seoIndexHtml.js';
 import express from 'express';
 import cors from 'cors';
@@ -6249,7 +6255,10 @@ app.get('/sitemap.xml', (req, res) => {
     canonicalEnv: runtime.seoCanonicalUrl || SITE_CANONICAL_URL,
   });
   res.setHeader('Cache-Control', 'public, max-age=3600');
-  res.type('application/xml; charset=utf-8').send(buildSitemapXml(origin));
+  res.type('application/xml; charset=utf-8').send(buildSitemapXml(origin, {
+    alternateOrigin: runtime.seoAlternateOrigin,
+    localeRole: runtime.seoLocaleRole,
+  }));
 });
 
 function sendSpaIndexHtml(req, res, next, opts = {}) {
@@ -6258,8 +6267,11 @@ function sendSpaIndexHtml(req, res, next, opts = {}) {
     canonicalEnv: runtime.seoCanonicalUrl || SITE_CANONICAL_URL,
   });
   const html = readClientIndexHtml(clientDist, {
+    runtime,
     baiduVerification: runtime.seoBaiduVerification,
     siteOrigin: origin,
+    pathname: opts.pathname || req.path || '/',
+    noindex: Boolean(opts.noindex),
   });
   if (!html) return next();
   if (opts.noindex) {
@@ -6276,11 +6288,12 @@ function isRoomOrTvPage(pathname) {
   return /^\/(?:room|tv)\/[^/]+\/?$/.test(pathname);
 }
 
-/** 启动时把后台已保存的百度验证码写进 dist，兼容 Nginx 静态直出 */
+/** 启动时把后台已保存的 SEO 规范域与验证码写进 dist，兼容 Nginx 静态直出 */
 try {
   const bootRuntime = getRuntimeConfig();
   const bootOrigin = bootRuntime.seoCanonicalUrl || SITE_CANONICAL_URL || '';
   const patched = patchClientIndexHtml(clientDist, {
+    runtime: bootRuntime,
     baiduVerification: bootRuntime.seoBaiduVerification,
     siteOrigin: bootOrigin,
   });
@@ -6291,7 +6304,18 @@ try {
   console.warn('[seo] patch index.html skipped:', err?.message || err);
 }
 
-app.get(['/', '/index.html'], sendSpaIndexHtml);
+app.get(['/', '/index.html', '/guide', '/guide/', '/download', '/download/'], (req, res, next) => {
+  sendSpaIndexHtml(req, res, next, { pathname: req.path });
+});
+
+/** IndexNow 密钥文件校验（仅当后台配置了有效 seoIndexNowKey 时精确命中 /<key>.txt） */
+app.get(/^\/([A-Za-z0-9-]{8,128})\.txt$/, (req, res, next) => {
+  const runtime = getRuntimeConfig();
+  const key = sanitizeIndexNowKey(runtime.seoIndexNowKey);
+  if (!key || req.path !== `/${key}.txt`) return next();
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.type('text/plain; charset=utf-8').send(key);
+});
 
 const MAX_PRECOMPRESSED_CACHE_ENTRIES = 1024;
 const PRECOMPRESSED_MISS_TTL_MS = 30_000;
@@ -6499,6 +6523,9 @@ app.get('/{*splat}', (req, res, next) => {
     || req.path.startsWith('/cgi-bin')
   ) {
     return next();
+  }
+  if (isIndexableSeoPath(req.path)) {
+    return sendSpaIndexHtml(req, res, next, { pathname: req.path });
   }
   if (isRoomOrTvPage(req.path)) {
     return sendSpaIndexHtml(req, res, next, { noindex: true });

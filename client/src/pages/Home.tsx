@@ -1,6 +1,6 @@
 import RoomCardBadges from '../components/RoomCardBadges';
 import { Suspense, lazy, useState, useEffect, useCallback, useMemo, memo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Users, ArrowRight, Lock, ListMusic, Check,
   Loader2, RefreshCw, Plus, X, Disc3, Sparkles, Github, History, HeartHandshake, Heart,
@@ -11,7 +11,7 @@ import { useRoomStore } from '../stores/roomStore';
 import { useSocket } from '../hooks/useSocket';
 import { isHostPageHidden, subscribeHostVisibility } from '../hooks/useVisualRenderPolicy';
 import type { RoomSummary } from '../types';
-import { usePageSeo, useSiteSeoConfig } from '../lib/seo';
+import { GITHUB_REPO_URL, usePageSeo, useSiteSeoConfig } from '../lib/seo';
 import { partitionRoomsByRecent, sortRecentRooms } from '../lib/recentRooms';
 import { getStoredRoomPassword } from '../lib/roomPassword';
 import { areRoomListsEqual, isLobbyHardLocked, sortLobbyRooms } from '../lib/roomListCompare';
@@ -1437,6 +1437,62 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
               )}
             </div>
           )}
+
+          {/* 站点简介、常见问题与站内导航（位于大厅最下方，首屏与房间列表视觉不受干扰） */}
+          <footer className="mt-16 border-t border-white/10 pt-10 pb-6 text-sm text-white/60">
+            <div className="grid gap-8 lg:grid-cols-12">
+              <div className="space-y-3 lg:col-span-6">
+                <h2 className="text-base font-semibold text-white/90">{siteSeo.aboutTitle}</h2>
+                <p className="text-xs leading-relaxed text-white/55 sm:text-sm">
+                  {siteSeo.aboutText}
+                </p>
+                <ul className="flex flex-wrap gap-2 pt-1">
+                  {siteSeo.featureList.map((feature) => (
+                    <li
+                      key={feature}
+                      className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-[11px] text-white/65"
+                    >
+                      {feature}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="space-y-2 lg:col-span-6">
+                <h2 className="text-base font-semibold text-white/90">常见问题</h2>
+                <div className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-white/[0.02]">
+                  {siteSeo.faqs.map((faq) => (
+                    <details key={faq.q} className="group px-4 py-2.5">
+                      <summary className="cursor-pointer list-none text-xs font-medium text-white/80 transition-colors hover:text-white sm:text-sm">
+                        {faq.q}
+                      </summary>
+                      <p className="mt-2 text-xs leading-relaxed text-white/55">
+                        {faq.a}
+                      </p>
+                    </details>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-5 text-xs text-white/45">
+              <span>{siteSeo.siteName} · 免费在线多人同步听歌平台</span>
+              <nav aria-label="站点导航" className="flex flex-wrap items-center gap-4">
+                <Link to="/guide" className="transition-colors hover:text-white">使用指南与 FAQ</Link>
+                <Link to="/download" className="transition-colors hover:text-white">客户端下载</Link>
+                <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer" className="transition-colors hover:text-white">
+                  GitHub 开源
+                </a>
+                {siteSeo.alternateOrigin && (
+                  <a
+                    href={`${siteSeo.alternateOrigin}/`}
+                    rel="alternate"
+                    className="transition-colors hover:text-white"
+                  >
+                    {siteSeo.localeRole === 'china' ? '海外国际站' : siteSeo.localeRole === 'global' ? '国内高速站' : '镜像线路'}
+                  </a>
+                )}
+              </nav>
+            </div>
+          </footer>
         </div>
       </main>
 

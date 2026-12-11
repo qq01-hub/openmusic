@@ -24,7 +24,7 @@ function colorAt(u: number, alpha: number): string {
 export default function StartupSplash({ ready, onEnter }: { ready: boolean; onEnter: () => void }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const wordRef = useRef<HTMLHeadingElement>(null);
+  const wordRef = useRef<HTMLDivElement>(null);
   const enterRef = useRef<HTMLButtonElement>(null);
   const leavingRef = useRef(false);
   const exitRafRef = useRef(0);
@@ -358,7 +358,7 @@ export default function StartupSplash({ ready, onEnter }: { ready: boolean; onEn
           <i className="om-startup__kicker-dot" aria-hidden="true" />
           <span>多人实时同步 · 边听边聊</span>
         </div>
-        <h1 ref={wordRef} className="om-startup__word" aria-label="OpenMusic">
+        <div ref={wordRef} className="om-startup__word" aria-label="OpenMusic">
           {WORDMARK_CHARS.map((ch, idx) => (
             <span
               key={idx}
@@ -369,7 +369,7 @@ export default function StartupSplash({ ready, onEnter }: { ready: boolean; onEn
               {ch}
             </span>
           ))}
-        </h1>
+        </div>
         <p className="om-startup__tagline">
           <span className="om-startup__hl-a">{siteSeo.heroHeadline}</span>
           <span className="om-startup__hl-b">{siteSeo.heroSubline}</span>

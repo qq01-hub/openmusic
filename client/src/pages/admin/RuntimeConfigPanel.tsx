@@ -71,7 +71,17 @@ type RuntimeTextField = Exclude<
   | 'seoKeywords'
   | 'seoSiteName'
   | 'seoCanonicalUrl'
+  | 'seoAlternateOrigin'
+  | 'seoLocaleRole'
   | 'seoBaiduVerification'
+  | 'seoGoogleVerification'
+  | 'seoBingVerification'
+  | 'seo360Verification'
+  | 'seoSogouVerification'
+  | 'seoShenmaVerification'
+  | 'seoBytedanceVerification'
+  | 'seoYandexVerification'
+  | 'seoIndexNowKey'
   | 'seoOgImage'
   | 'seoHeroHeadline'
   | 'seoHeroSubline'
@@ -353,6 +363,7 @@ export default function RuntimeConfigPanel({
   const [baselineSecrets, setBaselineSecrets] = useState<Record<string, string>>({});
   const [baselineMetingAuth, setBaselineMetingAuth] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const [pushingIndexNow, setPushingIndexNow] = useState(false);
   const [parsingApiId, setParsingApiId] = useState('');
   const [apiPreviews, setApiPreviews] = useState<Record<string, { response: unknown; paths: string[] }>>({});
   const [musicApiStatus, setMusicApiStatus] = useState<CustomMusicApiStatus | null>(null);
@@ -405,7 +416,17 @@ export default function RuntimeConfigPanel({
       seoKeywords: config.seoKeywords || '',
       seoSiteName: config.seoSiteName || '',
       seoCanonicalUrl: config.seoCanonicalUrl || '',
+      seoAlternateOrigin: config.seoAlternateOrigin || '',
+      seoLocaleRole: config.seoLocaleRole === 'china' || config.seoLocaleRole === 'global' ? config.seoLocaleRole : 'default',
       seoBaiduVerification: config.seoBaiduVerification || '',
+      seoGoogleVerification: config.seoGoogleVerification || '',
+      seoBingVerification: config.seoBingVerification || '',
+      seo360Verification: config.seo360Verification || '',
+      seoSogouVerification: config.seoSogouVerification || '',
+      seoShenmaVerification: config.seoShenmaVerification || '',
+      seoBytedanceVerification: config.seoBytedanceVerification || '',
+      seoYandexVerification: config.seoYandexVerification || '',
+      seoIndexNowKey: config.seoIndexNowKey || '',
       seoOgImage: config.seoOgImage || '',
       seoHeroHeadline: config.seoHeroHeadline || '',
       seoHeroSubline: config.seoHeroSubline || '',
@@ -1644,10 +1665,25 @@ export default function RuntimeConfigPanel({
     </SettingsSection>
   );
 
+  const pushIndexNow = async () => {
+    if (pushingIndexNow) return;
+    setPushingIndexNow(true);
+    try {
+      const res = await adminFetch<{ ok: boolean; status: number; urlList: string[] }>('/api/admin/seo/indexnow', {
+        method: 'POST',
+      });
+      message.success(`IndexNow 推送成功（HTTP ${res.status}，已提交 ${res.urlList.length} 个页面）`);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'IndexNow 推送失败');
+    } finally {
+      setPushingIndexNow(false);
+    }
+  };
+
   const seoSection = (
     <SettingsSection
       title="搜索引擎优化"
-      description="只影响搜索引擎抓取，不影响首页界面"
+      description="配置首屏 SSR 元数据、双站 hreflang 协同、多引擎站长验证与 IndexNow 推送"
     >
       <Row gutter={[12, 12]}>
         <Col span={24}>
@@ -1695,20 +1731,11 @@ export default function RuntimeConfigPanel({
           <Input
             value={draft.seoCanonicalUrl}
             maxLength={200}
-            placeholder="https://your-host"
+            placeholder="https://music.qqovo.cn"
             onChange={(e) => setDraft({ ...draft, seoCanonicalUrl: e.target.value })}
           />
         </Col>
         <Col xs={24} sm={12}>
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>百度站长验证码</Typography.Text>
-          <Input
-            value={draft.seoBaiduVerification}
-            maxLength={120}
-            placeholder="codeva-xxxx"
-            onChange={(e) => setDraft({ ...draft, seoBaiduVerification: e.target.value })}
-          />
-        </Col>
-        <Col span={24}>
           <Typography.Text type="secondary" style={{ fontSize: 11 }}>OG 分享图</Typography.Text>
           <Input
             value={draft.seoOgImage}
@@ -1718,7 +1745,128 @@ export default function RuntimeConfigPanel({
           />
         </Col>
         <Col xs={24} sm={12}>
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>爬虫主标题</Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>双站区域角色（hreflang）</Typography.Text>
+          <Select
+            style={{ width: '100%' }}
+            value={draft.seoLocaleRole}
+            onChange={(seoLocaleRole) => setDraft({ ...draft, seoLocaleRole })}
+            options={[
+              { value: 'default', label: '单站默认（不输出 hreflang）' },
+              { value: 'china', label: '国内主站（zh-CN）' },
+              { value: 'global', label: '海外国际站（x-default / 港澳台新）' },
+            ]}
+          />
+        </Col>
+        <Col xs={24} sm={12}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>双站对端域名（用于双向 hreflang 与页脚互链）</Typography.Text>
+          <Input
+            value={draft.seoAlternateOrigin}
+            maxLength={200}
+            placeholder="https://qqovo.top"
+            onChange={(e) => setDraft({ ...draft, seoAlternateOrigin: e.target.value })}
+          />
+        </Col>
+        <Col span={24}>
+          <Divider style={{ margin: '4px 0' }} />
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>多搜索引擎站长验证码（支持直接粘贴验证码值或整行 meta 标签）</Typography.Text>
+        </Col>
+        <Col xs={24} sm={12}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>百度（baidu-site-verification）</Typography.Text>
+          <Input
+            value={draft.seoBaiduVerification}
+            maxLength={120}
+            placeholder="codeva-xxxx"
+            onChange={(e) => setDraft({ ...draft, seoBaiduVerification: e.target.value })}
+          />
+        </Col>
+        <Col xs={24} sm={12}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>Google（google-site-verification）</Typography.Text>
+          <Input
+            value={draft.seoGoogleVerification}
+            maxLength={128}
+            placeholder="Google Search Console 验证码"
+            onChange={(e) => setDraft({ ...draft, seoGoogleVerification: e.target.value })}
+          />
+        </Col>
+        <Col xs={24} sm={12}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>必应 Bing（msvalidate.01）</Typography.Text>
+          <Input
+            value={draft.seoBingVerification}
+            maxLength={128}
+            placeholder="Bing Webmaster 验证码"
+            onChange={(e) => setDraft({ ...draft, seoBingVerification: e.target.value })}
+          />
+        </Col>
+        <Col xs={24} sm={12}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>360 搜索（360-site-verification）</Typography.Text>
+          <Input
+            value={draft.seo360Verification}
+            maxLength={128}
+            placeholder="360 站长验证码"
+            onChange={(e) => setDraft({ ...draft, seo360Verification: e.target.value })}
+          />
+        </Col>
+        <Col xs={24} sm={12}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>搜狗（sogou_site_verification）</Typography.Text>
+          <Input
+            value={draft.seoSogouVerification}
+            maxLength={128}
+            placeholder="搜狗站长验证码"
+            onChange={(e) => setDraft({ ...draft, seoSogouVerification: e.target.value })}
+          />
+        </Col>
+        <Col xs={24} sm={12}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>神马 / 夸克（shenma-site-verification）</Typography.Text>
+          <Input
+            value={draft.seoShenmaVerification}
+            maxLength={128}
+            placeholder="神马站长验证码"
+            onChange={(e) => setDraft({ ...draft, seoShenmaVerification: e.target.value })}
+          />
+        </Col>
+        <Col xs={24} sm={12}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>头条 / 抖音（bytedance-verification-code）</Typography.Text>
+          <Input
+            value={draft.seoBytedanceVerification}
+            maxLength={128}
+            placeholder="头条搜索站长验证码"
+            onChange={(e) => setDraft({ ...draft, seoBytedanceVerification: e.target.value })}
+          />
+        </Col>
+        <Col xs={24} sm={12}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>Yandex（yandex-verification）</Typography.Text>
+          <Input
+            value={draft.seoYandexVerification}
+            maxLength={128}
+            placeholder="Yandex Webmaster 验证码"
+            onChange={(e) => setDraft({ ...draft, seoYandexVerification: e.target.value })}
+          />
+        </Col>
+        <Col span={24}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            IndexNow Key（8-128 位字母/数字/连字符；保存后自动托管 /&lt;key&gt;.txt 并可一键推送必应/Yandex）
+          </Typography.Text>
+          <Space.Compact style={{ width: '100%' }}>
+            <Input
+              value={draft.seoIndexNowKey}
+              maxLength={128}
+              placeholder="例如 32 位十六进制随机串"
+              onChange={(e) => setDraft({ ...draft, seoIndexNowKey: e.target.value })}
+            />
+            <Button
+              loading={pushingIndexNow}
+              disabled={!draft.seoIndexNowKey.trim() || !draft.seoCanonicalUrl.trim()}
+              onClick={() => void pushIndexNow()}
+            >
+              推送 IndexNow
+            </Button>
+          </Space.Compact>
+        </Col>
+        <Col span={24}>
+          <Divider style={{ margin: '4px 0' }} />
+        </Col>
+        <Col xs={24} sm={12}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>主视觉标题</Typography.Text>
           <Input
             value={draft.seoHeroHeadline}
             maxLength={40}
@@ -1727,7 +1875,7 @@ export default function RuntimeConfigPanel({
           />
         </Col>
         <Col xs={24} sm={12}>
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>爬虫副标题</Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>主视觉副标题</Typography.Text>
           <Input
             value={draft.seoHeroSubline}
             maxLength={80}
@@ -1736,22 +1884,22 @@ export default function RuntimeConfigPanel({
           />
         </Col>
         <Col span={24}>
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>爬虫介绍标题</Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>首页底部介绍标题</Typography.Text>
           <Input
             value={draft.seoAboutTitle}
             maxLength={80}
-            placeholder="和喜欢的人听同一首歌，就用 OpenMusic"
+            placeholder="关于 OpenMusic"
             onChange={(e) => setDraft({ ...draft, seoAboutTitle: e.target.value })}
           />
         </Col>
         <Col span={24}>
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>爬虫介绍正文</Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>首页底部介绍正文</Typography.Text>
           <Input.TextArea
             value={draft.seoAboutText}
             maxLength={800}
             rows={3}
             showCount
-            placeholder="OpenMusic 是免费的一起听歌网站。网页建房，邀请好友进来……"
+            placeholder="OpenMusic 是免费的在线多人同步听歌平台……"
             onChange={(e) => setDraft({ ...draft, seoAboutText: e.target.value })}
           />
         </Col>

@@ -189,7 +189,17 @@ export interface RuntimeConfig {
   seoKeywords: string;
   seoSiteName: string;
   seoCanonicalUrl: string;
+  seoAlternateOrigin: string;
+  seoLocaleRole: 'default' | 'china' | 'global';
   seoBaiduVerification: string;
+  seoGoogleVerification: string;
+  seoBingVerification: string;
+  seo360Verification: string;
+  seoSogouVerification: string;
+  seoShenmaVerification: string;
+  seoBytedanceVerification: string;
+  seoYandexVerification: string;
+  seoIndexNowKey: string;
   seoOgImage: string;
   seoHeroHeadline: string;
   seoHeroSubline: string;

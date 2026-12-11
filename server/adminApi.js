@@ -65,6 +65,7 @@ import { getRuntimeConfigForAdmin, setRuntimeConfig, getRuntimeConfig } from './
 import { testAiModelChat, testAiModelVision, fetchAiProviderModels, getAiModelConfig, isAiModelConfigured, getAiPoolStatusSummary, resetAiPoolCooldown } from './aiModelService.js';
 import fs from 'fs';
 import { patchClientIndexHtml } from './seoIndexHtml.js';
+import { INDEXABLE_PATHS, normalizeSiteOrigin, sanitizeIndexNowKey } from './seoFiles.js';
 import { mountSystemUpgradeApi } from './systemUpgrade.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -1483,6 +1484,7 @@ export function mountAdminApi(app, {
     try {
       const cfg = getRuntimeConfig();
       patchClientIndexHtml(CLIENT_DIST, {
+        runtime: cfg,
         baiduVerification: cfg.seoBaiduVerification,
         siteOrigin: cfg.seoCanonicalUrl || '',
       });
@@ -1491,6 +1493,54 @@ export function mountAdminApi(app, {
     }
     audit('set_runtime_config', {}, ip);
     res.json({ ok: true, config: result.config });
+  });
+
+  app.post('/api/admin/seo/indexnow', requireAdminOrigin, requireAdmin, requireAdminSetupComplete, async (req, res) => {
+    const ip = getClientIp?.(req) || req.ip || '';
+    const cfg = getRuntimeConfig();
+    const origin = normalizeSiteOrigin(cfg.seoCanonicalUrl || process.env.SITE_CANONICAL_URL || '');
+    const key = sanitizeIndexNowKey(cfg.seoIndexNowKey);
+    if (!origin) {
+      return res.status(400).json({ error: '请先在「站点展示 → 搜索引擎优化」保存规范主域（如 https://music.qqovo.cn）' });
+    }
+    if (!key) {
+      return res.status(400).json({ error: '请先填写并保存有效的 IndexNow Key（8-128 位字母、数字或连字符）' });
+    }
+    const host = new URL(origin).host;
+    const urlList = INDEXABLE_PATHS.map((item) => `${origin}${item.path}`);
+    const payload = {
+      host,
+      key,
+      keyLocation: `${origin}/${key}.txt`,
+      urlList,
+    };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const upstream = await fetch('https://api.indexnow.org/indexnow', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify(payload),
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      const status = upstream.status;
+      const bodyText = (await upstream.text().catch(() => '')).slice(0, 200);
+      const ok = status === 200 || status === 202;
+      audit('seo_indexnow_push', { host, status, ok, count: urlList.length }, ip);
+      if (!ok) {
+        return res.status(502).json({
+          error: `IndexNow 上游返回 HTTP ${status}${bodyText ? `：${bodyText}` : ''}`,
+          status,
+        });
+      }
+      res.json({ ok: true, status, urlList, keyLocation: payload.keyLocation });
+    } catch (err) {
+      audit('seo_indexnow_push', { host, ok: false, error: err?.name || 'fetch_error' }, ip);
+      res.status(502).json({ error: `IndexNow 推送请求失败：${err?.message || '网络超时'}` });
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   app.get('/api/admin/announcement', requireAdmin, (_req, res) => {

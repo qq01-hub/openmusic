@@ -4,40 +4,47 @@ import { applySiteFeatures } from '../stores/siteFeaturesStore';
 import { isPureModeDisguiseActive } from './roomPureMode';
 
 export const SITE_NAME = 'OpenMusic';
+export const GITHUB_REPO_URL = 'https://github.com/qq01-hub/openmusic';
 
 export const DEFAULT_TITLE = '一起听歌 - 和喜欢的人 听同一首歌 | OpenMusic';
 export const DEFAULT_DESCRIPTION =
   'OpenMusic 是一款免费的在线一起听歌平台，支持多人实时同步播放、共同点歌与边听边聊。无论情侣异地、室友宿舍还是远方好友，只需创建房间并分享链接，就能同步听同一首歌。支持全网曲库搜索与歌词实时滚动，打开浏览器即可使用，无需下载安装客户端。';
 export const DEFAULT_KEYWORDS =
-  '一起听歌,多人听歌,和朋友一起听歌,在线一起听歌,情侣一起听歌,异地一起听歌,同步听歌,OpenMusic';
+  '一起听歌,多人听歌,和朋友一起听歌,在线一起听歌,情侣一起听歌,异地一起听歌,同步听歌,点歌房,OpenMusic';
 
 export const DEFAULT_HERO_HEADLINE = '和喜欢的人';
 export const DEFAULT_HERO_SUBLINE = '听同一首歌';
 export const DEFAULT_ABOUT_TITLE = '关于 OpenMusic';
 export const DEFAULT_ABOUT_TEXT =
-  'OpenMusic 是免费的在线音乐同步平台。在浏览器中创建房间、分享链接，好友加入后即可实时同播、轮流点歌、边看歌词边聊天。适合情侣异地陪伴、室友宿舍聚会，或任何想共享音乐时刻的场景。';
+  'OpenMusic 是免费的在线多人同步听歌平台。打开浏览器创建房间并分享链接，异地情侣、远方好友或宿舍室友即可实时同步进度、共同点歌、边看滚动歌词边聊天，支持网页即用及 Windows / Android 客户端。';
 
 const FEATURE_LIST = [
-  '多人房间进度实时同步',
-  '支持轮流点歌与播放列表',
-  '异地远程也能同听一首歌',
-  '边听边聊，宿舍聚会也适用',
+  '多人房间进度实时同步，异地远程同频听同一首歌',
+  '支持多平台曲库搜索、轮流点歌、全房合拍与歌手随机',
+  '实时滚动双语歌词、桌面悬浮歌词与房间聊天互动',
+  '免费打开浏览器即用，同时提供 Windows 桌面端与 Android 客户端',
 ];
 
 export const SEO_FAQS: { q: string; a: string }[] = [
   {
-    q: '怎么和朋友一起听歌？',
-    a: '打开 OpenMusic 创建房间，把房间号或链接发给朋友。对方加入后进度自动同步，可以共同点歌、边看歌词边聊天。',
+    q: '怎么和朋友在线一起听歌？',
+    a: '打开 OpenMusic 点击「创建房间」，把 6 位房间号或链接发给朋友。对方在浏览器打开即可实时同步播放进度，一起搜索点歌、看滚动歌词和聊天。',
   },
   {
-    q: '异地怎么同步播放？',
-    a: '双方进入同一个在线房间即可，歌曲进度实时对齐，适合情侣或远方好友远程陪伴。',
+    q: '异地情侣怎么同步听同一首歌？',
+    a: '双方进入同一个房间后，服务端会自动校准毫秒级播放进度，切歌、暂停、拖拽进度全房同步，还可为私密房间设置访问密码。',
   },
   {
-    q: '两个人怎么听同一首歌？',
-    a: '创建房间后邀请对方加入，播放进度保持一致，还能轮流添加歌曲到播放列表。',
+    q: '需要下载客户端吗？手机和电脑能一起用吗？',
+    a: '不需要下载，手机和电脑直接用浏览器打开即可一起听歌；如需桌面悬浮歌词或全局快捷收藏，也支持下载 Windows 桌面端与 Android 客户端。',
+  },
+  {
+    q: '支持哪些点歌和播放模式？',
+    a: '支持多平台曲库搜索、歌单导入、热歌榜与「本房精选」，并提供顺序播放、用户轮播、收藏随机、全房合拍与歌手随机等模式。',
   },
 ];
+
+export type SeoLocaleRole = 'default' | 'china' | 'global';
 
 export type SiteSeoConfig = {
   siteName: string;
@@ -45,7 +52,16 @@ export type SiteSeoConfig = {
   description: string;
   keywords: string;
   canonicalUrl: string;
+  alternateOrigin: string;
+  localeRole: SeoLocaleRole;
   baiduVerification: string;
+  googleVerification: string;
+  bingVerification: string;
+  so360Verification: string;
+  sogouVerification: string;
+  shenmaVerification: string;
+  bytedanceVerification: string;
+  yandexVerification: string;
   ogImage: string;
   heroHeadline: string;
   heroSubline: string;
@@ -59,6 +75,11 @@ export type SiteSeoConfig = {
 let remoteSeo: SiteSeoConfig | null = null;
 let remoteSeoPromise: Promise<SiteSeoConfig | null> | null = null;
 
+function normalizeLocaleRole(raw: unknown): SeoLocaleRole {
+  const value = String(raw || '').trim().toLowerCase();
+  return value === 'china' || value === 'global' ? value : 'default';
+}
+
 function builtinSeo(): SiteSeoConfig {
   return {
     siteName: SITE_NAME,
@@ -66,7 +87,16 @@ function builtinSeo(): SiteSeoConfig {
     description: DEFAULT_DESCRIPTION,
     keywords: DEFAULT_KEYWORDS,
     canonicalUrl: '',
+    alternateOrigin: '',
+    localeRole: 'default',
     baiduVerification: '',
+    googleVerification: '',
+    bingVerification: '',
+    so360Verification: '',
+    sogouVerification: '',
+    shenmaVerification: '',
+    bytedanceVerification: '',
+    yandexVerification: '',
     ogImage: '/og-cover.jpg',
     heroHeadline: DEFAULT_HERO_HEADLINE,
     heroSubline: DEFAULT_HERO_SUBLINE,
@@ -101,7 +131,16 @@ export async function fetchSiteSeo(force = false): Promise<SiteSeoConfig> {
         description: String(data.description || '').trim() || DEFAULT_DESCRIPTION,
         keywords: String(data.keywords || '').trim() || DEFAULT_KEYWORDS,
         canonicalUrl: String(data.canonicalUrl || '').trim().replace(/\/$/, ''),
+        alternateOrigin: String(data.alternateOrigin || '').trim().replace(/\/$/, ''),
+        localeRole: normalizeLocaleRole(data.localeRole),
         baiduVerification: String(data.baiduVerification || '').trim(),
+        googleVerification: String(data.googleVerification || '').trim(),
+        bingVerification: String(data.bingVerification || '').trim(),
+        so360Verification: String(data.so360Verification || '').trim(),
+        sogouVerification: String(data.sogouVerification || '').trim(),
+        shenmaVerification: String(data.shenmaVerification || '').trim(),
+        bytedanceVerification: String(data.bytedanceVerification || '').trim(),
+        yandexVerification: String(data.yandexVerification || '').trim(),
         ogImage: String(data.ogImage || '').trim() || '/og-cover.jpg',
         heroHeadline: String(data.heroHeadline || '').trim() || DEFAULT_HERO_HEADLINE,
         heroSubline: String(data.heroSubline || '').trim() || DEFAULT_HERO_SUBLINE,
@@ -135,9 +174,12 @@ export async function fetchSiteSeo(force = false): Promise<SiteSeoConfig> {
 export interface PageSeoOptions {
   title?: string;
   description?: string;
+  keywords?: string;
   path?: string;
   image?: string;
   noindex?: boolean;
+  includeFaqSchema?: boolean;
+  breadcrumbs?: { name: string; path: string }[];
 }
 
 /** 优先后台规范域，否则当前访问域 */
@@ -151,10 +193,6 @@ export function getSiteOrigin(): string {
 }
 
 function upsertMeta(name: string, content: string, attribute: 'name' | 'property' = 'name') {
-  if (!content && name === 'baidu-site-verification') {
-    document.head.querySelector(`meta[${attribute}="${name}"]`)?.remove();
-    return;
-  }
   let el = document.head.querySelector(`meta[${attribute}="${name}"]`) as HTMLMetaElement | null;
   if (!el) {
     el = document.createElement('meta');
@@ -162,6 +200,15 @@ function upsertMeta(name: string, content: string, attribute: 'name' | 'property
     document.head.appendChild(el);
   }
   el.content = content;
+}
+
+function syncVerificationMeta(name: string, content: string) {
+  if (!remoteSeo) return;
+  if (!content) {
+    document.head.querySelector(`meta[name="${name}"]`)?.remove();
+    return;
+  }
+  upsertMeta(name, content);
 }
 
 function upsertLink(rel: string, href: string) {
@@ -174,68 +221,118 @@ function upsertLink(rel: string, href: string) {
   el.href = href;
 }
 
+function syncHreflangLinks(origin: string, path: string, seo: SiteSeoConfig, noindex: boolean) {
+  document.head.querySelectorAll('link[rel="alternate"][hreflang]').forEach((el) => el.remove());
+  if (noindex || !origin || !seo.alternateOrigin || seo.alternateOrigin === origin || seo.localeRole === 'default') {
+    return;
+  }
+  if (path !== '/' && path !== '/guide' && path !== '/download') return;
+  const cnOrigin = seo.localeRole === 'china' ? origin : seo.alternateOrigin;
+  const globalOrigin = seo.localeRole === 'global' ? origin : seo.alternateOrigin;
+  const entries = [
+    ['zh-CN', `${cnOrigin}${path}`],
+    ['zh-HK', `${globalOrigin}${path}`],
+    ['zh-TW', `${globalOrigin}${path}`],
+    ['zh-SG', `${globalOrigin}${path}`],
+    ['x-default', `${globalOrigin}${path}`],
+  ] as const;
+  for (const [hreflang, href] of entries) {
+    const link = document.createElement('link');
+    link.rel = 'alternate';
+    link.hreflang = hreflang;
+    link.href = href;
+    document.head.appendChild(link);
+  }
+}
+
 function resolveOgImage(origin: string, ogImage: string) {
   if (/^https?:\/\//i.test(ogImage)) return ogImage;
   const path = ogImage.startsWith('/') ? ogImage : `/${ogImage}`;
   return origin ? `${origin}${path}` : path;
 }
 
-function upsertJsonLd(origin: string, seo: SiteSeoConfig) {
+function upsertJsonLd(
+  origin: string,
+  path: string,
+  seo: SiteSeoConfig,
+  options: { includeFaqSchema: boolean; breadcrumbs: { name: string; path: string }[] },
+) {
+  const baseUrl = `${origin}/`;
+  const pageUrl = `${origin}${path}`;
+  const ogImageUrl = resolveOgImage(origin, seo.ogImage);
+  const logoUrl = resolveOgImage(origin, '/favicon-512.png');
+
+  const graph: Record<string, unknown>[] = [
+    {
+      '@type': 'WebSite',
+      '@id': `${baseUrl}#website`,
+      name: seo.siteName,
+      alternateName: ['一起听歌', 'OpenMusic 一起听歌', '在线多人同步听歌'],
+      url: baseUrl,
+      inLanguage: 'zh-CN',
+      description: seo.description,
+      publisher: { '@id': `${baseUrl}#organization` },
+    },
+    {
+      '@type': 'Organization',
+      '@id': `${baseUrl}#organization`,
+      name: seo.siteName,
+      url: baseUrl,
+      logo: { '@type': 'ImageObject', url: logoUrl },
+      sameAs: [GITHUB_REPO_URL],
+    },
+    {
+      '@type': 'WebApplication',
+      '@id': `${baseUrl}#webapp`,
+      name: seo.siteName,
+      alternateName: ['一起听歌', '多人听歌', '和朋友一起听歌', '点歌房'],
+      description: seo.description,
+      url: baseUrl,
+      image: ogImageUrl,
+      applicationCategory: 'MusicApplication',
+      operatingSystem: 'Web, Windows, Android, iOS',
+      browserRequirements: 'Requires HTML5 & WebSocket support',
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
+      inLanguage: 'zh-CN',
+      featureList: seo.featureList,
+      sameAs: [GITHUB_REPO_URL],
+      publisher: { '@id': `${baseUrl}#organization` },
+    },
+    {
+      '@type': 'BreadcrumbList',
+      '@id': `${pageUrl}#breadcrumb`,
+      itemListElement: options.breadcrumbs.map((crumb, index) => ({
+        '@type': 'ListItem',
+        position: index + 1,
+        name: crumb.name,
+        item: `${origin}${crumb.path}`,
+      })),
+    },
+  ];
+
+  if (options.includeFaqSchema && seo.faqs.length > 0) {
+    graph.push({
+      '@type': 'FAQPage',
+      '@id': `${pageUrl}#faq`,
+      mainEntity: seo.faqs.map((item) => ({
+        '@type': 'Question',
+        name: item.q,
+        acceptedAnswer: { '@type': 'Answer', text: item.a },
+      })),
+    });
+  }
+
+  document.getElementById('openmusic-breadcrumb-json-ld')?.remove();
+
   const appId = 'openmusic-json-ld';
   let appEl = document.getElementById(appId) as HTMLScriptElement | null;
-  const appData = {
-    '@context': 'https://schema.org',
-    '@type': 'WebApplication',
-    name: seo.siteName,
-    alternateName: [
-      '一起听歌',
-      '多人听歌',
-      '和朋友一起听歌',
-      '点歌房',
-    ],
-    description: seo.description,
-    ...(origin ? { url: `${origin}/` } : {}),
-    applicationCategory: 'MusicApplication',
-    operatingSystem: 'Web Browser',
-    offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
-    inLanguage: 'zh-CN',
-    featureList: seo.featureList,
-    publisher: {
-      '@type': 'Organization',
-      name: seo.siteName,
-      ...(origin ? { url: `${origin}/` } : {}),
-    },
-  };
-
   if (!appEl) {
     appEl = document.createElement('script');
     appEl.id = appId;
     appEl.type = 'application/ld+json';
     document.head.appendChild(appEl);
   }
-  appEl.textContent = JSON.stringify(appData);
-
-  const breadcrumbId = 'openmusic-breadcrumb-json-ld';
-  let breadcrumbEl = document.getElementById(breadcrumbId) as HTMLScriptElement | null;
-  const breadcrumbData = {
-    '@context': 'https://schema.org',
-    '@type': 'BreadcrumbList',
-    itemListElement: [
-      {
-        '@type': 'ListItem',
-        position: 1,
-        name: '首页',
-        ...(origin ? { item: `${origin}/` } : {}),
-      },
-    ],
-  };
-  if (!breadcrumbEl) {
-    breadcrumbEl = document.createElement('script');
-    breadcrumbEl.id = breadcrumbId;
-    breadcrumbEl.type = 'application/ld+json';
-    document.head.appendChild(breadcrumbEl);
-  }
-  breadcrumbEl.textContent = JSON.stringify(breadcrumbData);
+  appEl.textContent = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph });
 }
 
 export function buildPageTitle(pageTitle?: string) {
@@ -251,34 +348,46 @@ export function applyPageSeo(options: PageSeoOptions = {}) {
   const seo = getActiveSeo();
   const title = buildPageTitle(options.title);
   const description = options.description || seo.description;
+  const keywords = options.keywords || seo.keywords;
   const origin = getSiteOrigin();
   const path = options.path ?? (typeof window !== 'undefined' ? window.location.pathname : '/');
   const url = origin ? `${origin}${path}` : path;
   const image = options.image || resolveOgImage(origin, seo.ogImage);
-  const robots = options.noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large';
+  const noindex = Boolean(options.noindex);
+  const robots = noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large';
 
   if (!isPureModeDisguiseActive()) {
     document.title = title;
   }
   upsertMeta('description', description);
-  upsertMeta('keywords', seo.keywords);
+  upsertMeta('keywords', keywords);
   upsertMeta('robots', robots);
   upsertMeta('application-name', seo.siteName);
-  if (seo.baiduVerification) {
-    upsertMeta('baidu-site-verification', seo.baiduVerification);
-  } else {
-    upsertMeta('baidu-site-verification', '');
-  }
+  upsertMeta('apple-mobile-web-app-title', seo.siteName);
+
+  syncVerificationMeta('baidu-site-verification', seo.baiduVerification);
+  syncVerificationMeta('google-site-verification', seo.googleVerification);
+  syncVerificationMeta('msvalidate.01', seo.bingVerification);
+  syncVerificationMeta('360-site-verification', seo.so360Verification);
+  syncVerificationMeta('sogou_site_verification', seo.sogouVerification);
+  syncVerificationMeta('shenma-site-verification', seo.shenmaVerification);
+  syncVerificationMeta('bytedance-verification-code', seo.bytedanceVerification);
+  syncVerificationMeta('yandex-verification', seo.yandexVerification);
 
   if (origin) {
     upsertLink('canonical', url);
-    upsertJsonLd(origin, seo);
+    syncHreflangLinks(origin, path, seo, noindex);
+    upsertJsonLd(origin, path, seo, {
+      includeFaqSchema: options.includeFaqSchema ?? (path === '/' || path === '/guide'),
+      breadcrumbs: options.breadcrumbs || [{ name: '首页', path: '/' }],
+    });
   }
 
   upsertMeta('og:title', title, 'property');
   upsertMeta('og:description', description, 'property');
   if (origin) upsertMeta('og:url', url, 'property');
   upsertMeta('og:image', image, 'property');
+  upsertMeta('og:image:alt', `${seo.siteName} - ${seo.heroHeadline} ${seo.heroSubline}`, 'property');
   upsertMeta('og:type', 'website', 'property');
   upsertMeta('og:locale', 'zh_CN', 'property');
   upsertMeta('og:site_name', seo.siteName, 'property');
@@ -290,19 +399,31 @@ export function applyPageSeo(options: PageSeoOptions = {}) {
 }
 
 export function usePageSeo(options: PageSeoOptions) {
-  const { title, description, path, image, noindex } = options;
+  const { title, description, keywords, path, image, noindex, includeFaqSchema, breadcrumbs } = options;
+  const breadcrumbsKey = breadcrumbs ? JSON.stringify(breadcrumbs) : '';
 
   useEffect(() => {
     let cancelled = false;
+    const parsedBreadcrumbs = breadcrumbsKey ? (JSON.parse(breadcrumbsKey) as { name: string; path: string }[]) : undefined;
+    const nextOptions: PageSeoOptions = {
+      title,
+      description,
+      keywords,
+      path,
+      image,
+      noindex,
+      includeFaqSchema,
+      breadcrumbs: parsedBreadcrumbs,
+    };
     void fetchSiteSeo().then(() => {
-      if (!cancelled) applyPageSeo({ title, description, path, image, noindex });
+      if (!cancelled) applyPageSeo(nextOptions);
     });
-    applyPageSeo({ title, description, path, image, noindex });
+    applyPageSeo(nextOptions);
     return () => {
       cancelled = true;
       applyPageSeo();
     };
-  }, [title, description, path, image, noindex]);
+  }, [title, description, keywords, path, image, noindex, includeFaqSchema, breadcrumbsKey]);
 }
 
 /** 首页等需要展示后台 SEO 与展示配置的组件 */

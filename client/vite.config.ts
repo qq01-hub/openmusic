@@ -84,10 +84,11 @@ function seoBuildPlugin(): Plugin {
     transformIndexHtml(html) {
       console.log(BUILD_SITE_ORIGIN
         ? `[seo] site origin → ${BUILD_SITE_ORIGIN}`
-        : '[seo] SITE_CANONICAL_URL 未配置；静态产物不写入固定规范域。');
+        : '[seo] SITE_CANONICAL_URL 未配置；保留占位符交由服务端按当前站点规范域注入。');
       const withSeo = applySeoToHtml(html, {
         siteOrigin: BUILD_SITE_ORIGIN,
         baiduVerification: process.env.SITE_BAIDU_VERIFICATION || '',
+        preservePlaceholderWhenEmpty: true,
       });
       return withSeo;
     },

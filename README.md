@@ -16,6 +16,13 @@
 </p>
 
 <p>
+  <a href="https://music.qqovo.cn/"><b>🌐 在线体验（国内高速站）</b></a> &nbsp;·&nbsp;
+  <a href="https://qqovo.top/"><b>🌏 在线体验（海外国际站）</b></a> &nbsp;·&nbsp;
+  <a href="https://music.qqovo.cn/guide"><b>📖 使用指南</b></a> &nbsp;·&nbsp;
+  <a href="https://music.qqovo.cn/download"><b>⬇️ 客户端下载</b></a>
+</p>
+
+<p>
   <a href="#preview"><b>界面预览</b></a> &nbsp;·&nbsp;
   <a href="#quick-start"><b>一键部署</b></a> &nbsp;·&nbsp;
   <a href="#architecture"><b>生产架构</b></a> &nbsp;·&nbsp;
