@@ -20,8 +20,8 @@ const validatedDnsCache = new Map();
 const REDIRECT_CACHE_TTL_MS = 180_000;
 const MAX_REDIRECT_CACHE_ENTRIES = 512;
 const validatedRedirectCache = new Map();
-const httpMediaAgent = new http.Agent({ keepAlive: true, maxSockets: 128, maxFreeSockets: 32, timeout: 60_000 });
-const httpsMediaAgent = new https.Agent({ keepAlive: true, maxSockets: 128, maxFreeSockets: 32, timeout: 60_000 });
+const httpMediaAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 15_000, maxSockets: 128, maxFreeSockets: 32, timeout: 45_000 });
+const httpsMediaAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15_000, maxSockets: 128, maxFreeSockets: 32, timeout: 45_000 });
 
 /**
  * 多人共享同源代理音频缓存（磁盘文件 + 极小内存滑动窗口，适配 2GB 内存服务器多房间并发）：
@@ -495,18 +495,32 @@ async function assertSafeMediaUrl(rawUrl, extraAllowedHosts, { requireAllowlist,
   return { parsed, addresses };
 }
 
-function requestPinnedMedia(target, headers, signal, timeoutMs, options = {}, requestFn = sendPinnedMediaRequest) {
+async function requestPinnedMedia(target, headers, signal, timeoutMs, options = {}, requestFn = sendPinnedMediaRequest) {
   const { body } = options;
   if (body != null && !Object.keys(headers).some((name) => ['content-length', 'transfer-encoding'].includes(name.toLowerCase()))) {
     headers = { ...headers, 'Content-Length': Buffer.byteLength(body) };
   }
-  return requestFn(target, headers, signal, timeoutMs, options);
+  const isRepeatableBody = body == null
+    || typeof body === 'string'
+    || Buffer.isBuffer(body)
+    || body instanceof Uint8Array;
+  try {
+    return await requestFn(target, headers, signal, timeoutMs, options);
+  } catch (error) {
+    // 复用的空闲长连接被对端/跨境 NAT 静默关闭时，对端尚未收到该次请求；改用全新连接自动重试一次
+    const isStaleSocketReset = Boolean(error?.reusedSocket)
+      && (error?.code === 'ECONNRESET' || error?.code === 'EPIPE');
+    if (!isStaleSocketReset || !isRepeatableBody || signal?.aborted) {
+      throw error;
+    }
+    return requestFn(target, headers, signal, timeoutMs, { ...options, freshSocket: true });
+  }
 }
 
-function sendPinnedMediaRequest({ parsed, addresses }, headers, signal, timeoutMs, { method = 'GET', nodeStream = false, body } = {}) {
+function sendPinnedMediaRequest({ parsed, addresses }, headers, signal, timeoutMs, { method = 'GET', nodeStream = false, body, freshSocket = false } = {}) {
   return new Promise((resolve, reject) => {
     const transport = parsed.protocol === 'https:' ? https : http;
-    const agent = parsed.protocol === 'https:' ? httpsMediaAgent : httpMediaAgent;
+    const agent = freshSocket ? false : (parsed.protocol === 'https:' ? httpsMediaAgent : httpMediaAgent);
     let deadline;
     const timeout = () => request.destroy(Object.assign(new Error('媒体请求超时'), { code: 'ETIMEDOUT' }));
     const request = transport.request({
@@ -562,7 +576,12 @@ function sendPinnedMediaRequest({ parsed, addresses }, headers, signal, timeoutM
         reject(error);
       }
     });
-    request.on('error', reject);
+    request.on('error', (error) => {
+      if (error && typeof error === 'object' && request.reusedSocket) {
+        error.reusedSocket = true;
+      }
+      reject(error);
+    });
     request.once('close', () => clearTimeout(deadline));
     deadline = setTimeout(timeout, timeoutMs);
     request.setTimeout(timeoutMs, timeout);

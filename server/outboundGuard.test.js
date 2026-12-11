@@ -178,3 +178,38 @@ test('自定义音源：内网目标在配置/请求前被拒', async () => {
     /不允许指向内网或云元数据地址/,
   );
 });
+
+test('钉扎外发请求：复用失效长连接触发 ECONNRESET 时自动切新连接重试一次，非复用连接不盲目重发', async () => {
+  const calls = [];
+  const res = await fetchPinnedPublicUrl('https://api.example.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'demo' }),
+    lookupFn: fakeLookup(PUBLIC_RECORDS),
+    requestFn: async (_target, _headers, _signal, _timeoutMs, options) => {
+      calls.push(Boolean(options?.freshSocket));
+      if (calls.length === 1) {
+        const err = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET', reusedSocket: true });
+        throw err;
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(calls, [false, true]);
+
+  let nonReusedCalls = 0;
+  await assert.rejects(
+    () => fetchPinnedPublicUrl('https://api.example.com/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'demo' }),
+      lookupFn: fakeLookup(PUBLIC_RECORDS),
+      requestFn: async () => {
+        nonReusedCalls += 1;
+        throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+      },
+    }),
+    /socket hang up/,
+  );
+  assert.equal(nonReusedCalls, 1);
+});
