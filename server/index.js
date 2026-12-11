@@ -115,6 +115,7 @@ import {
   sanitizeIndexNowKey,
 } from './seoFiles.js';
 import { patchClientIndexHtml, readClientIndexHtml } from './seoIndexHtml.js';
+import { getChangelogReleases } from './changelogService.js';
 import express from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
@@ -6311,6 +6312,12 @@ app.get('/llms.txt', (req, res) => {
   }));
 });
 
+app.get('/api/changelog', (_req, res) => {
+  const releases = getChangelogReleases();
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.json({ releases });
+});
+
 function redirectPermanentWithQuery(req, res, targetPath) {
   const queryIndex = req.originalUrl.indexOf('?');
   const search = queryIndex >= 0 ? req.originalUrl.slice(queryIndex) : '';
@@ -6336,6 +6343,7 @@ function sendSpaIndexHtml(req, res, next, opts = {}) {
     appVersion: release.appVersion,
     builtAt: release.builtAt,
     releaseNotes: release.releaseNotes,
+    ...(pathname === '/changelog' ? { changelogReleases: getChangelogReleases() } : {}),
   });
   if (!html) return next();
   if (noindex) {

@@ -940,18 +940,21 @@ function buildRouteSpecificSsrBody(origin, seo, routeSeo, opts = {}) {
   }
 
   if (routeSeo.pageType === 'changelog') {
-    const latestNotes = Array.isArray(opts.releaseNotes) ? opts.releaseNotes.filter(Boolean) : [];
-    const latestBlock = latestNotes.length > 0
-      ? `<section><h2>最新上线版本${opts.appVersion ? `（${escapeHtmlText(opts.appVersion)}）` : ''}</h2><ul>${latestNotes.map((n) => `<li>${escapeHtmlText(n)}</li>`).join('')}</ul></section>`
-      : '';
-    const historyBlocks = CHANGELOG_HIGHLIGHTS.map(
-      (entry) => `<article><h3>${escapeHtmlText(entry.version)} · ${escapeHtmlText(entry.title)}（${escapeHtmlText(entry.date)}）</h3><ul>${entry.items.map((item) => `<li>${escapeHtmlText(item)}</li>`).join('')}</ul></article>`,
+    const releases = Array.isArray(opts.changelogReleases) && opts.changelogReleases.length > 0
+      ? opts.changelogReleases
+      : CHANGELOG_HIGHLIGHTS.map((entry) => ({
+          version: entry.version,
+          date: entry.date,
+          url: GITHUB_RELEASES_URL,
+          items: entry.items,
+        }));
+    const historyBlocks = releases.slice(0, 15).map(
+      (entry) => `<article><h3>${escapeHtmlText(entry.version)}${entry.date ? `（${escapeHtmlText(entry.date)}）` : ''}</h3><ul>${(entry.items || []).map((item) => `<li>${escapeHtmlText(item)}</li>`).join('')}</ul></article>`,
     ).join('');
     return [
       `<h1>${escapeHtmlText(routeSeo.h1)}</h1>`,
       `<p>${escapeHtmlText(routeSeo.intro)}</p>`,
-      latestBlock,
-      `<section><h2>近期版本里程碑</h2>${historyBlocks}</section>`,
+      `<section><h2>版本更新记录</h2>${historyBlocks}</section>`,
       navHtml,
     ].filter(Boolean).join('\n        ');
   }
@@ -1126,6 +1129,16 @@ export function applySeoToHtml(html, opts = {}) {
     ...(opts.appVersion ? { appVersion: String(opts.appVersion).trim() } : {}),
     ...(opts.builtAt ? { builtAt: String(opts.builtAt).trim() } : {}),
     ...(Array.isArray(opts.releaseNotes) ? { releaseNotes: opts.releaseNotes.slice(0, 12).map(String) } : {}),
+    ...(routeSeo.pageType === 'changelog' && Array.isArray(opts.changelogReleases) && opts.changelogReleases.length > 0
+      ? {
+          changelogReleases: opts.changelogReleases.slice(0, 30).map((entry) => ({
+            version: String(entry.version || ''),
+            date: String(entry.date || ''),
+            url: String(entry.url || ''),
+            items: Array.isArray(entry.items) ? entry.items.slice(0, 6).map(String) : [],
+          })),
+        }
+      : {}),
   };
   const ssrStateTag = `<script type="application/json" id="openmusic-ssr-state">${safeJsonForScript(ssrStatePayload)}</script>`;
   out = out.replace(SSR_STATE_SCRIPT_RE, '');

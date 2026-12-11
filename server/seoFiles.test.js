@@ -16,6 +16,7 @@ import {
   sanitizeIndexNowKey,
   sanitizeVerificationCode,
 } from './seoFiles.js';
+import { getSnapshotChangelogReleases, parseGithubReleaseBody } from './changelogService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TEMPLATE_HTML = fs.readFileSync(path.join(__dirname, '..', 'client', 'index.html'), 'utf8');
@@ -134,17 +135,23 @@ test('preservePlaceholderWhenEmpty 在构建期保留 __SITE_ORIGIN__ 与 SSR �
   assert.equal(softwareApps.length, 2);
   assert.equal(downloadLd['@graph'].find((n) => n['@type'] === 'FAQPage').mainEntity.length, 4);
 
-  // 路由分流：/changelog 输出 CollectionPage + 版本记录
+  // 路由分流：/changelog 输出 CollectionPage + 真实 GitHub 版本记录
   const changelogHtml = applySeoToHtml(rendered, {
     seo,
     siteOrigin: 'https://music.qqovo.cn',
     pathname: '/changelog',
     appVersion: 'v3.7.60',
     builtAt: '2026-12-11T12:00:00.000Z',
-    releaseNotes: ['新功能｜新增更新日志页'],
+    changelogReleases: [
+      { version: 'v3.7.60', date: '2026-12-11', url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.60', items: ['新增更新日志页'] },
+    ],
   });
   assert.match(changelogHtml, /<link rel="canonical" href="https:\/\/music\.qqovo\.cn\/changelog" \/>/);
   assert.match(changelogHtml, /OpenMusic 更新日志与版本动态/);
+  assert.match(changelogHtml, /v3\.7\.60/);
+  const changelogSsr = JSON.parse(changelogHtml.match(/<script type="application\/json" id="openmusic-ssr-state">([\s\S]*?)<\/script>/)[1]);
+  assert.equal(changelogSsr.changelogReleases.length, 1);
+  assert.equal(changelogSsr.changelogReleases[0].version, 'v3.7.60');
   const changelogLd = JSON.parse(changelogHtml.match(/<script type="application\/ld\+json" id="openmusic-json-ld">([\s\S]*?)<\/script>/)[1]);
   assert.ok(changelogLd['@graph'].some((n) => n['@type'] === 'CollectionPage'));
 
@@ -245,4 +252,14 @@ test('站长验证码、IndexNow Key 与百度推送 Token 严格消毒防止注
     siteOrigin: 'https://music.qqovo.cn',
   });
   assert.doesNotMatch(xssHtml, /<script>alert\(1\)<\/script>/);
+});
+
+test('GitHub Release 更新日志解析与内置历史快照完整有效', () => {
+  const parsed = parseGithubReleaseBody('### 新功能\n- **新增** `时间轴`\n- 修复问题\n\n**Full Changelog**: https://github.com/a/b');
+  assert.deepEqual(parsed, ['新增 时间轴', '修复问题']);
+  assert.deepEqual(parseGithubReleaseBody('**Full Changelog**: https://github.com/a/b'), []);
+
+  const snapshot = getSnapshotChangelogReleases();
+  assert.ok(snapshot.length >= 20);
+  assert.ok(snapshot.every((entry) => entry.version && entry.url && entry.items.length > 0));
 });

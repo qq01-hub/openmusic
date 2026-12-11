@@ -69,6 +69,9 @@ function seoCacheKey(seo, siteOrigin, pathname, noindex, extra = {}) {
     extra.appVersion || '',
     extra.builtAt || '',
     Array.isArray(extra.releaseNotes) ? extra.releaseNotes.join('|') : '',
+    Array.isArray(extra.changelogReleases)
+      ? `${extra.changelogReleases.length}:${extra.changelogReleases[0]?.version || ''}`
+      : '',
     seo.siteName,
     seo.title,
     seo.description,
@@ -169,6 +172,7 @@ export function readClientIndexHtml(clientDist, opts = {}) {
     appVersion: opts.appVersion,
     builtAt: opts.builtAt,
     releaseNotes: opts.releaseNotes,
+    changelogReleases: opts.changelogReleases,
   };
   const variantKey = seoCacheKey(seo, siteOrigin, pathname, noindex, extra);
   const cachedVariant = entry.rendered.get(variantKey);

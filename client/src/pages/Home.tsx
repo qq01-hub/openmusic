@@ -2,7 +2,7 @@ import RoomCardBadges from '../components/RoomCardBadges';
 import { Suspense, lazy, useState, useEffect, useCallback, useMemo, memo, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  Users, ArrowRight, Lock, ListMusic, Check,
+  Users, ArrowRight, Lock, ListMusic, Check, ChevronDown,
   Loader2, RefreshCw, Plus, X, Disc3, Sparkles, Github, History, HeartHandshake, Heart,
   Play, Activity, Search, ShieldCheck, Download, Shuffle
 } from 'lucide-react';
@@ -1438,54 +1438,70 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
             </div>
           )}
 
-          {/* 站点简介、常见问题与站内导航（位于大厅最下方，首屏与房间列表视觉不受干扰） */}
-          <footer className="mt-16 border-t border-white/10 pt-10 pb-6 text-sm text-white/60">
-            <div className="grid gap-8 lg:grid-cols-12">
-              <div className="space-y-3 lg:col-span-6">
-                <h2 className="text-base font-semibold text-white/90">{siteSeo.aboutTitle}</h2>
-                <p className="text-xs leading-relaxed text-white/55 sm:text-sm">
-                  {siteSeo.aboutText}
-                </p>
-                <ul className="flex flex-wrap gap-2 pt-1">
-                  {siteSeo.featureList.map((feature) => (
-                    <li
-                      key={feature}
-                      className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-[11px] text-white/65"
-                    >
-                      {feature}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <div className="space-y-2 lg:col-span-6">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-base font-semibold text-white/90">常见问题</h2>
-                  <Link to="/guide" className="text-xs text-white/55 transition-colors hover:text-white">
-                    查看全部常见问题 →
-                  </Link>
+          {/* 极简页脚与按需展开的站点说明/FAQ（默认单行轻巧收口，保留原生 details 语义供搜索引擎完整索引） */}
+          <footer className="mt-12 border-t border-white/[0.07] pt-5 pb-4 text-xs text-white/40">
+            <div className="relative">
+              <details className="group">
+                <summary className="inline-flex list-none items-center gap-2 text-white/45 [&::-webkit-details-marker]:hidden">
+                  <span onClick={(e) => e.preventDefault()} className="cursor-default">
+                    {siteSeo.siteName} · 免费在线多人同步听歌
+                  </span>
+                  <span aria-hidden="true" className="text-white/20">·</span>
+                  <span className="inline-flex cursor-pointer items-center gap-1 text-white/55 transition-colors hover:text-white">
+                    <span>关于</span>
+                    <ChevronDown className="h-3.5 w-3.5 transition-transform duration-200 group-open:rotate-180" />
+                  </span>
+                </summary>
+
+                <div className="mt-4 grid gap-6 rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 sm:p-5 lg:grid-cols-12">
+                  <div className="space-y-2.5 lg:col-span-6">
+                    <h2 className="text-sm font-semibold text-white/85">{siteSeo.aboutTitle}</h2>
+                    <p className="text-xs leading-relaxed text-white/55">
+                      {siteSeo.aboutText}
+                    </p>
+                    <ul className="space-y-1 pt-0.5 text-[11px] text-white/50">
+                      {siteSeo.featureList.map((feature) => (
+                        <li key={feature} className="flex items-start gap-2">
+                          <span aria-hidden="true" className="mt-1.5 h-1 w-1 flex-shrink-0 rounded-full bg-white/30" />
+                          <span>{feature}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="space-y-2 lg:col-span-6">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-sm font-semibold text-white/85">常见问题</h2>
+                      <Link to="/guide" className="text-[11px] text-white/50 transition-colors hover:text-white">
+                        查看全部常见问题 →
+                      </Link>
+                    </div>
+                    <div className="divide-y divide-white/[0.07] rounded-xl border border-white/[0.07] bg-white/[0.015]">
+                      {siteSeo.homeFaqs.map((faq) => (
+                        <details key={faq.q} className="group/faq px-3.5 py-2">
+                          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-white/75 transition-colors hover:text-white [&::-webkit-details-marker]:hidden">
+                            <span>{faq.q}</span>
+                            <ChevronDown className="h-3 w-3 flex-shrink-0 text-white/35 transition-transform duration-200 group-open/faq:rotate-180" />
+                          </summary>
+                          <p className="mt-1.5 text-xs leading-relaxed text-white/50">
+                            {faq.a}
+                          </p>
+                        </details>
+                      ))}
+                    </div>
+                  </div>
                 </div>
-                <div className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-white/[0.02]">
-                  {siteSeo.homeFaqs.map((faq) => (
-                    <details key={faq.q} className="group px-4 py-2.5">
-                      <summary className="cursor-pointer list-none text-xs font-medium text-white/80 transition-colors hover:text-white sm:text-sm">
-                        {faq.q}
-                      </summary>
-                      <p className="mt-2 text-xs leading-relaxed text-white/55">
-                        {faq.a}
-                      </p>
-                    </details>
-                  ))}
-                </div>
-              </div>
-            </div>
-            <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-5 text-xs text-white/45">
-              <span>{siteSeo.siteName} · 免费在线多人同步听歌平台</span>
-              <nav aria-label="站点导航" className="flex flex-wrap items-center gap-4">
-                <Link to="/guide" className="transition-colors hover:text-white">使用指南与 FAQ</Link>
+              </details>
+
+              <nav
+                aria-label="站点导航"
+                className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-white/45 lg:mt-0 lg:absolute lg:top-0 lg:right-0"
+              >
+                <Link to="/guide" className="transition-colors hover:text-white">使用指南</Link>
                 <Link to="/download" className="transition-colors hover:text-white">客户端下载</Link>
                 <Link to="/changelog" className="transition-colors hover:text-white">更新日志</Link>
                 <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer" className="transition-colors hover:text-white">
-                  GitHub 开源
+                  GitHub
                 </a>
                 {siteSeo.alternateOrigin && (
                   <a

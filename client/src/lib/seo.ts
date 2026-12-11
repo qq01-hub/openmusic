@@ -220,17 +220,25 @@ export type SiteSeoConfig = {
   faqs: { q: string; a: string }[];
 };
 
+export type ChangelogReleaseEntry = {
+  version: string;
+  date: string;
+  url: string;
+  items: string[];
+};
+
 export type SsrReleaseMeta = {
   appVersion: string;
   builtAt: string;
   releaseNotes: string[];
+  changelogReleases: ChangelogReleaseEntry[];
 };
 
 let remoteSeo: SiteSeoConfig | null = null;
 let remoteSeoPromise: Promise<SiteSeoConfig | null> | null = null;
 let ssrHydrated = false;
 let ssrSetupRequired: boolean | null = null;
-let ssrReleaseMeta: SsrReleaseMeta = { appVersion: '', builtAt: '', releaseNotes: [] };
+let ssrReleaseMeta: SsrReleaseMeta = { appVersion: '', builtAt: '', releaseNotes: [], changelogReleases: [] };
 
 function normalizeLocaleRole(raw: unknown): SeoLocaleRole {
   const value = String(raw || '').trim().toLowerCase();
@@ -324,6 +332,7 @@ export function hydrateSeoFromSsrState(): boolean {
       appVersion?: string;
       builtAt?: string;
       releaseNotes?: string[];
+      changelogReleases?: ChangelogReleaseEntry[];
     };
     if (parsed?.seo && typeof parsed.seo === 'object') {
       remoteSeo = normalizeRemoteSeoPayload(parsed.seo);
@@ -337,6 +346,18 @@ export function hydrateSeoFromSsrState(): boolean {
       builtAt: String(parsed?.builtAt || '').trim(),
       releaseNotes: Array.isArray(parsed?.releaseNotes)
         ? parsed.releaseNotes.map((item) => String(item || '').trim()).filter(Boolean)
+        : [],
+      changelogReleases: Array.isArray(parsed?.changelogReleases)
+        ? parsed.changelogReleases
+          .filter((entry) => entry && typeof entry.version === 'string' && entry.version.trim())
+          .map((entry) => ({
+            version: String(entry.version).trim(),
+            date: String(entry.date || '').slice(0, 10),
+            url: String(entry.url || '').trim(),
+            items: Array.isArray(entry.items)
+              ? entry.items.map((x) => String(x || '').trim()).filter(Boolean)
+              : [],
+          }))
         : [],
     };
     return Boolean(remoteSeo);
