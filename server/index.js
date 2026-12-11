@@ -105,6 +105,9 @@ import { createWechatAccountLogin, WechatAccountLoginError, WECHAT_ACCOUNT_LOGIN
 import { getAdminEntryPath } from './adminConfig.js';
 import { isSetupRequired, mountSetupApi } from './setupApi.js';
 import {
+  buildHttpLinkHeader,
+  buildLlmsTxt,
+  buildPublicSiteSeo,
   buildRobotsTxt,
   buildSitemapXml,
   isIndexableSeoPath,
@@ -6240,6 +6243,39 @@ mountWechatFileHelperProxy(app, fetchWithTimeout, {
   secureCookies: IS_PRODUCTION,
 });
 
+const SEO_RELEASE_STAT_TTL_MS = 5_000;
+let seoReleaseCache = { checkedAt: 0, mtimeMs: -1, value: { appVersion: '', builtAt: '', lastmod: '', releaseNotes: [] } };
+
+function readSeoReleaseContext() {
+  const now = Date.now();
+  if (now - seoReleaseCache.checkedAt < SEO_RELEASE_STAT_TTL_MS) {
+    return seoReleaseCache.value;
+  }
+  const versionPath = path.join(clientDist, 'version.json');
+  try {
+    const stat = fs.statSync(versionPath);
+    if (seoReleaseCache.mtimeMs === stat.mtimeMs) {
+      seoReleaseCache.checkedAt = now;
+      return seoReleaseCache.value;
+    }
+    const raw = JSON.parse(fs.readFileSync(versionPath, 'utf8'));
+    const builtAt = String(raw?.builtAt || '').trim();
+    const lastmodMatch = builtAt.match(/^(\d{4}-\d{2}-\d{2})/);
+    const lastmod = lastmodMatch ? lastmodMatch[1] : new Date(stat.mtimeMs).toISOString().slice(0, 10);
+    const value = {
+      appVersion: String(raw?.version || raw?.buildId || '').trim().slice(0, 48),
+      builtAt,
+      lastmod,
+      releaseNotes: Array.isArray(raw?.notes) ? raw.notes.map((n) => String(n || '').trim()).filter(Boolean).slice(0, 12) : [],
+    };
+    seoReleaseCache = { checkedAt: now, mtimeMs: stat.mtimeMs, value };
+    return value;
+  } catch {
+    seoReleaseCache.checkedAt = now;
+    return seoReleaseCache.value;
+  }
+}
+
 app.get('/robots.txt', (req, res) => {
   const runtime = getRuntimeConfig();
   const origin = resolveSiteOrigin(req, ALLOWED_ORIGINS, {
@@ -6254,33 +6290,66 @@ app.get('/sitemap.xml', (req, res) => {
   const origin = resolveSiteOrigin(req, ALLOWED_ORIGINS, {
     canonicalEnv: runtime.seoCanonicalUrl || SITE_CANONICAL_URL,
   });
+  const release = readSeoReleaseContext();
   res.setHeader('Cache-Control', 'public, max-age=3600');
   res.type('application/xml; charset=utf-8').send(buildSitemapXml(origin, {
     alternateOrigin: runtime.seoAlternateOrigin,
     localeRole: runtime.seoLocaleRole,
+    lastmod: release.lastmod,
   }));
 });
+
+app.get('/llms.txt', (req, res) => {
+  const runtime = getRuntimeConfig();
+  const origin = resolveSiteOrigin(req, ALLOWED_ORIGINS, {
+    canonicalEnv: runtime.seoCanonicalUrl || SITE_CANONICAL_URL,
+  });
+  const release = readSeoReleaseContext();
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.type('text/plain; charset=utf-8').send(buildLlmsTxt(origin, buildPublicSiteSeo(runtime), {
+    appVersion: release.appVersion,
+  }));
+});
+
+function redirectPermanentWithQuery(req, res, targetPath) {
+  const queryIndex = req.originalUrl.indexOf('?');
+  const search = queryIndex >= 0 ? req.originalUrl.slice(queryIndex) : '';
+  return res.redirect(301, `${targetPath}${search}`);
+}
 
 function sendSpaIndexHtml(req, res, next, opts = {}) {
   const runtime = getRuntimeConfig();
   const origin = resolveSiteOrigin(req, ALLOWED_ORIGINS, {
     canonicalEnv: runtime.seoCanonicalUrl || SITE_CANONICAL_URL,
   });
+  const pathname = opts.pathname || req.path || '/';
+  const noindex = Boolean(opts.noindex);
+  const release = readSeoReleaseContext();
+  const setupRequired = isSetupRequired();
   const html = readClientIndexHtml(clientDist, {
     runtime,
     baiduVerification: runtime.seoBaiduVerification,
     siteOrigin: origin,
-    pathname: opts.pathname || req.path || '/',
-    noindex: Boolean(opts.noindex),
+    pathname,
+    noindex,
+    setupRequired,
+    appVersion: release.appVersion,
+    builtAt: release.builtAt,
+    releaseNotes: release.releaseNotes,
   });
   if (!html) return next();
-  if (opts.noindex) {
+  if (noindex) {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  } else {
+    const linkHeader = buildHttpLinkHeader(origin, buildPublicSiteSeo(runtime), pathname, false);
+    if (linkHeader) {
+      res.setHeader('Link', linkHeader);
+    }
   }
   if (opts.status) {
     res.status(opts.status);
   }
-  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate, no-transform');
   res.type('html').send(html);
 }
 
@@ -6292,10 +6361,15 @@ function isRoomOrTvPage(pathname) {
 try {
   const bootRuntime = getRuntimeConfig();
   const bootOrigin = bootRuntime.seoCanonicalUrl || SITE_CANONICAL_URL || '';
+  const bootRelease = readSeoReleaseContext();
   const patched = patchClientIndexHtml(clientDist, {
     runtime: bootRuntime,
     baiduVerification: bootRuntime.seoBaiduVerification,
     siteOrigin: bootOrigin,
+    setupRequired: isSetupRequired(),
+    appVersion: bootRelease.appVersion,
+    builtAt: bootRelease.builtAt,
+    releaseNotes: bootRelease.releaseNotes,
   });
   if (patched.ok && !patched.unchanged && bootRuntime.seoBaiduVerification) {
     console.log('[seo] baidu-site-verification written into client/dist/index.html');
@@ -6304,7 +6378,11 @@ try {
   console.warn('[seo] patch index.html skipped:', err?.message || err);
 }
 
-app.get(['/', '/index.html', '/guide', '/guide/', '/download', '/download/'], (req, res, next) => {
+/** 规范化 301 重定向：消除 /index.html 与尾部斜杠重复收录 */
+app.get('/index.html', (req, res) => redirectPermanentWithQuery(req, res, '/'));
+app.get(/^\/(guide|download|changelog)\/+$/, (req, res) => redirectPermanentWithQuery(req, res, `/${req.params[0]}`));
+
+app.get(['/', '/guide', '/download', '/changelog'], (req, res, next) => {
   sendSpaIndexHtml(req, res, next, { pathname: req.path });
 });
 

@@ -5,7 +5,7 @@ import App from './App';
 import './index.css';
 import { installOpenMusicDebug } from './lib/debugTools';
 import { installVisibilitySync } from './lib/visibilitySync';
-import { applyPageSeo, fetchSiteSeo, removeSeoBootstrap } from './lib/seo';
+import { hydrateSeoFromSsrState } from './lib/seo';
 import { ensureSessionBootstrap } from './lib/sessionBootstrap';
 import { refreshQualityCapabilities } from './api/music/quality';
 import { applyStoredRoomThemeColor } from './lib/roomThemeColor';
@@ -36,8 +36,7 @@ installOpenMusicDebug();
 installVisibilitySync();
 installGuideUsageTracking();
 void prefetchLoadingQuote();
-void fetchSiteSeo().then(() => applyPageSeo());
-applyPageSeo();
+hydrateSeoFromSsrState();
 void initialAccountSession.finally(() => {
   void ensureSessionBootstrap().then((clientId) => {
     if (!clientId) return;
@@ -57,5 +56,3 @@ createRoot(document.getElementById('root')!).render(
     </BrowserRouter>
   </StrictMode>,
 );
-
-removeSeoBootstrap();

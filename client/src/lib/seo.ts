@@ -5,12 +5,13 @@ import { isPureModeDisguiseActive } from './roomPureMode';
 
 export const SITE_NAME = 'OpenMusic';
 export const GITHUB_REPO_URL = 'https://github.com/qq01-hub/openmusic';
+export const GITHUB_RELEASES_URL = 'https://github.com/qq01-hub/openmusic/releases';
 
 export const DEFAULT_TITLE = '一起听歌 - 和喜欢的人 听同一首歌 | OpenMusic';
 export const DEFAULT_DESCRIPTION =
   'OpenMusic 是一款免费的在线一起听歌平台，支持多人实时同步播放、共同点歌与边听边聊。无论情侣异地、室友宿舍还是远方好友，只需创建房间并分享链接，就能同步听同一首歌。支持全网曲库搜索与歌词实时滚动，打开浏览器即可使用，无需下载安装客户端。';
 export const DEFAULT_KEYWORDS =
-  '一起听歌,多人听歌,和朋友一起听歌,在线一起听歌,情侣一起听歌,异地一起听歌,同步听歌,点歌房,OpenMusic';
+  '一起听歌,在线一起听歌,多人听歌,和朋友一起听歌,异地情侣一起听歌,同步听歌网站,多人点歌房,桌面悬浮歌词,OpenMusic';
 
 export const DEFAULT_HERO_HEADLINE = '和喜欢的人';
 export const DEFAULT_HERO_SUBLINE = '听同一首歌';
@@ -25,7 +26,53 @@ const FEATURE_LIST = [
   '免费打开浏览器即用，同时提供 Windows 桌面端与 Android 客户端',
 ];
 
-export const SEO_FAQS: { q: string; a: string }[] = [
+export const GUIDE_STEPS: { step: string; title: string; desc: string }[] = [
+  {
+    step: '01',
+    title: '创建或加入一起听歌房间',
+    desc: '在首页输入昵称后点击「创建房间」，可自定义房间名称与可选访问密码；或输入 6 位房间号、直接点击好友分享的链接加入。',
+  },
+  {
+    step: '02',
+    title: '多平台曲库搜索与共同点歌',
+    desc: '进入房间后在顶部搜索栏查找歌曲、歌手或导入歌单，也可在左侧热歌榜与「本房精选」一键点歌，播放队列实时同步给全房成员。',
+  },
+  {
+    step: '03',
+    title: '毫秒级同步播放与实时互动',
+    desc: '播放进度、切歌、暂停、拖拽与双语歌词偏移全房自动校准；右侧聊天室支持文字、表情包、图片与 @ 提醒，点赞和同频收藏触发实时动效。',
+  },
+];
+
+export const PLAY_MODES_GUIDE: { mode: string; scene: string; behavior: string }[] = [
+  {
+    mode: '顺序播放',
+    scene: '适合双人听歌、按序听专辑或精心排好歌单顺序的房间。',
+    behavior: '严格按队列先后顺序播放，新点歌曲排在队尾，房主与管理员支持拖拽调序和置顶。',
+  },
+  {
+    mode: '用户轮播',
+    scene: '适合宿舍、群聊、多人聚会点歌房，防止单人刷屏霸榜。',
+    behavior: '按点歌成员轮流穿插出歌，确保房间里每位成员点的歌都能公平轮到。',
+  },
+  {
+    mode: '收藏随机',
+    scene: '适合长期挂房或不知道点什么歌时的轻松漫游。',
+    behavior: '队列播完后自动从成员收藏曲库中随机补歌，避免房间冷场断播。',
+  },
+  {
+    mode: '全房合拍',
+    scene: '适合情侣或好友寻找共同品味与惊喜歌单。',
+    behavior: '自动融合当前在线成员的收藏曲库，优先挑选多人都收藏或风格接近的歌曲播放。',
+  },
+  {
+    mode: '歌手随机',
+    scene: '适合某位歌手的专场歌单或循环重温。',
+    behavior: '按指定歌手与平台自动筛选曲目连续播放，默认过滤伴奏、纯音乐与无关合唱版本。',
+  },
+];
+
+export const HOME_SEO_FAQS: { q: string; a: string }[] = [
   {
     q: '怎么和朋友在线一起听歌？',
     a: '打开 OpenMusic 点击「创建房间」，把 6 位房间号或链接发给朋友。对方在浏览器打开即可实时同步播放进度，一起搜索点歌、看滚动歌词和聊天。',
@@ -44,7 +91,107 @@ export const SEO_FAQS: { q: string; a: string }[] = [
   },
 ];
 
+export const SEO_FAQS: { q: string; a: string }[] = [
+  ...HOME_SEO_FAQS,
+  {
+    q: '支持实时双语歌词和桌面悬浮歌词吗？',
+    a: '支持。网页端与移动端内置实时滚动歌词和外语歌双语对照翻译，可手动微调歌词偏移；安装 Windows 桌面客户端后还可开启系统级桌面悬浮歌词与全局快捷收藏（Alt+Shift+L）。',
+  },
+  {
+    q: 'OpenMusic 收费吗？需要注册账号才能用吗？',
+    a: 'OpenMusic 完全免费且代码开源（GitHub 公开仓库）。访客只需输入昵称即可直接建房或进房听歌；注册或第三方登录后可云端同步收藏歌单并管理自己创建的房间。',
+  },
+  {
+    q: '国内高速站和海外国际站有什么区别？',
+    a: '国内高速站（music.qqovo.cn）面向中国大陆网络直连优化，延迟更低；海外国际站（qqovo.top）面向港澳台、新加坡及海外华人访问优化。两端功能一致，可根据所在地区就近选用。',
+  },
+  {
+    q: '手机息屏或切换后台时怎么保持不断播？',
+    a: 'Android 用户建议安装官方 Android 客户端，内置原生媒体通知栏与后台音频服务，支持锁屏切歌与耳机线控；iPhone / iPad 用户建议直接使用 Safari 原生标签页打开网页版，可获得最稳定的锁屏音频焦点控制。',
+  },
+];
+
+export const DOWNLOAD_FAQS: { q: string; a: string }[] = [
+  {
+    q: '网页版、Windows 桌面端和 Android 客户端可以进入同一个房间吗？',
+    a: '完全可以。所有端共用同一套实时同步协议，电脑浏览器、Windows 客户端、Android App 与 iPhone Safari 可以随时进入同一个 6 位房间号实时同步听歌。',
+  },
+  {
+    q: 'Windows 安装包提示 SmartScreen 未知发布者怎么办？',
+    a: 'OpenMusic 为开源免费软件，安装包由 GitHub Actions 自动构建发布。如 Windows Defender SmartScreen 弹出提示，点击「更多信息 → 仍要运行」即可，也可前往 GitHub Releases 核对构建记录。',
+  },
+  {
+    q: 'Android 安装 APK 后如何在锁屏界面切歌？',
+    a: '安装并打开 Android 客户端进入房间播放歌曲后，系统通知栏与锁屏界面会自动显示当前歌曲封面、标题及播放/切歌控制，并支持蓝牙耳机按键控制。',
+  },
+  {
+    q: 'Mac 或 iOS 有独立客户端吗？',
+    a: 'Mac 和 iOS 设备无需安装客户端，直接通过 Safari 或 Chrome 打开网页版即可享受完整同步听歌体验，并支持通过浏览器「添加到主屏幕」像 App 一样一键启动。',
+  },
+];
+
+export const PLATFORM_COMPARISON: { platform: string; install: string; sync: string; highlight: string }[] = [
+  {
+    platform: '网页版（Chrome / Edge / Safari）',
+    install: '免安装，打开即用',
+    sync: '毫秒级全房同步',
+    highlight: '支持 PWA 添加到主屏幕、分享链接即刻进房、全平台通用',
+  },
+  {
+    platform: 'Windows 桌面客户端',
+    install: '约 10MB 轻量安装包',
+    sync: '毫秒级全房同步',
+    highlight: '系统级桌面悬浮歌词、全局快捷收藏（Alt+Shift+L）、房间互动轻闪与本机音频缓存',
+  },
+  {
+    platform: 'Android 客户端（APK）',
+    install: '官方直装 APK',
+    sync: '毫秒级全房同步',
+    highlight: '原生媒体通知栏、息屏后台持续同步播放、锁屏切歌与耳机线控',
+  },
+  {
+    platform: 'iOS / macOS（Safari 网页版）',
+    install: '免安装，支持添加到主屏幕',
+    sync: '毫秒级全房同步',
+    highlight: '原生锁屏媒体卡片控制、流畅滚动双语歌词与深色液态玻璃观感',
+  },
+];
+
+export const CHANGELOG_HIGHLIGHTS: { version: string; date: string; title: string; items: string[] }[] = [
+  {
+    version: 'v3.7.x',
+    date: '2026-12',
+    title: '多端指南、歌词翻译容错与同步听歌体验升级',
+    items: [
+      '新增公开「使用指南与常见问题」「客户端下载与多端同步说明」与「更新日志」页面，便于新用户快速上手',
+      '优化歌词翻译过滤规则与多平台音源超时降级策略，外语歌与热门曲目播放更稳定',
+      '完善双语歌词显示、桌面端液态玻璃工具栏与播放队列交互细节',
+    ],
+  },
+  {
+    version: 'v3.6.x',
+    date: '2026-11',
+    title: '全房合拍、歌手随机与房内互动动效',
+    items: [
+      '推出「全房合拍」播放模式，自动融合在线成员收藏歌单并优先播放同频曲目',
+      '新增「歌手随机」选歌模式，默认过滤伴奏与无关合唱，支持按音源精准点歌',
+      '支持房间点赞与同频收藏实时动效、Windows 桌面悬浮歌词与全局快捷收藏（Alt+Shift+L）',
+    ],
+  },
+  {
+    version: 'v3.5.x',
+    date: '2026-10',
+    title: '毫秒级时钟校准、Android 原生媒体栏与歌单导入',
+    items: [
+      '重构多人房间播放同步与网络抖动平滑校准机制，降低异地跨网延迟感知',
+      '发布 Android 客户端原生媒体通知栏与后台音频服务，支持锁屏切歌与耳机线控',
+      '支持多平台曲库搜索、歌单批量导入、热歌榜一键点歌及私密房间访问密码保护',
+    ],
+  },
+];
+
 export type SeoLocaleRole = 'default' | 'china' | 'global';
+export type SeoPageType = 'home' | 'guide' | 'download' | 'changelog';
 
 export type SiteSeoConfig = {
   siteName: string;
@@ -69,11 +216,21 @@ export type SiteSeoConfig = {
   aboutText: string;
   homeSnowThemeEnabled: boolean;
   featureList: string[];
+  homeFaqs: { q: string; a: string }[];
   faqs: { q: string; a: string }[];
+};
+
+export type SsrReleaseMeta = {
+  appVersion: string;
+  builtAt: string;
+  releaseNotes: string[];
 };
 
 let remoteSeo: SiteSeoConfig | null = null;
 let remoteSeoPromise: Promise<SiteSeoConfig | null> | null = null;
+let ssrHydrated = false;
+let ssrSetupRequired: boolean | null = null;
+let ssrReleaseMeta: SsrReleaseMeta = { appVersion: '', builtAt: '', releaseNotes: [] };
 
 function normalizeLocaleRole(raw: unknown): SeoLocaleRole {
   const value = String(raw || '').trim().toLowerCase();
@@ -104,15 +261,107 @@ function builtinSeo(): SiteSeoConfig {
     aboutText: DEFAULT_ABOUT_TEXT,
     homeSnowThemeEnabled: false,
     featureList: FEATURE_LIST,
+    homeFaqs: HOME_SEO_FAQS,
     faqs: SEO_FAQS,
   };
 }
 
+function normalizeRemoteSeoPayload(data: Partial<SiteSeoConfig>): SiteSeoConfig {
+  const parseFaqs = (raw: unknown, fallback: { q: string; a: string }[]) => (
+    Array.isArray(raw) && raw.length
+      ? raw.map((item) => ({
+        q: String((item as { q?: string }).q || '').trim(),
+        a: String((item as { a?: string }).a || '').trim(),
+      })).filter((item) => item.q && item.a)
+      : fallback
+  );
+
+  return {
+    ...builtinSeo(),
+    siteName: String(data.siteName || '').trim() || SITE_NAME,
+    title: String(data.title || '').trim() || DEFAULT_TITLE,
+    description: String(data.description || '').trim() || DEFAULT_DESCRIPTION,
+    keywords: String(data.keywords || '').trim() || DEFAULT_KEYWORDS,
+    canonicalUrl: String(data.canonicalUrl || '').trim().replace(/\/$/, ''),
+    alternateOrigin: String(data.alternateOrigin || '').trim().replace(/\/$/, ''),
+    localeRole: normalizeLocaleRole(data.localeRole),
+    baiduVerification: String(data.baiduVerification || '').trim(),
+    googleVerification: String(data.googleVerification || '').trim(),
+    bingVerification: String(data.bingVerification || '').trim(),
+    so360Verification: String(data.so360Verification || '').trim(),
+    sogouVerification: String(data.sogouVerification || '').trim(),
+    shenmaVerification: String(data.shenmaVerification || '').trim(),
+    bytedanceVerification: String(data.bytedanceVerification || '').trim(),
+    yandexVerification: String(data.yandexVerification || '').trim(),
+    ogImage: String(data.ogImage || '').trim() || '/og-cover.jpg',
+    heroHeadline: String(data.heroHeadline || '').trim() || DEFAULT_HERO_HEADLINE,
+    heroSubline: String(data.heroSubline || '').trim() || DEFAULT_HERO_SUBLINE,
+    aboutTitle: String(data.aboutTitle || '').trim() || DEFAULT_ABOUT_TITLE,
+    aboutText: String(data.aboutText || '').trim() || DEFAULT_ABOUT_TEXT,
+    homeSnowThemeEnabled: data.homeSnowThemeEnabled === true,
+    featureList: Array.isArray(data.featureList) && data.featureList.length
+      ? data.featureList.map(String)
+      : FEATURE_LIST,
+    homeFaqs: parseFaqs(data.homeFaqs, HOME_SEO_FAQS),
+    faqs: parseFaqs(data.faqs, SEO_FAQS),
+  };
+}
+
+/**
+ * 首帧同步从服务端内联的 #openmusic-ssr-state 水合公开 SEO、setupRequired 与构建版本信息，
+ * 确保即使 robots.txt 拦截 /api/ 或网络慢，前端也绝不会覆盖服务端注入的标题/描述/hreflang/JSON-LD。
+ */
+export function hydrateSeoFromSsrState(): boolean {
+  if (ssrHydrated) return Boolean(remoteSeo);
+  ssrHydrated = true;
+  if (typeof document === 'undefined') return false;
+  const el = document.getElementById('openmusic-ssr-state');
+  if (!el?.textContent) return false;
+  try {
+    const parsed = JSON.parse(el.textContent) as {
+      seo?: Partial<SiteSeoConfig>;
+      setupRequired?: boolean;
+      appVersion?: string;
+      builtAt?: string;
+      releaseNotes?: string[];
+    };
+    if (parsed?.seo && typeof parsed.seo === 'object') {
+      remoteSeo = normalizeRemoteSeoPayload(parsed.seo);
+      applySiteFeatures({ homeSnowThemeEnabled: remoteSeo.homeSnowThemeEnabled });
+    }
+    if (typeof parsed?.setupRequired === 'boolean') {
+      ssrSetupRequired = parsed.setupRequired;
+    }
+    ssrReleaseMeta = {
+      appVersion: String(parsed?.appVersion || '').trim(),
+      builtAt: String(parsed?.builtAt || '').trim(),
+      releaseNotes: Array.isArray(parsed?.releaseNotes)
+        ? parsed.releaseNotes.map((item) => String(item || '').trim()).filter(Boolean)
+        : [],
+    };
+    return Boolean(remoteSeo);
+  } catch {
+    return false;
+  }
+}
+
+export function getSsrSetupRequired(): boolean | null {
+  hydrateSeoFromSsrState();
+  return ssrSetupRequired;
+}
+
+export function getSsrReleaseMeta(): SsrReleaseMeta {
+  hydrateSeoFromSsrState();
+  return ssrReleaseMeta;
+}
+
 export function getActiveSeo(): SiteSeoConfig {
+  hydrateSeoFromSsrState();
   return remoteSeo || builtinSeo();
 }
 
 export async function fetchSiteSeo(force = false): Promise<SiteSeoConfig> {
+  hydrateSeoFromSsrState();
   if (!force && remoteSeo) return remoteSeo;
   if (!force && remoteSeoPromise) {
     const cached = await remoteSeoPromise;
@@ -124,39 +373,7 @@ export async function fetchSiteSeo(force = false): Promise<SiteSeoConfig> {
       const res = await fetchWithTimeout('/api/site-seo', { method: 'GET' }, 5000);
       if (!res.ok) return null;
       const data = await res.json() as Partial<SiteSeoConfig>;
-      const next: SiteSeoConfig = {
-        ...builtinSeo(),
-        siteName: String(data.siteName || '').trim() || SITE_NAME,
-        title: String(data.title || '').trim() || DEFAULT_TITLE,
-        description: String(data.description || '').trim() || DEFAULT_DESCRIPTION,
-        keywords: String(data.keywords || '').trim() || DEFAULT_KEYWORDS,
-        canonicalUrl: String(data.canonicalUrl || '').trim().replace(/\/$/, ''),
-        alternateOrigin: String(data.alternateOrigin || '').trim().replace(/\/$/, ''),
-        localeRole: normalizeLocaleRole(data.localeRole),
-        baiduVerification: String(data.baiduVerification || '').trim(),
-        googleVerification: String(data.googleVerification || '').trim(),
-        bingVerification: String(data.bingVerification || '').trim(),
-        so360Verification: String(data.so360Verification || '').trim(),
-        sogouVerification: String(data.sogouVerification || '').trim(),
-        shenmaVerification: String(data.shenmaVerification || '').trim(),
-        bytedanceVerification: String(data.bytedanceVerification || '').trim(),
-        yandexVerification: String(data.yandexVerification || '').trim(),
-        ogImage: String(data.ogImage || '').trim() || '/og-cover.jpg',
-        heroHeadline: String(data.heroHeadline || '').trim() || DEFAULT_HERO_HEADLINE,
-        heroSubline: String(data.heroSubline || '').trim() || DEFAULT_HERO_SUBLINE,
-        aboutTitle: String(data.aboutTitle || '').trim() || DEFAULT_ABOUT_TITLE,
-        aboutText: String(data.aboutText || '').trim() || DEFAULT_ABOUT_TEXT,
-        homeSnowThemeEnabled: data.homeSnowThemeEnabled === true,
-        featureList: Array.isArray(data.featureList) && data.featureList.length
-          ? data.featureList.map(String)
-          : FEATURE_LIST,
-        faqs: Array.isArray(data.faqs) && data.faqs.length
-          ? data.faqs.map((item) => ({
-            q: String((item as { q?: string }).q || '').trim(),
-            a: String((item as { a?: string }).a || '').trim(),
-          })).filter((item) => item.q && item.a)
-          : SEO_FAQS,
-      };
+      const next = normalizeRemoteSeoPayload(data);
       remoteSeo = next;
       applySiteFeatures({ homeSnowThemeEnabled: next.homeSnowThemeEnabled });
       return next;
@@ -172,13 +389,14 @@ export async function fetchSiteSeo(force = false): Promise<SiteSeoConfig> {
 }
 
 export interface PageSeoOptions {
+  pageType?: SeoPageType;
   title?: string;
   description?: string;
   keywords?: string;
   path?: string;
   image?: string;
   noindex?: boolean;
-  includeFaqSchema?: boolean;
+  faqs?: { q: string; a: string }[];
   breadcrumbs?: { name: string; path: string }[];
 }
 
@@ -221,12 +439,18 @@ function upsertLink(rel: string, href: string) {
   el.href = href;
 }
 
+function isIndexablePath(path: string) {
+  return path === '/' || path === '/guide' || path === '/download' || path === '/changelog';
+}
+
 function syncHreflangLinks(origin: string, path: string, seo: SiteSeoConfig, noindex: boolean) {
+  // 若尚未完成远端/SSR 配置水合，保留服务端已输出的 hreflang，禁止误删
+  if (!remoteSeo && !noindex) return;
   document.head.querySelectorAll('link[rel="alternate"][hreflang]').forEach((el) => el.remove());
   if (noindex || !origin || !seo.alternateOrigin || seo.alternateOrigin === origin || seo.localeRole === 'default') {
     return;
   }
-  if (path !== '/' && path !== '/guide' && path !== '/download') return;
+  if (!isIndexablePath(path)) return;
   const cnOrigin = seo.localeRole === 'china' ? origin : seo.alternateOrigin;
   const globalOrigin = seo.localeRole === 'global' ? origin : seo.alternateOrigin;
   const entries = [
@@ -255,12 +479,20 @@ function upsertJsonLd(
   origin: string,
   path: string,
   seo: SiteSeoConfig,
-  options: { includeFaqSchema: boolean; breadcrumbs: { name: string; path: string }[] },
+  options: {
+    pageType: SeoPageType;
+    title: string;
+    description: string;
+    faqs: { q: string; a: string }[];
+    breadcrumbs: { name: string; path: string }[];
+  },
 ) {
   const baseUrl = `${origin}/`;
   const pageUrl = `${origin}${path}`;
   const ogImageUrl = resolveOgImage(origin, seo.ogImage);
   const logoUrl = resolveOgImage(origin, '/favicon-512.png');
+  const inLanguage = seo.localeRole === 'global' ? ['zh-Hans', 'zh-HK', 'zh-TW', 'zh-SG'] : 'zh-CN';
+  const release = getSsrReleaseMeta();
 
   const graph: Record<string, unknown>[] = [
     {
@@ -269,7 +501,7 @@ function upsertJsonLd(
       name: seo.siteName,
       alternateName: ['一起听歌', 'OpenMusic 一起听歌', '在线多人同步听歌'],
       url: baseUrl,
-      inLanguage: 'zh-CN',
+      inLanguage,
       description: seo.description,
       publisher: { '@id': `${baseUrl}#organization` },
     },
@@ -278,8 +510,8 @@ function upsertJsonLd(
       '@id': `${baseUrl}#organization`,
       name: seo.siteName,
       url: baseUrl,
-      logo: { '@type': 'ImageObject', url: logoUrl },
-      sameAs: [GITHUB_REPO_URL],
+      logo: { '@type': 'ImageObject', url: logoUrl, width: 512, height: 512 },
+      sameAs: [GITHUB_REPO_URL, GITHUB_RELEASES_URL],
     },
     {
       '@type': 'WebApplication',
@@ -289,12 +521,18 @@ function upsertJsonLd(
       description: seo.description,
       url: baseUrl,
       image: ogImageUrl,
+      screenshot: ogImageUrl,
       applicationCategory: 'MusicApplication',
-      operatingSystem: 'Web, Windows, Android, iOS',
+      operatingSystem: 'Web, Windows, Android, iOS, macOS',
       browserRequirements: 'Requires HTML5 & WebSocket support',
+      isAccessibleForFree: true,
       offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
-      inLanguage: 'zh-CN',
+      inLanguage,
+      keywords: seo.keywords,
       featureList: seo.featureList,
+      softwareHelp: { '@type': 'CreativeWork', url: `${origin}/guide` },
+      downloadUrl: `${origin}/download`,
+      ...(release.appVersion ? { softwareVersion: release.appVersion } : {}),
       sameAs: [GITHUB_REPO_URL],
       publisher: { '@id': `${baseUrl}#organization` },
     },
@@ -310,11 +548,76 @@ function upsertJsonLd(
     },
   ];
 
-  if (options.includeFaqSchema && seo.faqs.length > 0) {
+  if (options.pageType === 'guide') {
+    graph.push({
+      '@type': 'HowTo',
+      '@id': `${pageUrl}#howto`,
+      name: `如何使用 ${seo.siteName} 和朋友在线一起听歌`,
+      description: options.description,
+      inLanguage,
+      totalTime: 'PT1M',
+      estimatedCost: { '@type': 'MonetaryAmount', currency: 'CNY', value: '0' },
+      step: GUIDE_STEPS.map((item, idx) => ({
+        '@type': 'HowToStep',
+        position: idx + 1,
+        name: item.title,
+        text: item.desc,
+        url: `${pageUrl}#step-${item.step}`,
+      })),
+    });
+  }
+
+  if (options.pageType === 'download') {
+    graph.push(
+      {
+        '@type': 'SoftwareApplication',
+        '@id': `${pageUrl}#windows-app`,
+        name: `${seo.siteName} Windows 桌面客户端`,
+        applicationCategory: 'MusicApplication',
+        operatingSystem: 'Windows 10, Windows 11',
+        downloadUrl: `${origin}/downloads/openmusic-desktop-setup.exe`,
+        installUrl: pageUrl,
+        isAccessibleForFree: true,
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
+        ...(release.appVersion ? { softwareVersion: release.appVersion } : {}),
+        featureList: ['系统级桌面悬浮歌词', '全局快捷收藏（Alt+Shift+L）', '房间互动轻闪提醒', '本机音频缓存加速'],
+        publisher: { '@id': `${baseUrl}#organization` },
+      },
+      {
+        '@type': 'SoftwareApplication',
+        '@id': `${pageUrl}#android-app`,
+        name: `${seo.siteName} Android 客户端`,
+        applicationCategory: 'MusicApplication',
+        operatingSystem: 'Android 8.0+',
+        downloadUrl: `${origin}/downloads/openmusic.apk`,
+        installUrl: pageUrl,
+        isAccessibleForFree: true,
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
+        ...(release.appVersion ? { softwareVersion: release.appVersion } : {}),
+        featureList: ['原生媒体通知栏', '息屏后台持续同步听歌', '锁屏切歌与耳机线控'],
+        publisher: { '@id': `${baseUrl}#organization` },
+      },
+    );
+  }
+
+  if (options.pageType === 'changelog') {
+    graph.push({
+      '@type': 'CollectionPage',
+      '@id': `${pageUrl}#webpage`,
+      url: pageUrl,
+      name: options.title,
+      description: options.description,
+      inLanguage,
+      isPartOf: { '@id': `${baseUrl}#website` },
+      ...(release.builtAt ? { dateModified: release.builtAt } : {}),
+    });
+  }
+
+  if (options.faqs.length > 0) {
     graph.push({
       '@type': 'FAQPage',
       '@id': `${pageUrl}#faq`,
-      mainEntity: seo.faqs.map((item) => ({
+      mainEntity: options.faqs.map((item) => ({
         '@type': 'Question',
         name: item.q,
         acceptedAnswer: { '@type': 'Answer', text: item.a },
@@ -351,10 +654,15 @@ export function applyPageSeo(options: PageSeoOptions = {}) {
   const keywords = options.keywords || seo.keywords;
   const origin = getSiteOrigin();
   const path = options.path ?? (typeof window !== 'undefined' ? window.location.pathname : '/');
+  const pageType: SeoPageType = options.pageType
+    || (path === '/guide' ? 'guide' : path === '/download' ? 'download' : path === '/changelog' ? 'changelog' : 'home');
   const url = origin ? `${origin}${path}` : path;
   const image = options.image || resolveOgImage(origin, seo.ogImage);
   const noindex = Boolean(options.noindex);
-  const robots = noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large';
+  const robots = noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large, max-snippet:-1';
+  const faqs = options.faqs !== undefined
+    ? options.faqs
+    : (pageType === 'home' ? seo.homeFaqs : pageType === 'guide' ? seo.faqs : pageType === 'download' ? DOWNLOAD_FAQS : []);
 
   if (!isPureModeDisguiseActive()) {
     document.title = title;
@@ -378,7 +686,10 @@ export function applyPageSeo(options: PageSeoOptions = {}) {
     upsertLink('canonical', url);
     syncHreflangLinks(origin, path, seo, noindex);
     upsertJsonLd(origin, path, seo, {
-      includeFaqSchema: options.includeFaqSchema ?? (path === '/' || path === '/guide'),
+      pageType,
+      title,
+      description,
+      faqs: noindex ? [] : faqs,
       breadcrumbs: options.breadcrumbs || [{ name: '首页', path: '/' }],
     });
   }
@@ -387,9 +698,12 @@ export function applyPageSeo(options: PageSeoOptions = {}) {
   upsertMeta('og:description', description, 'property');
   if (origin) upsertMeta('og:url', url, 'property');
   upsertMeta('og:image', image, 'property');
+  upsertMeta('og:image:type', 'image/jpeg', 'property');
+  upsertMeta('og:image:width', '1200', 'property');
+  upsertMeta('og:image:height', '636', 'property');
   upsertMeta('og:image:alt', `${seo.siteName} - ${seo.heroHeadline} ${seo.heroSubline}`, 'property');
   upsertMeta('og:type', 'website', 'property');
-  upsertMeta('og:locale', 'zh_CN', 'property');
+  upsertMeta('og:locale', seo.localeRole === 'global' ? 'zh_HK' : 'zh_CN', 'property');
   upsertMeta('og:site_name', seo.siteName, 'property');
 
   upsertMeta('twitter:card', 'summary_large_image');
@@ -398,40 +712,58 @@ export function applyPageSeo(options: PageSeoOptions = {}) {
   upsertMeta('twitter:image', image);
 }
 
+/** React 页面真实挂载后移除服务端静态兜底 DOM，保证全程有且仅有一个可见 H1 */
+export function removeSeoBootstrap() {
+  if (typeof document === 'undefined') return;
+  document.getElementById('seo-bootstrap')?.remove();
+}
+
 export function usePageSeo(options: PageSeoOptions) {
-  const { title, description, keywords, path, image, noindex, includeFaqSchema, breadcrumbs } = options;
+  const { pageType, title, description, keywords, path, image, noindex, faqs, breadcrumbs } = options;
   const breadcrumbsKey = breadcrumbs ? JSON.stringify(breadcrumbs) : '';
+  const faqsKey = faqs ? JSON.stringify(faqs) : '';
 
   useEffect(() => {
     let cancelled = false;
+    hydrateSeoFromSsrState();
     const parsedBreadcrumbs = breadcrumbsKey ? (JSON.parse(breadcrumbsKey) as { name: string; path: string }[]) : undefined;
+    const parsedFaqs = faqsKey ? (JSON.parse(faqsKey) as { q: string; a: string }[]) : undefined;
     const nextOptions: PageSeoOptions = {
+      pageType,
       title,
       description,
       keywords,
       path,
       image,
       noindex,
-      includeFaqSchema,
+      faqs: parsedFaqs,
       breadcrumbs: parsedBreadcrumbs,
     };
-    void fetchSiteSeo().then(() => {
-      if (!cancelled) applyPageSeo(nextOptions);
-    });
+
     applyPageSeo(nextOptions);
+    removeSeoBootstrap();
+
+    if (!remoteSeo) {
+      void fetchSiteSeo().then(() => {
+        if (!cancelled) applyPageSeo(nextOptions);
+      });
+    }
+
     return () => {
       cancelled = true;
-      applyPageSeo();
     };
-  }, [title, description, keywords, path, image, noindex, includeFaqSchema, breadcrumbsKey]);
+  }, [pageType, title, description, keywords, path, image, noindex, faqsKey, breadcrumbsKey]);
 }
 
 /** 首页等需要展示后台 SEO 与展示配置的组件 */
 export function useSiteSeoConfig(options?: { refreshOnMount?: boolean }): SiteSeoConfig {
-  const refreshOnMount = options?.refreshOnMount === true;
   const [seo, setSeo] = useState<SiteSeoConfig>(() => getActiveSeo());
+  const refreshOnMount = options?.refreshOnMount === true;
+
   useEffect(() => {
     let cancelled = false;
+    const shouldFetch = !remoteSeo || refreshOnMount;
+    if (!shouldFetch) return undefined;
     void fetchSiteSeo(refreshOnMount).then((next) => {
       if (!cancelled) setSeo(next);
     });
@@ -440,10 +772,4 @@ export function useSiteSeoConfig(options?: { refreshOnMount?: boolean }): SiteSe
     };
   }, [refreshOnMount]);
   return seo;
-}
-
-/** React 成功启动后交由各页面输出可见标题，避免与静态兜底 h1 重复。 */
-export function removeSeoBootstrap() {
-  const el = document.getElementById('seo-bootstrap');
-  el?.remove();
 }

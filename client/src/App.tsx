@@ -7,6 +7,7 @@ import NotFoundPage from './components/NotFoundPage';
 import { rememberAdminEntryPath } from './lib/adminEntryShortcut';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 import StartupSplash from './components/StartupSplash';
+import { getSsrSetupRequired } from './lib/seo';
 
 const STARTUP_SEEN_KEY = 'openmusic:startup-splash-seen-day';
 const SEARCH_CRAWLER_UA_RE = /Googlebot|Baiduspider|bingbot|360Spider|Sogou|Bytespider|YisouSpider|YandexBot|Applebot|PetalBot|DuckDuckBot|OAI-SearchBot|GPTBot|PerplexityBot|HeadlessChrome/i;
@@ -41,6 +42,7 @@ const AccountGate = lazyWithRetry(() => import('./components/AccountGate'), 'Acc
 const Home = lazyWithRetry(() => import('./pages/Home'), 'Home');
 const GuidePage = lazyWithRetry(() => import('./pages/GuidePage'), 'GuidePage');
 const DownloadPage = lazyWithRetry(() => import('./pages/DownloadPage'), 'DownloadPage');
+const ChangelogPage = lazyWithRetry(() => import('./pages/ChangelogPage'), 'ChangelogPage');
 const Room = lazyWithRetry(() => import('./pages/Room'), 'Room');
 const TvDisplay = lazyWithRetry(() => import('./pages/TvDisplay'), 'TvDisplay');
 const Admin = lazyWithRetry(() => import('./pages/Admin'), 'Admin');
@@ -78,13 +80,27 @@ function getInitialSetupStatusPromise(): Promise<boolean> {
   return initialSetupStatusPromise;
 }
 
+const SSR_SETUP_REQUIRED = getSsrSetupRequired();
+
 if (typeof window !== 'undefined') {
   const initialPath = window.location.pathname;
-  void getInitialSetupStatusPromise();
-  const tasks: Promise<unknown>[] = [AccountGate.preload()];
+  const isDocRoute = initialPath === '/guide' || initialPath === '/download' || initialPath === '/changelog';
+  if (SSR_SETUP_REQUIRED === null && !isDocRoute) {
+    void getInitialSetupStatusPromise();
+  }
+  const tasks: Promise<unknown>[] = [];
+  if (!isDocRoute) {
+    tasks.push(AccountGate.preload());
+  }
   if (initialPath === '/') {
     void prefetchRooms().catch(() => undefined);
     tasks.push(Home.preload());
+  } else if (initialPath === '/guide') {
+    tasks.push(GuidePage.preload());
+  } else if (initialPath === '/download') {
+    tasks.push(DownloadPage.preload());
+  } else if (initialPath === '/changelog') {
+    tasks.push(ChangelogPage.preload());
   } else if (initialPath.startsWith('/room/')) {
     tasks.push(
       Room.preload()
@@ -179,7 +195,12 @@ function AdminGate() {
 
 export default function App() {
   const location = useLocation();
-  const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
+  const isPublicDocRoute = location.pathname === '/guide'
+    || location.pathname === '/download'
+    || location.pathname === '/changelog';
+  const [setupRequired, setSetupRequired] = useState<boolean | null>(() => (
+    SSR_SETUP_REQUIRED !== null ? SSR_SETUP_REQUIRED : isPublicDocRoute ? false : null
+  ));
   const [startupEntered, setStartupEntered] = useState(
     () => location.pathname !== '/' || hasSeenStartupToday() || isSearchCrawlerBrowser(),
   );
@@ -204,6 +225,7 @@ export default function App() {
   }, [startupEntered]);
 
   useEffect(() => {
+    if (SSR_SETUP_REQUIRED !== null) return;
     let cancelled = false;
     Promise.all([
       getInitialSetupStatusPromise(),
@@ -230,6 +252,7 @@ export default function App() {
               <Routes>
                 <Route path="/guide" element={<GuidePage />} />
                 <Route path="/download" element={<DownloadPage />} />
+                <Route path="/changelog" element={<ChangelogPage />} />
                 <Route
                   element={
                     <AccountGate

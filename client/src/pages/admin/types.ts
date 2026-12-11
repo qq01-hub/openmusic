@@ -200,6 +200,7 @@ export interface RuntimeConfig {
   seoBytedanceVerification: string;
   seoYandexVerification: string;
   seoIndexNowKey: string;
+  seoBaiduPushToken: string;
   seoOgImage: string;
   seoHeroHeadline: string;
   seoHeroSubline: string;

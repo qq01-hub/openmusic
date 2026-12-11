@@ -387,8 +387,8 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
   const setNickname = useRoomStore((s) => s.setNicknameDraft);
   const { leaveRoom } = useSocket();
 
-  usePageSeo({ path: '/' });
-  const siteSeo = useSiteSeoConfig({ refreshOnMount: true });
+  const siteSeo = useSiteSeoConfig();
+  usePageSeo({ pageType: 'home', path: '/', faqs: siteSeo.homeFaqs });
   const headerSnowRef = useRef<HTMLDivElement | null>(null);
   const consoleDriftHostRef = useRef<HTMLDivElement | null>(null);
   const consoleFrostHostRef = useRef<HTMLDivElement | null>(null);
@@ -1458,9 +1458,14 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                 </ul>
               </div>
               <div className="space-y-2 lg:col-span-6">
-                <h2 className="text-base font-semibold text-white/90">常见问题</h2>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-semibold text-white/90">常见问题</h2>
+                  <Link to="/guide" className="text-xs text-white/55 transition-colors hover:text-white">
+                    查看全部常见问题 →
+                  </Link>
+                </div>
                 <div className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-white/[0.02]">
-                  {siteSeo.faqs.map((faq) => (
+                  {siteSeo.homeFaqs.map((faq) => (
                     <details key={faq.q} className="group px-4 py-2.5">
                       <summary className="cursor-pointer list-none text-xs font-medium text-white/80 transition-colors hover:text-white sm:text-sm">
                         {faq.q}
@@ -1478,6 +1483,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
               <nav aria-label="站点导航" className="flex flex-wrap items-center gap-4">
                 <Link to="/guide" className="transition-colors hover:text-white">使用指南与 FAQ</Link>
                 <Link to="/download" className="transition-colors hover:text-white">客户端下载</Link>
+                <Link to="/changelog" className="transition-colors hover:text-white">更新日志</Link>
                 <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer" className="transition-colors hover:text-white">
                   GitHub 开源
                 </a>

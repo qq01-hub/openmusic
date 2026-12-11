@@ -7,6 +7,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   applySeoToHtml,
+  buildLlmsTxt,
+  buildPublicSiteSeo,
   buildRobotsTxt,
   buildSitemapXml,
   resolveDevSiteOrigin,
@@ -32,14 +34,18 @@ function seoDevMiddleware() {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const pathname = req.url?.split('?')[0];
-        if (pathname !== '/sitemap.xml' && pathname !== '/robots.txt') {
+        if (pathname !== '/sitemap.xml' && pathname !== '/robots.txt' && pathname !== '/llms.txt') {
           next();
           return;
         }
 
         const origin = resolveDevSiteOrigin(req);
-        const body = pathname === '/robots.txt' ? buildRobotsTxt(origin) : buildSitemapXml(origin);
-        res.setHeader('Content-Type', pathname === '/robots.txt' ? 'text/plain; charset=utf-8' : 'application/xml; charset=utf-8');
+        const body = pathname === '/robots.txt'
+          ? buildRobotsTxt(origin)
+          : pathname === '/llms.txt'
+            ? buildLlmsTxt(origin, buildPublicSiteSeo({}), { appVersion: appVersionMeta.version })
+            : buildSitemapXml(origin, { lastmod: appVersionMeta.builtAt.slice(0, 10) });
+        res.setHeader('Content-Type', pathname === '/sitemap.xml' ? 'application/xml; charset=utf-8' : 'text/plain; charset=utf-8');
         res.end(body);
       });
     },
@@ -96,8 +102,17 @@ function seoBuildPlugin(): Plugin {
       const outDir = outputOptions.dir || path.join(__dirname, 'dist');
       if (!BUILD_SITE_ORIGIN) return;
       fs.writeFileSync(path.join(outDir, 'robots.txt'), buildRobotsTxt(BUILD_SITE_ORIGIN), 'utf8');
-      fs.writeFileSync(path.join(outDir, 'sitemap.xml'), buildSitemapXml(BUILD_SITE_ORIGIN), 'utf8');
-      console.log(`[seo] wrote robots.txt & sitemap.xml → ${BUILD_SITE_ORIGIN}`);
+      fs.writeFileSync(
+        path.join(outDir, 'sitemap.xml'),
+        buildSitemapXml(BUILD_SITE_ORIGIN, { lastmod: appVersionMeta.builtAt.slice(0, 10) }),
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(outDir, 'llms.txt'),
+        buildLlmsTxt(BUILD_SITE_ORIGIN, buildPublicSiteSeo({}), { appVersion: appVersionMeta.version }),
+        'utf8',
+      );
+      console.log(`[seo] wrote robots.txt, sitemap.xml & llms.txt → ${BUILD_SITE_ORIGIN}`);
     },
   };
 }
@@ -207,17 +222,8 @@ export default defineConfig({
             return 'shared-vendor';
           }
           if (!id.includes('node_modules')) {
-            if (
-              id.includes('/components/Chat')
-              || id.includes('/lib/chat')
-              || id.includes('/lib/qface')
-              || id.includes('/stores/chat')
-            ) {
-              return 'chat-ui';
-            }
-            if (id.includes('/components/queue/') || id.includes('/components/QueuePanel')) {
-              return 'queue-ui';
-            }
+            // 业务组件交由 Rollup 按 React.lazy 路由自然分包（ChatPanel / QueuePanel 已在 Room 内懒加载），
+            // 避免手动业务 chunk 与入口共享 store/lib 时被 Rollup 反向合并，导致 400KB+ 聊天/队列代码混入首屏 modulepreload。
             return;
           }
           if (id.includes('/echarts/') || id.includes('/zrender/')) {

@@ -8,6 +8,7 @@ import { normalizeMusicApis } from './customMusicApi.js';
 import {
   buildPublicSiteSeo,
   normalizeSeoLocaleRole,
+  sanitizeBaiduPushToken,
   sanitizeBaiduVerificationCode,
   sanitizeIndexNowKey,
   sanitizeVerificationCode,
@@ -30,6 +31,7 @@ const SECRET_FIELDS = new Set([
   'turnstileSecretKey',
   'roomCredentialEncryptionKey',
   'aiApiKey',
+  'seoBaiduPushToken',
 ]);
 const QINIU_ZONES = new Set(['z0', 'z1', 'z2', 'na0', 'as0']);
 const ENC_PREFIX = 'enc:v1:';
@@ -209,6 +211,7 @@ function envDefaults() {
     seoBytedanceVerification: '',
     seoYandexVerification: '',
     seoIndexNowKey: '',
+    seoBaiduPushToken: '',
     seoOgImage: '',
     seoHeroHeadline: '',
     seoHeroSubline: '',
@@ -542,6 +545,7 @@ function normalize(config) {
     seoBytedanceVerification: sanitizeVerificationCode(config.seoBytedanceVerification),
     seoYandexVerification: sanitizeVerificationCode(config.seoYandexVerification),
     seoIndexNowKey: sanitizeIndexNowKey(config.seoIndexNowKey),
+    seoBaiduPushToken: sanitizeBaiduPushToken(config.seoBaiduPushToken),
     seoOgImage: String(config.seoOgImage || '').trim().slice(0, 500),
     seoHeroHeadline: String(config.seoHeroHeadline || '').trim().slice(0, 40),
     seoHeroSubline: String(config.seoHeroSubline || '').trim().slice(0, 80),

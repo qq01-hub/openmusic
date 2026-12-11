@@ -1,6 +1,6 @@
 /**
- * 将运行时 SEO（规范域、标题描述、多引擎验证、hreflang、结构化数据）注入 client/dist/index.html，
- * 供 Node 动态直出与 Nginx 静态直出场景使用。
+ * 将运行时 SEO（规范域、标题描述、多引擎验证、hreflang、结构化数据与首屏水合状态）
+ * 注入 client/dist/index.html，供 Node 动态直出与 Nginx 静态直出场景使用。
  */
 import fs from 'fs';
 import path from 'path';
@@ -60,11 +60,15 @@ function resolvePublicSeo(opts = {}) {
   });
 }
 
-function seoCacheKey(seo, siteOrigin, pathname, noindex) {
+function seoCacheKey(seo, siteOrigin, pathname, noindex, extra = {}) {
   return JSON.stringify([
     siteOrigin || '',
     normalizeSeoPathname(pathname || '/'),
     Boolean(noindex),
+    typeof extra.setupRequired === 'boolean' ? extra.setupRequired : null,
+    extra.appVersion || '',
+    extra.builtAt || '',
+    Array.isArray(extra.releaseNotes) ? extra.releaseNotes.join('|') : '',
     seo.siteName,
     seo.title,
     seo.description,
@@ -76,6 +80,7 @@ function seoCacheKey(seo, siteOrigin, pathname, noindex) {
     seo.aboutText,
     seo.alternateOrigin,
     seo.localeRole,
+    seo.homeSnowThemeEnabled === true,
     seo.baiduVerification,
     seo.googleVerification,
     seo.bingVerification,
@@ -89,7 +94,16 @@ function seoCacheKey(seo, siteOrigin, pathname, noindex) {
 
 /**
  * @param {string} clientDist
- * @param {{ baiduVerification?: string, siteOrigin?: string, seo?: Record<string, unknown>, runtime?: Record<string, unknown> }} opts
+ * @param {{
+ *   baiduVerification?: string,
+ *   siteOrigin?: string,
+ *   seo?: Record<string, unknown>,
+ *   runtime?: Record<string, unknown>,
+ *   setupRequired?: boolean,
+ *   appVersion?: string,
+ *   builtAt?: string,
+ *   releaseNotes?: string[],
+ * }} opts
  */
 export function patchClientIndexHtml(clientDist, opts = {}) {
   const htmlPath = path.join(clientDist, 'index.html');
@@ -104,6 +118,10 @@ export function patchClientIndexHtml(clientDist, opts = {}) {
     baiduVerification: opts.baiduVerification !== undefined ? opts.baiduVerification : seo.baiduVerification,
     siteOrigin: opts.siteOrigin || seo.canonicalUrl || '',
     pathname: '/',
+    ...(typeof opts.setupRequired === 'boolean' ? { setupRequired: opts.setupRequired } : {}),
+    ...(opts.appVersion ? { appVersion: opts.appVersion } : {}),
+    ...(opts.builtAt ? { builtAt: opts.builtAt } : {}),
+    ...(Array.isArray(opts.releaseNotes) ? { releaseNotes: opts.releaseNotes } : {}),
   });
   if (next === html) {
     try {
@@ -131,6 +149,10 @@ export function patchClientIndexHtml(clientDist, opts = {}) {
  *   runtime?: Record<string, unknown>,
  *   pathname?: string,
  *   noindex?: boolean,
+ *   setupRequired?: boolean,
+ *   appVersion?: string,
+ *   builtAt?: string,
+ *   releaseNotes?: string[],
  * }} opts
  * @returns {string | null}
  */
@@ -142,7 +164,13 @@ export function readClientIndexHtml(clientDist, opts = {}) {
   const siteOrigin = opts.siteOrigin || seo.canonicalUrl || '';
   const pathname = normalizeSeoPathname(opts.pathname || '/');
   const noindex = Boolean(opts.noindex);
-  const variantKey = seoCacheKey(seo, siteOrigin, pathname, noindex);
+  const extra = {
+    setupRequired: typeof opts.setupRequired === 'boolean' ? opts.setupRequired : undefined,
+    appVersion: opts.appVersion,
+    builtAt: opts.builtAt,
+    releaseNotes: opts.releaseNotes,
+  };
+  const variantKey = seoCacheKey(seo, siteOrigin, pathname, noindex, extra);
   const cachedVariant = entry.rendered.get(variantKey);
   if (cachedVariant !== undefined) return cachedVariant;
   const rendered = applySeoToHtml(entry.html, {
@@ -151,6 +179,7 @@ export function readClientIndexHtml(clientDist, opts = {}) {
     siteOrigin,
     pathname,
     noindex,
+    ...extra,
   });
   entry.rendered.set(variantKey, rendered);
   while (entry.rendered.size > MAX_RENDERED_VARIANTS) {

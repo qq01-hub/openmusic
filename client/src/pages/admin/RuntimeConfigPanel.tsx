@@ -82,6 +82,7 @@ type RuntimeTextField = Exclude<
   | 'seoBytedanceVerification'
   | 'seoYandexVerification'
   | 'seoIndexNowKey'
+  | 'seoBaiduPushToken'
   | 'seoOgImage'
   | 'seoHeroHeadline'
   | 'seoHeroSubline'
@@ -364,6 +365,7 @@ export default function RuntimeConfigPanel({
   const [baselineMetingAuth, setBaselineMetingAuth] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [pushingIndexNow, setPushingIndexNow] = useState(false);
+  const [pushingBaidu, setPushingBaidu] = useState(false);
   const [parsingApiId, setParsingApiId] = useState('');
   const [apiPreviews, setApiPreviews] = useState<Record<string, { response: unknown; paths: string[] }>>({});
   const [musicApiStatus, setMusicApiStatus] = useState<CustomMusicApiStatus | null>(null);
@@ -427,6 +429,7 @@ export default function RuntimeConfigPanel({
       seoBytedanceVerification: config.seoBytedanceVerification || '',
       seoYandexVerification: config.seoYandexVerification || '',
       seoIndexNowKey: config.seoIndexNowKey || '',
+      seoBaiduPushToken: config.seoBaiduPushToken || '',
       seoOgImage: config.seoOgImage || '',
       seoHeroHeadline: config.seoHeroHeadline || '',
       seoHeroSubline: config.seoHeroSubline || '',
@@ -452,7 +455,9 @@ export default function RuntimeConfigPanel({
     });
     setDirtySecrets(new Set());
     setDirtyMetingAuth(new Set());
-    const secrets: Record<string, string> = {};
+    const secrets: Record<string, string> = {
+      seoBaiduPushToken: config.seoBaiduPushToken || '',
+    };
     for (const group of RUNTIME_FIELD_GROUPS) {
       for (const field of group.fields) {
         if (field.secret) secrets[field.key] = config[field.key] || '';
@@ -529,6 +534,12 @@ export default function RuntimeConfigPanel({
             payload[field.key] = '';
           }
         }
+      }
+      if (!dirtySecrets.has('seoBaiduPushToken')) {
+        payload.seoBaiduPushToken = '';
+      } else if (!String(payload.seoBaiduPushToken || '').trim()) {
+        clearSecrets.push('seoBaiduPushToken');
+        payload.seoBaiduPushToken = '';
       }
 
       const res = await adminFetch<{ config: RuntimeConfig }>('/api/admin/runtime-config', {
@@ -1680,6 +1691,22 @@ export default function RuntimeConfigPanel({
     }
   };
 
+  const pushBaidu = async () => {
+    if (pushingBaidu) return;
+    setPushingBaidu(true);
+    try {
+      const res = await adminFetch<{ ok: boolean; status: number; success: number; remain: number | null; urlList: string[] }>('/api/admin/seo/baidu-push', {
+        method: 'POST',
+      });
+      const remainText = res.remain !== null && res.remain !== undefined ? `，今日剩余配额 ${res.remain}` : '';
+      message.success(`百度普通收录推送成功（已接收 ${res.success}/${res.urlList.length} 条${remainText}）`);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '百度普通收录推送失败');
+    } finally {
+      setPushingBaidu(false);
+    }
+  };
+
   const seoSection = (
     <SettingsSection
       title="搜索引擎优化"
@@ -1859,6 +1886,55 @@ export default function RuntimeConfigPanel({
               onClick={() => void pushIndexNow()}
             >
               推送 IndexNow
+            </Button>
+          </Space.Compact>
+        </Col>
+        <Col span={24}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            百度普通收录 API 推送 Token（加密保存；在百度搜索资源平台「普通收录 → API提交」获取，保存后可一键推送）
+            {draft.configuredSecrets.seoBaiduPushToken && !dirtySecrets.has('seoBaiduPushToken') && (
+              <Tag color="success" style={{ marginLeft: 6 }}>已保存（已隐藏）</Tag>
+            )}
+            {dirtySecrets.has('seoBaiduPushToken') && !draft.seoBaiduPushToken.trim() && (
+              <Tag color="warning" style={{ marginLeft: 6 }}>保存后关闭</Tag>
+            )}
+          </Typography.Text>
+          <Space.Compact style={{ width: '100%' }}>
+            <Input.Password
+              value={draft.configuredSecrets.seoBaiduPushToken && !dirtySecrets.has('seoBaiduPushToken') ? '' : draft.seoBaiduPushToken}
+              maxLength={128}
+              autoComplete="off"
+              spellCheck={false}
+              style={{ fontFamily: 'monospace' }}
+              placeholder={draft.configuredSecrets.seoBaiduPushToken ? '已保存，输入新值可替换' : '填入百度普通收录推送 Token'}
+              onChange={(e) => {
+                const nextValue = e.target.value;
+                setDraft({ ...draft, seoBaiduPushToken: nextValue });
+                setDirtySecrets((prev) => {
+                  const next = new Set(prev);
+                  if (nextValue === (baselineSecrets.seoBaiduPushToken || '')) next.delete('seoBaiduPushToken');
+                  else next.add('seoBaiduPushToken');
+                  return next;
+                });
+              }}
+            />
+            {draft.configuredSecrets.seoBaiduPushToken && (
+              <Button
+                danger
+                onClick={() => {
+                  setDraft({ ...draft, seoBaiduPushToken: '' });
+                  setDirtySecrets((prev) => new Set([...prev, 'seoBaiduPushToken']));
+                }}
+              >
+                清除
+              </Button>
+            )}
+            <Button
+              loading={pushingBaidu}
+              disabled={!draft.configuredSecrets.seoBaiduPushToken || dirtySecrets.has('seoBaiduPushToken') || !draft.seoCanonicalUrl.trim()}
+              onClick={() => void pushBaidu()}
+            >
+              推送百度收录
             </Button>
           </Space.Compact>
         </Col>
