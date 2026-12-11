@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { getMusicVerificationSandbox } from '../lib/harmonyMediaSession';
 import {
   ArrowLeft,
   Check,
@@ -36,6 +35,7 @@ import {
   type MusicAccountQrSession,
 } from '../lib/musicAccountQr';
 import Tooltip from './Tooltip';
+import QishuiSecondVerifyModal from './QishuiSecondVerifyModal';
 import MusicLoading from './MusicLoading';
 import { isHostPageHidden, subscribeHostVisibility } from '../hooks/useVisualRenderPolicy';
 import './MusicContributionModal.css';
@@ -1313,30 +1313,11 @@ export default function MusicContributionModal({ open, onClose, defaultProvider 
       </div>
 
       {/* 汽水二次安全验证浮窗（完整保留官方沙箱策略） */}
-      {secondVerifyUrl ? (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
-          <div className="flex h-[min(620px,90vh)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/15 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-black/10 px-4 py-3 text-sm font-medium text-black">
-              <span>汽水安全验证</span>
-              <button
-                type="button"
-                onClick={() => setSecondVerifyUrl('')}
-                className="rounded-lg px-2.5 py-1 text-xs text-black/60 hover:bg-black/5"
-                aria-label="关闭验证窗口"
-              >
-                关闭
-              </button>
-            </div>
-            <iframe
-              ref={secondVerifyFrameRef}
-              title="汽水安全验证"
-              src={secondVerifyUrl}
-              sandbox={getMusicVerificationSandbox()}
-              className="min-h-0 flex-1 border-0"
-            />
-          </div>
-        </div>
-      ) : null}
+      <QishuiSecondVerifyModal
+        url={secondVerifyUrl}
+        frameRef={secondVerifyFrameRef}
+        onClose={() => setSecondVerifyUrl('')}
+      />
 
       {/* 右侧滑出式「取消共享」面板 */}
       {revokeOpen ? (

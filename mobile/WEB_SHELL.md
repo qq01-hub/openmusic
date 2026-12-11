@@ -73,7 +73,7 @@ iOS 增益输出下本机静音保持媒体元素未静音，以极小非零增�
 
 WebView 只把配置的站点 Origin 视为可信页面。普通外链交给系统浏览器，非 HTTP(S) 导航会被拒绝；Linux.do / GitHub OAuth 只能从本站既有 `/api/auth/*/start` 或后台授权起点进入短时 HTTPS 流程。任何非本站顶层页面都不能调用下列桥接，也不能接收原生通知栏发出的播放命令。原生端会在受信**顶层**页面文档开始时注入一次性 `window.__OPENMUSIC_NATIVE_BRIDGE_TOKEN__`；所有桥接 payload 必须携带 `bridgeToken`。跨域 iframe 不会获得该令牌；本站的 Sonic Workshop iframe 额外以 `sandbox="allow-scripts"` 运行，形成 opaque origin，因而不能读取顶层页面令牌。新增同源 iframe 时也必须采用等效隔离，或改为独立 Origin。
 
-汽水二次验证的完成消息只接受对应 iframe 的 `contentWindow`，不能仅按 Origin 信任；鸿蒙媒体桥接模式下移除 `allow-same-origin`，形成 opaque origin；其他环境保留既有 sandbox 权限，不能视为与 opaque 隔离等效，相关 Android 隔离风险需另行审计；Sonic Workshop 的 ES module 静态资源需精确返回 `Access-Control-Allow-Origin: null`（不允许凭据）
+汽水二次验证的完成消息只接受对应 iframe 的 `contentWindow`，不能仅按 Origin 信任；验证 iframe 保留既有 sandbox 权限（含 `allow-same-origin`），不能视为与 opaque 隔离等效，相关 Android 隔离风险需另行审计；Sonic Workshop 的 ES module 静态资源需精确返回 `Access-Control-Allow-Origin: null`（不允许凭据）
 
 ```js
 window.flutter_inappwebview.callHandler('omPlayerState', {
@@ -118,36 +118,6 @@ await window.flutter_inappwebview.callHandler('omNative', { action: 'openExterna
 
 `openExternal` 只允许 `http` 或 `https` URL；分享文本最长 2000 个字符。
 
-## HarmonyOS ArkWeb 壳
-
-`harmony/` 为独立 ArkTS + ArkWeb Stage 工程，上文的 Flutter 及 Android 原生工具契约继续只适用于 Android 壳，鸿蒙不模拟 Flutter 接口，而是新增受限的媒体状态接口
-
-鸿蒙壳使用打包资源 `server_url` 配置 HTTPS 纯 Origin，默认留空并显示配置提示，复用网页与服务端的登录、房间、队列、聊天、收藏和前台播放，不另建身份或收藏存储，也不读取刷新凭据
-
-普通顶层导航限定本站，主框架用户手势触发的外部 HTTPS 链接交系统浏览器，GitHub / Linux.do OAuth 仅从本站既有授权起点开启五分钟 HTTPS 导航窗口，返回本站后关闭，iframe 不得开启 OAuth 窗口或拉起系统应用
-
-只向受信顶层页面注入 `__OPENMUSIC_HARMONY_TOKEN__`，每次主框架导航撤销旧令牌并清理媒体，加载完成后重新握手，令牌不代表用户身份，不进入 URL、日志、服务端或持久化存储
-
-网页通过 `window.__OPENMUSIC_HARMONY_PLAYER__.updateState(JSON.stringify({ v: 1, token, seq, state }))` 上报，`seq` 在当前令牌内严格递增，单条消息最多 4096 字符，非清理消息最多每 100 毫秒接受一次
-
-`state` 为 `null` 表示离房清理，否则只接受 `trackId`、`title`、`artist`、`playing`、`position`、`duration`、`canPause`、`canSkip`、`canSeek`，网页时间单位为秒，原生转换为毫秒，标题和歌手各不超过 256 字符，原生不获取音频 URL、账户 Cookie 或远端封面
-
-鸿蒙进度上报优先读取当前队列项的房间播放时钟，不依赖界面动画帧缓存；没有匹配的播放时钟时保留原有回退，避免切歌时使用上一队列项的时间轴，暂停与拖动遵循既有播放状态
-
-原生音乐卡片回传 `omNativePlayerCommand`，附带 `source: 'harmony'`、`token`、`trackId` 及 `action`，动作包括 `play`、`pause`、`next`、`seek`、`stopLocal`，网页复核当前令牌、歌曲和即时权限，前三类播控与进度仍走现有网页及服务端校验，`stopLocal` 仅停止本机播放，不广播整房暂停
-
-Android 原有事件字段与动作保持兼容，鸿蒙不注入 `flutter_inappwebview` 或 Android 令牌，普通浏览器和 Android 不发送鸿蒙状态
-
-`__OPENMUSIC_HARMONY_APP__` 是文档开始时注入的公开平台标识，不是认证凭据，仅用于让鸿蒙环境的同源汽水验证 iframe 去掉 `allow-same-origin`，保持 opaque origin，Sonic Workshop 的既有隔离不变，新同源 iframe 也必须隔离，不能依靠桥接令牌代替 DOM 同源隔离
-
-音乐卡片由 AVSession 管理，切歌复用会话，后台任务仅在网页报告播放且 ArkWeb 音频事件确认播放时申请，暂停或音频中断释放后台任务但保留会话，离房、导航和销毁清理会话，系统回收任务与用户主动取消分别处理，不强制对抗用户关闭卡片
-
-播放和暂停保持系统要求的事件订阅，但权限不足时拒绝执行并提示，下一首和进度拖动按权限注册，系统显示了按钮不代表拥有房间控制权
-
-保留正常 Cookie 和网页存储，拒绝混合内容和无效证书，网络重试返回首页而非重放授权回调，不清除账户数据，本版不支持桌面悬浮歌词，实际音乐卡片展示和熄屏连续播放必须完成真机验收
-
-构建前置条件与尚待完成的鸿蒙设备验收见 [鸿蒙工程说明](../harmony/README.md)，已同步更新 `client/src/lib/userGuide.ts` 的播放器指引，发布顺序为先兼容网页、再鸿蒙包，无服务端数据迁移
-
 ### 账户昵称兼容
 
 账户昵称由服务端账户记录保存，登录和会话响应追加可选 `account.nickname`，`join_room` 和 `rename_user` 成功响应追加可选 `accountNickname`，原事件名、字段和桥接命令保持兼容
@@ -162,14 +132,14 @@ iPhone 和 iPad 的房间播放、试听和聊天音乐卡片统一使用 Web Au
 
 iOS 普通音乐外链保留原生直链播放，酷狗和已启用的视觉代理按既有媒体代理规则取链，本站地址和 blob 保持原样；直链模式下音量调节受 iOS 系统限制，音量为零使用媒体元素静音；汽水继续在浏览器 Worker 本地解密为 blob，房主启用汽水同源代理时仅通过媒体代理转发密文并在解密后的本地播放链路接入 Web Audio，服务端不参与解密，代理鉴权、限流和目标限制保持不变
 
-首次播放仍遵守用户手势授权，暂停待播时的用户点击也会恢复已创建的音频上下文，首次创建试听输出时在异步取链前发起恢复，兼容标准与 webkit 前缀的 AudioContext，iPad 桌面 UA 按触摸设备识别，Android、鸿蒙与桌面普通播放保留原有元素音量控制，无新增桥接字段或原生命令
+首次播放仍遵守用户手势授权，暂停待播时的用户点击也会恢复已创建的音频上下文，首次创建试听输出时在异步取链前发起恢复，兼容标准与 webkit 前缀的 AudioContext，iPad 桌面 UA 按触摸设备识别，Android 与桌面普通播放保留原有元素音量控制，无新增桥接字段或原生命令
 
 发布需升级网页资源，服务端沿用现有代理接口与配置，注意 iOS 代理流量增加，iOS 27.2 Safari 真机的静音、切歌、锁屏与蓝牙输出仍需验收，回滚网页版本恢复原音量路径
 
 
 ### iOS 系统媒体
 
-iOS 继续使用同一 WebView、可信顶层来源和桥接令牌校验，不新增网页事件、账户凭据或服务端字段，原有 Android 和鸿蒙协议保持兼容
+iOS 继续使用同一 WebView、可信顶层来源和桥接令牌校验，不新增网页事件、账户凭据或服务端字段，原有 Android 协议保持兼容
 
 `com.openmusic.app/native` 在 iOS 隐式 Flutter 引擎初始化时注册，`requestNotificationPermission` 无操作返回，`updatePlaybackNotification` 只在本机播放状态由暂停变为播放时激活 `AVAudioSession.playback`，不根据周期上报持续抢焦点，`clearPlaybackNotification` 释放原生会话，外部链接仍限定用户手势及 HTTPS
 
@@ -185,7 +155,7 @@ iOS 系统媒体能力仍需在真机验收锁屏、控制中心、耳机、通�
 
 站点开启异常访问验证后，受保护资源可能返回 `403 ACCOUNT_HUMAN_CHECK_REQUIRED`，Socket 操作可能收到同名错误码及 `account_human_check_required` 通知，网页使用 Turnstile `risk_challenge` 完成验证，原生桥接不获取令牌、不代替服务端判定，也不自动重放被拒的点歌或其他修改操作
 
-原生桥接命令与播放状态字段不变，刷新凭证仅用于恢复网页会话，不清除待验证轮次，旧网页缺少验证界面时仍被服务端安全拒绝，更新网页后再完成验证，Android/iOS/鸿蒙 WebView 的 Cloudflare 可达性和交互仍需真机验收
+原生桥接命令与播放状态字段不变，刷新凭证仅用于恢复网页会话，不清除待验证轮次，旧网页缺少验证界面时仍被服务端安全拒绝，更新网页后再完成验证，Android/iOS WebView 的 Cloudflare 可达性和交互仍需真机验收
 
 
 ### 设备持有证明
@@ -196,7 +166,7 @@ iOS 系统媒体能力仍需在真机验收锁屏、控制中心、耳机、通�
 旧有效会话未绑定公钥时自动迁移，同一公钥重复迁移幂等成功，已绑定公钥不得覆盖；清除 WebView 站点存储会失去设备密钥并需要重新登录
 旧网页无设备证明能力时，未绑定会话仍可按原登录、续期和 Socket 协议使用，最长不超过首次登录后的 30 天绝对期限，刷新与重启不延长；新版网页自动绑定后强制设备证明，旧版本不能对已绑定会话降级
 原生媒体播放和 /api/media-proxy 仍使用现有账户鉴权与额度，不携带设备签名，已取得的媒体地址不属于本轮可收回范围
-Android、Harmony WebView 的密钥持久化、后台恢复与第三方授权返回仍需真机验收，本轮浏览器测试不能替代真机结果
+Android / iOS WebView 的密钥持久化、后台恢复与第三方授权返回仍需真机验收，本轮浏览器测试不能替代真机结果
 
 取 URL、汽水源信息和歌曲详情共用账户级取链额度，HTTP 429 / ACCOUNT_RATE_LIMITED 时按 Retry-After 等待，不清除会话，不立即循环重试；音频下载与桥接字段不变
 

@@ -1,23 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
 
 const serverSource = readFileSync(new URL('./index.js', import.meta.url), 'utf8');
+const verifyModalSource = readFileSync(new URL('../client/src/components/QishuiSecondVerifyModal.tsx', import.meta.url), 'utf8');
 const modalSource = readFileSync(new URL('../client/src/components/MusicContributionModal.tsx', import.meta.url), 'utf8');
 const roomPanelSource = readFileSync(new URL('../client/src/components/RoomMusicAccountPanel.tsx', import.meta.url), 'utf8');
-// 普通网页需要同源存储能力，鸿蒙媒体桥接模式必须隔离顶层令牌
+const qrLibSource = readFileSync(new URL('../client/src/lib/musicAccountQr.ts', import.meta.url), 'utf8');
 const secondVerifyEmbeds = [['MusicContributionModal.tsx', modalSource], ['RoomMusicAccountPanel.tsx', roomPanelSource]];
-const sandboxSource = readFileSync(new URL('../client/src/lib/harmonyMediaSession.ts', import.meta.url), 'utf8');
 
-function verificationSandbox(harmony) {
-  const marker = 'export function getMusicVerificationSandbox(): string {';
-  const start = sandboxSource.indexOf(marker);
-  assert.ok(start >= 0, '缺少验证 iframe 权限函数');
-  const end = sandboxSource.indexOf('\n}', start);
-  assert.ok(end > start, '验证 iframe 权限函数不完整');
-  const fn = sandboxSource.slice(start, end + 2).replace(marker, 'function getMusicVerificationSandbox() {');
-  return runInNewContext(`${fn}\ngetMusicVerificationSandbox()`, { window: { __OPENMUSIC_HARMONY_APP__: harmony } });
+function verificationSandbox() {
+  const match = qrLibSource.match(/export const MUSIC_VERIFICATION_SANDBOX\s*=\s*['"]([^'"]+)['"]/);
+  assert.ok(match, '缺少验证 iframe 权限常量 MUSIC_VERIFICATION_SANDBOX');
+  return match[1];
 }
 
 const assetRouteStart = serverSource.indexOf("app.get('/api/music-account-contribution/qr/verify/:asset'");
@@ -46,23 +41,19 @@ test('扫码验证桥接接口仍然强制校验会话身份', () => {
   }
 });
 
-test('普通网页二次验证 iframe 保留官方 SDK 所需的脚本与同源权限', () => {
+test('二次验证 iframe 保留官方 SDK 所需的脚本与同源权限', () => {
+  const sandbox = verificationSandbox();
+  const tokens = sandbox.split(/\s+/).filter(Boolean);
+  assert.ok(verifyModalSource.includes('MUSIC_VERIFICATION_SANDBOX'), 'QishuiSecondVerifyModal.tsx 未引用统一权限常量');
+  assert.ok(verifyModalSource.includes('sandbox={MUSIC_VERIFICATION_SANDBOX}'), 'QishuiSecondVerifyModal.tsx 未使用统一权限常量');
+  assert.ok(verifyModalSource.includes('ref={frameRef}'), 'QishuiSecondVerifyModal.tsx 未透传 iframe ref');
+  for (const token of ['allow-scripts', 'allow-same-origin', 'allow-forms', 'allow-popups', 'allow-popups-to-escape-sandbox']) {
+    assert.ok(tokens.includes(token), `验证 iframe 缺少 ${token}`);
+  }
+  assert.equal(tokens.includes('allow-same-origin'), true, '验证 iframe 仍是 opaque origin');
   for (const [name, source] of secondVerifyEmbeds) {
-    assert.ok(source.includes("import { getMusicVerificationSandbox } from '../lib/harmonyMediaSession'"), `${name} 未导入统一权限函数`);
-    assert.ok(source.includes('sandbox={getMusicVerificationSandbox()}'), `${name} 未使用统一权限函数`);
-    const sandbox = verificationSandbox(false);
-    const tokens = sandbox.split(/\s+/).filter(Boolean);
-    for (const token of ['allow-scripts', 'allow-same-origin', 'allow-forms', 'allow-popups', 'allow-popups-to-escape-sandbox']) {
-      assert.ok(tokens.includes(token), `${name} 的验证 iframe 缺少 ${token}`);
-    }
-    assert.equal(tokens.includes('allow-same-origin'), true, `${name} 的验证 iframe 仍是 opaque origin`);
+    assert.ok(source.includes('<QishuiSecondVerifyModal'), `${name} 未使用统一汽水安全验证弹窗组件`);
+    assert.ok(source.includes('frameRef={secondVerifyFrameRef}'), `${name} 未透传 secondVerifyFrameRef`);
+    assert.ok(source.includes('event.source !== secondVerifyFrameRef.current?.contentWindow'), `${name} 缺少 iframe contentWindow 来源校验`);
   }
-});
-
-test('鸿蒙二次验证 iframe 保留交互能力并隔离顶层媒体令牌', () => {
-  const tokens = verificationSandbox(true).split(/\s+/).filter(Boolean);
-  for (const token of ['allow-scripts', 'allow-forms', 'allow-popups', 'allow-popups-to-escape-sandbox']) {
-    assert.ok(tokens.includes(token), `鸿蒙验证 iframe 缺少 ${token}`);
-  }
-  assert.equal(tokens.includes('allow-same-origin'), false, '鸿蒙验证 iframe 不得访问顶层令牌');
 });

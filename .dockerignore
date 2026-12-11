@@ -10,10 +10,6 @@ server/adminConfig.json
 server/setup.lock
 server/downloads/*.apk
 server/downloads/*.ipa
-client/.env.capacitor
-client/android
-client/ios
-client/capacitor-stub
 .git
 .github
 .claude

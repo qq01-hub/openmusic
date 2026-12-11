@@ -1,6 +1,9 @@
 export type MusicAccountPlatform = 'netease' | 'tencent' | 'kugou' | 'qishui';
 export type KugouEdition = 'lite' | 'standard';
 
+export const MUSIC_VERIFICATION_SANDBOX =
+  'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-same-origin';
+
 export const KUGOU_EDITION_META: Record<KugouEdition, {
   label: string;
   shortLabel: string;

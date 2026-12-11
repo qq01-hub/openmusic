@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getMusicVerificationSandbox } from '../lib/harmonyMediaSession';
 import { Heart, Library, Loader2, QrCode, Trash2 } from 'lucide-react';
 import MusicLoading from './MusicLoading';
+import QishuiSecondVerifyModal from './QishuiSecondVerifyModal';
 import type { FavoritePlatformSyncPrefs, RoomMusicAccount, RoomMusicAccounts } from '../types';
 import {
   DEFAULT_FAVORITE_SYNC_PREFS,
@@ -991,30 +991,11 @@ export default function RoomMusicAccountPanel({
       <p className="text-center text-[10px] leading-relaxed text-netease-muted/80">
         {SECURITY_NOTE}
       </p>
-      {secondVerifyUrl ? (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center room-feature-scrim p-4">
-          <div className="flex h-[min(620px,90vh)] w-full max-w-md flex-col overflow-hidden rounded-xl border border-white/15 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-black/10 px-4 py-3 text-sm font-medium text-black">
-              <span>汽水安全验证</span>
-              <button
-                type="button"
-                onClick={() => setSecondVerifyUrl('')}
-                className="rounded px-2 py-1 text-black/55 hover:bg-black/5"
-                aria-label="关闭验证窗口"
-              >
-                关闭
-              </button>
-            </div>
-            <iframe
-              ref={secondVerifyFrameRef}
-              title="汽水安全验证"
-              src={secondVerifyUrl}
-              sandbox={getMusicVerificationSandbox()}
-              className="min-h-0 flex-1 border-0"
-            />
-          </div>
-        </div>
-      ) : null}
+      <QishuiSecondVerifyModal
+        url={secondVerifyUrl}
+        frameRef={secondVerifyFrameRef}
+        onClose={() => setSecondVerifyUrl('')}
+      />
     </section>
   );
 }

@@ -14,7 +14,6 @@ server/adminCredentials.json
 server/siteBans.json
 server/adminConfig.json
 server/setup.lock
-client/.env.capacitor
 server/downloads/*.apk
 server/downloads/*.ipa
 server/downloads/*.exe
@@ -55,19 +54,6 @@ Desktop.ini
 
 # Docker 部署持久化目录（deploy/deploy.sh docker 生成）
 /data/
-
-# Capacitor / Android 本地构建产物
-client/android/.gradle/
-client/android/app/build/
-client/android/build/
-client/android/local.properties
-client/android/.idea/
-client/android/captures/
-client/android/*.iml
-
-# Capacitor / iOS 本地构建产物
-client/build/ios/
-client/build/ipa/
 
 # 本地打包（不上传）
 scripts/package-build.mjs
