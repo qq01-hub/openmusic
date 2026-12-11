@@ -1556,7 +1556,9 @@ export function mountAdminApi(app, {
     }
     const host = new URL(origin).host;
     const urlList = INDEXABLE_PATHS.map((item) => `${origin}${item.path}`);
-    const endpoint = `https://data.zz.baidu.com/urls?site=${encodeURIComponent(origin)}&token=${encodeURIComponent(token)}`;
+    // 百度官方推送接口 data.zz.baidu.com 的证书仅覆盖 *.baidu.com（不覆盖四级域名），
+    // 且其服务端按原样解析 site=https://domain（URL 编码会返回 site init fail）；origin 已由 normalizeSiteOrigin 严格校验。
+    const endpoint = `http://data.zz.baidu.com/urls?site=${origin}&token=${encodeURIComponent(token)}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
     try {
