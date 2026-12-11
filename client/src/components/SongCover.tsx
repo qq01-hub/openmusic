@@ -96,6 +96,8 @@ export default memo(function SongCover({
       applyTrimResult(img, sourceUrl, existing);
       return;
     }
+    // 列表高速滚屏期间跳过非首屏缩略图的像素边缘采样排队，避免滚动中调度大量 canvas 回调
+    if (!eager && isListScrollActive()) return;
     if (eager && !isListScrollActive()) {
       applyTrimResult(img, sourceUrl, inspectCoverBorderTrim(img, sourceUrl));
       return;
@@ -106,32 +108,41 @@ export default memo(function SongCover({
     });
   };
 
-  // 首屏/非懒加载外链图首次加载通过独立关键帧柔滑淡入；懒加载列表缩略图跳过 opacity 写入避免冷滚时大量样式重算
-  const useFadeIn = !lazy || eager;
+  // 仅首屏关键大图（eager）执行淡入动画；虚拟/常规列表缩略图跳过 opacity 翻转与 CSS 关键帧，杜绝高速滚动时批量 Style Recalc
+  const useFadeIn = eager;
+  const hadViewBoxRef = useRef(false);
   useLayoutEffect(() => {
     const img = imgRef.current;
     if (!img || renderSrc.startsWith('data:')) return;
-    img.classList.remove('om-cover-fade-in');
-    if (!useViewBox) {
+    if (!useFadeIn && !useViewBox && !hadViewBoxRef.current && isListScrollActive()) {
+      return;
+    }
+    if (useFadeIn) {
+      img.classList.remove('om-cover-fade-in');
+    }
+    if (!useViewBox && hadViewBoxRef.current) {
       img.style.removeProperty('object-view-box');
+      hadViewBoxRef.current = false;
+    } else if (useViewBox) {
+      hadViewBoxRef.current = true;
     }
     if (img.complete && img.naturalWidth > 0) {
-      applyDetectedTrim(img, src);
-      img.style.opacity = '';
+      if (!isListScrollActive() || eager) {
+        applyDetectedTrim(img, src);
+      }
+      if (useFadeIn && img.style.opacity) img.style.opacity = '';
     } else if (useFadeIn) {
       img.style.opacity = '0';
-    } else if (img.style.opacity) {
-      img.style.opacity = '';
     }
     return () => {
       cancelScheduledCoverBorderTrim(img);
     };
-  }, [renderSrc, src, allowCors, useViewBox, useFadeIn]);
+  }, [renderSrc, src, allowCors, useViewBox, useFadeIn, eager]);
 
   return (
     <img
       ref={imgRef}
-      key={`${identity}:${stage}`}
+      key={stage === 'primary-nocors' ? 'nocors' : 'cors'}
       src={renderSrc}
       alt=""
       className={className}

@@ -10,6 +10,8 @@ import { ensureSessionBootstrap } from './lib/sessionBootstrap';
 import { refreshQualityCapabilities } from './api/music/quality';
 import { applyStoredRoomThemeColor } from './lib/roomThemeColor';
 import { installLiquidGlassSystem } from './lib/liquidGlass';
+import { installPerfGuard } from './lib/perfGuard';
+import { installDelegatedTooltips } from './lib/delegatedTooltip';
 import { installGuideUsageTracking } from './lib/userGuide';
 import { prefetchLoadingQuote } from './lib/loadingQuote';
 import { fetchAccountSession } from './lib/accountAuth';
@@ -30,6 +32,8 @@ syncNativeSafeAreaTop();
 window.addEventListener('flutterInAppWebViewPlatformReady', syncNativeSafeAreaTop);
 
 applyStoredRoomThemeColor();
+installPerfGuard();
+installDelegatedTooltips();
 installLiquidGlassSystem();
 const initialAccountSession = fetchAccountSession().catch(() => undefined);
 installOpenMusicDebug();

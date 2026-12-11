@@ -20,7 +20,7 @@ if uid and uid ~= '' then
     redis.call('DEL', 'openmusic:favorite-share:' .. share)
   end
   redis.call('DEL', 'openmusic:favorites:' .. uid, 'openmusic:favorite-categories:' .. uid,
-    'openmusic:favorite-share-owner:' .. uid)
+    'openmusic:favorite-albums:' .. uid, 'openmusic:favorite-share-owner:' .. uid)
 end
 redis.call('SET', KEYS[1], ARGV[2])
 redis.call('SADD', KEYS[3], ARGV[3])
@@ -48,7 +48,7 @@ if uid ~= '' then
     redis.call('DEL', 'openmusic:favorite-share:' .. share)
   end
   redis.call('DEL', 'openmusic:favorites:' .. uid, 'openmusic:favorite-categories:' .. uid,
-    'openmusic:favorite-share-owner:' .. uid)
+    'openmusic:favorite-albums:' .. uid, 'openmusic:favorite-share-owner:' .. uid)
 end
 redis.call('DEL', 'openmusic:account:music:' .. ARGV[1],
   'openmusic:account:room-identity-account:' .. ARGV[1])

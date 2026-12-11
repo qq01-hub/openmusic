@@ -544,6 +544,17 @@ export interface FavoriteSong extends Song {
   category?: string;
 }
 
+export interface FavoriteAlbum {
+  id: string;
+  source: MusicSource;
+  name: string;
+  artist: string;
+  pic?: string;
+  trackCount?: number;
+  publishTime?: string;
+  savedAt?: number;
+}
+
 export interface FavoritePlatformSyncPrefs {
   /** 是否在 OpenMusic 收藏时同步到已绑定对应平台的「我喜欢」（默认关闭） */
   syncEnabled: boolean;

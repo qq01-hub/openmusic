@@ -58,6 +58,15 @@ export function supportsObjectViewBox(): boolean {
 export function normalizeCoverTrimCacheKey(url: string): string {
   if (!url) return '';
   if (url.startsWith('data:') || url.startsWith('blob:')) return '';
+  // 无一次性签名参数的同源/CDN 地址直接返回，避免列表滚屏期间高频 new URL() 分配
+  const hasSignParam = url.includes('sig=') || url.includes('ts=') || url.includes('nonce=');
+  if (!hasSignParam) {
+    if (url.startsWith('/')) {
+      const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+      return `${base}${url}`;
+    }
+    if (/^https?:\/\//i.test(url)) return url;
+  }
   try {
     const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
     const parsed = new URL(url, base);
@@ -70,6 +79,8 @@ export function normalizeCoverTrimCacheKey(url: string): string {
   }
 }
 
+const corsSafeUrlCache = new Map<string, boolean>();
+
 /**
  * 判断封面 URL 是否可安全使用 crossOrigin="anonymous" 以便进行像素边缘检测。
  * 严格限定同源路径及已实测返回 Access-Control-Allow-Origin: * 的 CDN，避免破坏无 CORS 头源（如 QQ 音乐）的直链加载。
@@ -77,15 +88,25 @@ export function normalizeCoverTrimCacheKey(url: string): string {
 export function canUseAnonymousCorsForCover(url: string): boolean {
   if (!url || url.startsWith('data:') || url.startsWith('blob:')) return false;
   if (url.startsWith('/')) return true;
+  const cached = corsSafeUrlCache.get(url);
+  if (cached !== undefined) return cached;
+  let safe = false;
   try {
     const parsed = new URL(url, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
     if (typeof window !== 'undefined' && parsed.origin === window.location.origin) {
-      return true;
+      safe = true;
+    } else {
+      safe = CORS_SAFE_COVER_HOST_RE.test(parsed.hostname);
     }
-    return CORS_SAFE_COVER_HOST_RE.test(parsed.hostname);
   } catch {
-    return false;
+    safe = false;
   }
+  if (corsSafeUrlCache.size >= 512) {
+    const oldest = corsSafeUrlCache.keys().next().value;
+    if (oldest !== undefined) corsSafeUrlCache.delete(oldest);
+  }
+  corsSafeUrlCache.set(url, safe);
+  return safe;
 }
 
 function isNearWhitePixel(r: number, g: number, b: number, a: number): boolean {

@@ -22,6 +22,7 @@ import {
   startAmbientCoverEmptyFade,
   type AmbientCoverLayerSnapshot,
 } from '../lib/ambientCoverTransition';
+import { isPerfLiteActive } from '../lib/perfGuard';
 
 interface Props {
   coverUrl: string | null | undefined;
@@ -29,10 +30,69 @@ interface Props {
 }
 
 const PALETTE_WAIT_BUDGET_MS = 420;
+const BAKED_COVER_SIZE = 96;
+const BAKED_COVER_CACHE_MAX = 24;
+const bakedCoverCache = new Map<string, string>();
 
-async function preloadDecodedImage(src: string): Promise<HTMLImageElement> {
+/**
+ * 将高分辨率封面一次性离屏烘焙为 96×96 预模糊柔光底图（耗时 < 1ms）：
+ * 消除全屏 1440×900 实时 CSS `filter: blur(44px)` 对低配 GPU 与软件合成器的每帧卷积开销，
+ * 双线性放大后的柔光氛围与大半径实时模糊视觉一致且无色带。
+ */
+function bakePreblurredAmbientPlate(
+  image: HTMLImageElement,
+  cacheKey: string,
+  brightness: number,
+  saturate: number,
+): string | null {
+  const cached = bakedCoverCache.get(cacheKey);
+  if (cached) return cached;
+  if (typeof document === 'undefined') return null;
+  if (!image.naturalWidth || !image.naturalHeight) return null;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = BAKED_COVER_SIZE;
+    canvas.height = BAKED_COVER_SIZE;
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) return null;
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(0, 0, BAKED_COVER_SIZE, BAKED_COVER_SIZE);
+    const pad = 12;
+    const supportsFilter = typeof ctx.filter === 'string';
+    if (supportsFilter) {
+      ctx.filter = `blur(7px) brightness(${brightness}) saturate(${saturate})`;
+      ctx.drawImage(image, -pad, -pad, BAKED_COVER_SIZE + pad * 2, BAKED_COVER_SIZE + pad * 2);
+      ctx.filter = 'none';
+    } else {
+      // 不支持 CanvasRenderingContext2D.filter 的环境用两级降采样获得柔和散景
+      const tiny = document.createElement('canvas');
+      tiny.width = 20;
+      tiny.height = 20;
+      const tCtx = tiny.getContext('2d', { alpha: false });
+      if (!tCtx) return null;
+      tCtx.drawImage(image, 0, 0, 20, 20);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(tiny, -pad, -pad, BAKED_COVER_SIZE + pad * 2, BAKED_COVER_SIZE + pad * 2);
+    }
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) return null;
+    bakedCoverCache.set(cacheKey, dataUrl);
+    while (bakedCoverCache.size > BAKED_COVER_CACHE_MAX) {
+      const oldest = bakedCoverCache.keys().next().value;
+      if (oldest === undefined) break;
+      bakedCoverCache.delete(oldest);
+    }
+    return dataUrl;
+  } catch {
+    // 跨域未携带 CORS 头导致 canvas tainted，静默回退
+    return null;
+  }
+}
+
+async function preloadDecodedImage(src: string, anonymousCors = false): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    if (anonymousCors) img.crossOrigin = 'anonymous';
     img.referrerPolicy = 'no-referrer';
     img.decoding = 'async';
     let settled = false;
@@ -80,7 +140,17 @@ async function resolveAndPreloadCover(coverUrl: string): Promise<{
     if (!signed) throw new Error('empty signed cover url');
     const resourceUrl = await loadSharedCoverResource(signed);
     if (!resourceUrl) throw new Error('empty shared cover resource');
-    const image = await preloadDecodedImage(resourceUrl);
+    const sameOriginOrBlob = resourceUrl.startsWith('blob:') || resourceUrl.startsWith('data:') || !/^https?:\/\//i.test(resourceUrl);
+    let image: HTMLImageElement;
+    if (sameOriginOrBlob) {
+      image = await preloadDecodedImage(resourceUrl, false);
+    } else {
+      try {
+        image = await preloadDecodedImage(resourceUrl, true);
+      } catch {
+        image = await preloadDecodedImage(resourceUrl, false);
+      }
+    }
     return { resourceUrl, image, usedProxy };
   };
 
@@ -102,6 +172,8 @@ function AmbientCoverLayerPlate({
   transitionMs: number;
 }) {
   const { resourceUrl, tuning } = snapshot;
+  const isPreblurred = resourceUrl.startsWith('data:image/jpeg');
+  const fallbackBlurPx = isPerfLiteActive() ? 14 : 24;
   return (
     <div
       className="pointer-events-none absolute inset-0 isolate bg-[#09090b]"
@@ -118,13 +190,15 @@ function AmbientCoverLayerPlate({
         src={resourceUrl}
         alt=""
         referrerPolicy="no-referrer"
-        decoding="sync"
+        decoding="async"
         className="pointer-events-none absolute inset-0 h-full w-full object-cover"
         style={{
           opacity: tuning.coverOpacity,
-          filter: `blur(44px) brightness(${tuning.imgBrightness}) saturate(${tuning.imgSaturate ?? 1.08})`,
-          transform: 'scale(1.14) translateZ(0)',
-          transition: 'opacity 500ms ease, filter 500ms ease',
+          filter: isPreblurred
+            ? undefined
+            : `blur(${fallbackBlurPx}px) brightness(${tuning.imgBrightness}) saturate(${tuning.imgSaturate ?? 1.08})`,
+          transform: isPreblurred ? 'scale(1.06) translateZ(0)' : 'scale(1.12) translateZ(0)',
+          transition: 'opacity 500ms ease',
         }}
       />
 
@@ -215,20 +289,27 @@ export default function AmbientCoverLayers({ coverUrl, className = 'absolute ins
         }
 
         const nextId = ++seqRef.current;
+        const bakeForTuning = (t: CoverBackdropTuning) => {
+          const sat = t.imgSaturate ?? 1.08;
+          const cacheKey = `${normalized}|${t.imgBrightness.toFixed(2)}|${sat.toFixed(2)}`;
+          return bakePreblurredAmbientPlate(image, cacheKey, t.imgBrightness, sat) || resourceUrl;
+        };
+        const plateUrl = bakeForTuning(resolvedTuning);
         setState((prev) => commitReadyAmbientCover(prev, {
           id: nextId,
           coverUrl: normalized,
-          resourceUrl,
+          resourceUrl: plateUrl,
           tuning: resolvedTuning,
         }));
 
         if (waitLatePalette) {
           void palettePromise.then((lateTuning) => {
             if (cancelled) return;
+            const latePlateUrl = bakeForTuning(lateTuning);
             setState((prev) => commitReadyAmbientCover(prev, {
               id: nextId,
               coverUrl: normalized,
-              resourceUrl,
+              resourceUrl: latePlateUrl,
               tuning: lateTuning,
             }));
           });

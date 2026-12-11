@@ -17,9 +17,10 @@ function getLabel(mode: PlaylistChannelFilter): string {
 interface Props {
   value: PlaylistChannelFilter;
   onChange: (mode: PlaylistChannelFilter) => void;
+  ariaLabel?: string;
 }
 
-export default function PlaylistChannelFilter({ value, onChange }: Props) {
+export default function PlaylistChannelFilter({ value, onChange, ariaLabel = '歌单渠道筛选' }: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -53,7 +54,7 @@ export default function PlaylistChannelFilter({ value, onChange }: Props) {
       {open && (
         <div
           role="listbox"
-          aria-label="歌单渠道筛选"
+          aria-label={ariaLabel}
           className="om-glass-popover absolute right-0 top-full z-50 mt-1 min-w-[8rem] rounded-xl border py-1 animate-fade-in"
         >
           {OPTIONS.map((opt, i) => (

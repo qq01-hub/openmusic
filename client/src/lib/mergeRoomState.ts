@@ -2,7 +2,7 @@ import type { RoomState } from '../types';
 import {
   isRoomStateEquivalent,
   memberTiersEqual,
-  roomQueueEqual,
+  queueItemEqual,
   roomUsersEqual,
   stringArraysEqual,
 } from './roomStateEquality';
@@ -37,7 +37,44 @@ export function mergeRoomState(incoming: RoomState, current: RoomState | null): 
       return { ...user, location: prev.location };
     });
   }
-  if (roomQueueEqual(incoming.queue, current.queue)) merged.queue = current.queue;
+  if (incoming.queue === current.queue) {
+    merged.queue = current.queue;
+  } else if (current.queue.length === 0 || incoming.queue.length === 0) {
+    merged.queue = incoming.queue.length === 0 && current.queue.length === 0 ? current.queue : incoming.queue;
+  } else {
+    // 单次扫描兼顾等价判定与未变更项引用复用：绝大多数点赞/微调不改变队列顺序，零 Map 分配
+    let sameOrder = incoming.queue.length === current.queue.length;
+    if (sameOrder) {
+      let allEqual = true;
+      for (let i = 0; i < incoming.queue.length; i += 1) {
+        if (incoming.queue[i].queueId !== current.queue[i].queueId) {
+          sameOrder = false;
+          allEqual = false;
+          break;
+        }
+        if (allEqual && !queueItemEqual(current.queue[i], incoming.queue[i])) {
+          allEqual = false;
+        }
+      }
+      if (allEqual) {
+        merged.queue = current.queue;
+      } else if (sameOrder) {
+        merged.queue = incoming.queue.map((item, i) => (
+          queueItemEqual(current.queue[i], item) ? current.queue[i] : item
+        ));
+      }
+    }
+    if (!sameOrder) {
+      const prevByQueueId = new Map<string, RoomState['queue'][number]>();
+      for (let i = 0; i < current.queue.length; i += 1) {
+        prevByQueueId.set(current.queue[i].queueId, current.queue[i]);
+      }
+      merged.queue = incoming.queue.map((item) => {
+        const prev = prevByQueueId.get(item.queueId);
+        return prev && queueItemEqual(prev, item) ? prev : item;
+      });
+    }
+  }
   if (incoming.current === current.current
     || (incoming.current && current.current && incoming.current.queueId === current.current.queueId
       && incoming.current.id === current.current.id

@@ -26,6 +26,7 @@ interface Props {
   song: Pick<QueueItem, 'queueId' | 'id' | 'source' | 'name' | 'artist' | 'pic' | 'url' | 'duration'> | null | undefined;
   visualMode: RoomVisualMode;
   isPlaying: boolean;
+  occluded?: boolean;
   immersivePanelFocus?: 'search' | 'queue' | 'chat' | null;
 }
 
@@ -33,6 +34,7 @@ export default memo(function RoomAmbientBackground({
   song,
   visualMode,
   isPlaying,
+  occluded = false,
   immersivePanelFocus = null,
 }: Props) {
   const coverUrl = song ? getCoverUrl(song, 'medium') : null;
@@ -153,7 +155,7 @@ export default memo(function RoomAmbientBackground({
     const syncVideoVisibility = () => {
       const video = localVideoRef.current;
       if (!video) return;
-      if (isHostPageHidden()) {
+      if (occluded || isHostPageHidden()) {
         video.pause();
       } else {
         void video.play().catch(() => undefined);
@@ -161,7 +163,7 @@ export default memo(function RoomAmbientBackground({
     };
     syncVideoVisibility();
     return subscribeHostVisibility(syncVideoVisibility);
-  }, [localMedia?.type, localMedia?.url]);
+  }, [localMedia?.type, localMedia?.url, occluded]);
 
   const showGalaxyShader = shaderPreset !== undefined;
   const hasCustomMedia = Boolean(bgStyle.media && (localMedia?.url || bgStyle.media !== LOCAL_BACKGROUND_MEDIA_REF));
@@ -169,7 +171,7 @@ export default memo(function RoomAmbientBackground({
   const transparentShaderBg = hasCustomMedia;
 
   useEffect(() => {
-    if (!showGalaxyShader) {
+    if (!showGalaxyShader || occluded) {
       void syncGalaxyHandGestureMode('off');
       return;
     }
@@ -177,18 +179,22 @@ export default memo(function RoomAmbientBackground({
     return () => {
       void syncGalaxyHandGestureMode('off');
     };
-  }, [showGalaxyShader]);
+  }, [showGalaxyShader, occluded]);
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden" aria-hidden={effectiveVisualMode !== 'folia' || undefined}>
-      {effectiveVisualMode === 'folia' ? <Suspense fallback={null}><FoliaBackground song={song} isPlaying={isPlaying} /></Suspense> : null}
+    <div
+      className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+      style={occluded ? { contentVisibility: 'hidden' } : undefined}
+      aria-hidden={occluded || effectiveVisualMode !== 'folia' || undefined}
+    >
+      {effectiveVisualMode === 'folia' ? <Suspense fallback={null}><FoliaBackground song={song} isPlaying={isPlaying} paused={occluded} /></Suspense> : null}
       {localMedia?.type.startsWith('video/') ? (
         <video
           ref={localVideoRef}
           className="absolute inset-0 h-full w-full object-cover"
           src={localMedia.url}
           style={{ opacity: bgStyle.opacity }}
-          autoPlay
+          autoPlay={!occluded}
           loop
           muted
           playsInline
@@ -225,6 +231,7 @@ export default memo(function RoomAmbientBackground({
               isPlaying={isPlaying}
               song={song}
               transparentBg={transparentShaderBg}
+              paused={occluded}
             />
           ) : (
             <GalaxyBackground
@@ -234,6 +241,7 @@ export default memo(function RoomAmbientBackground({
               song={song}
               immersivePanelFocus={immersivePanelFocus}
               transparentBg={transparentShaderBg}
+              paused={occluded}
             />
           )}
         </Suspense>
@@ -244,7 +252,7 @@ export default memo(function RoomAmbientBackground({
             className="absolute inset-0"
             style={hasCustomMedia ? { opacity: Math.max(0.55, 1 - (1 - bgStyle.opacity) * 0.55) } : undefined}
           >
-            <SonicWorkshopBackground isPlaying={isPlaying} song={song} />
+            <SonicWorkshopBackground isPlaying={isPlaying} song={song} paused={occluded} />
           </div>
         </Suspense>
       ) : null}

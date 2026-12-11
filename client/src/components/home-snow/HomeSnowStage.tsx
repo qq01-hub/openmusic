@@ -20,6 +20,7 @@ import {
   type AgySnowVariant,
 } from '../../lib/homeSnowEngine';
 import { isWeakPlaybackDevice } from '../../lib/weakPlaybackDevice';
+import { isPerfLiteActive } from '../../lib/perfGuard';
 
 export interface HomeSnowStageProps {
   paused?: boolean;
@@ -209,7 +210,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
         frostH: 0,
         frostTopRightR: 20,
         frostBottomLeftR: 20,
-        frostGrow: reducedMotion ? 1 : 0,
+        frostGrow: 1,
         lastHostW: 0,
         lastFallH: 0,
         lastRadius: -1,
@@ -233,7 +234,7 @@ const HomeSnowStage = memo(function HomeSnowStage({
         frostH: 0,
         frostTopRightR: 20,
         frostBottomLeftR: 20,
-        frostGrow: reducedMotion ? 1 : 0,
+        frostGrow: 1,
         lastHostW: 0,
         lastFallH: 0,
         lastRadius: -1,
@@ -253,12 +254,25 @@ const HomeSnowStage = memo(function HomeSnowStage({
         ctx: item.frostCtx,
         width: item.frostW,
         height: item.frostH,
-        grow: reducedMotion ? 1 : item.frostGrow,
+        grow: 1,
         topRightRadius: item.frostTopRightR,
         bottomLeftRadius: item.frostBottomLeftR,
         variant: item.variant,
         palette: AGY_DARK_FROST_PALETTE,
       });
+      // 用纯 GPU opacity 淡入代替 120Hz 连续 4 秒反复递归重绘几百条冰晶路径
+      if (item.frostCanvas && item.frostCanvas.dataset.frostShown !== '1') {
+        item.frostCanvas.dataset.frostShown = '1';
+        if (reducedMotion) {
+          item.frostCanvas.style.opacity = '1';
+        } else {
+          item.frostCanvas.style.opacity = '0';
+          item.frostCanvas.style.transition = 'opacity 1400ms cubic-bezier(0.22, 1, 0.36, 1)';
+          window.requestAnimationFrame(() => {
+            if (item.frostCanvas) item.frostCanvas.style.opacity = '1';
+          });
+        }
+      }
     };
 
     const syncTarget = (item: TargetRuntime, forceFrost = false) => {
@@ -488,10 +502,16 @@ const HomeSnowStage = memo(function HomeSnowStage({
         return;
       }
 
-      const anyActivePuffOrGrow = runtimes.some(
-        (item) => item.sim.hasActiveMotion() || (!reducedMotion && item.frostGrow < 0.997),
-      );
-      if (!anyActivePuffOrGrow && lastDrawTs > 0 && ts - lastDrawTs < 30) {
+      // 滚动期间跳过 2D Canvas 飘雪重绘，让滚动帧 100% 留给合成器与主线程响应
+      if (scrollingRef.current) {
+        lastStepTs = ts;
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+
+      const anyActivePuff = runtimes.some((item) => item.sim.hasActiveMotion());
+      const minIntervalMs = isPerfLiteActive() ? 52 : (anyActivePuff ? 24 : 34);
+      if (lastDrawTs > 0 && ts - lastDrawTs < minIntervalMs) {
         rafId = window.requestAnimationFrame(tick);
         return;
       }
@@ -508,16 +528,6 @@ const HomeSnowStage = memo(function HomeSnowStage({
         if (item.snowCtx) {
           item.snowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
           item.sim.stepAndDraw(item.snowCtx, elapsedSec, rawDt, AGY_DARK_SNOW_PALETTE, speedScale);
-        }
-
-        if (!reducedMotion && item.frostGrow < 1 && item.frostCtx) {
-          const diff = 1 - item.frostGrow;
-          if (diff > 0.003) {
-            item.frostGrow += diff * Math.min(1, rawDt * 1.35);
-          } else {
-            item.frostGrow = 1;
-          }
-          paintFrost(item);
         }
       }
 

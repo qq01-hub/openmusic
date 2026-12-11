@@ -13,6 +13,7 @@ import {
   CHAT_PHOTO_CLASS,
   CHAT_STICKER_CLASS,
   canRecallChatMessage,
+  formatChatFullTime,
   formatChatTime,
   isChatStickerMessage,
   tokenizeMentionSegments,
@@ -439,12 +440,20 @@ function ChatMessageRow({
   animateIn = false,
   onContentResize,
 }: ChatMessageRowProps) {
-  const [menuPos, setMenuPos] = useState<ChatMessageMenuPos | null>(null);
-  const [expandProcessingSteps, setExpandProcessingSteps] = useState(false);
-  const hasAiProcessing = Boolean(aiProcessing);
+  const [menuState, setMenuState] = useState<{ id: string; pos: ChatMessageMenuPos } | null>(null);
+  const [expandedForId, setExpandedForId] = useState<string | null>(null);
+  const menuPos = menuState?.id === msg.id ? menuState.pos : null;
+  const expandProcessingSteps = expandedForId === msg.id;
+  const aiProcSig = aiProcessing
+    ? `${aiProcessing.status}:${aiProcessing.stepText || ''}:${aiProcessing.error || ''}:${aiProcessing.thoughtSteps?.length || 0}`
+    : '';
+  const prevAiProcRef = useRef({ id: msg.id, sig: aiProcSig });
   useLayoutEffect(() => {
+    const prev = prevAiProcRef.current;
+    prevAiProcRef.current = { id: msg.id, sig: aiProcSig };
+    if (prev.id !== msg.id || prev.sig === aiProcSig) return;
     onContentResize?.();
-  }, [hasAiProcessing, aiProcessing?.status, aiProcessing?.stepText, aiProcessing?.error, aiProcessing?.thoughtSteps?.length, onContentResize]);
+  }, [msg.id, aiProcSig, onContentResize]);
   const myAvatarUrl = useRoomStore((s) => s.avatar_url);
   const { userMap, nicknames } = getRoomUserIndex(room.users);
   const canRecall = canRecallChatMessage(msg, myUserId, {
@@ -454,13 +463,13 @@ function ChatMessageRow({
     adminIds: room.adminIds,
   });
 
-  const closeMenu = useCallback(() => setMenuPos(null), []);
+  const closeMenu = useCallback(() => setMenuState(null), []);
 
   const handleContextMenu = useCallback((event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    setMenuPos({ x: event.clientX, y: event.clientY });
-  }, []);
+    setMenuState({ id: msg.id, pos: { x: event.clientX, y: event.clientY } });
+  }, [msg.id]);
 
   if (msg.kind === 'welcome') {
     if (pureMode) return null;
@@ -590,24 +599,23 @@ function ChatMessageRow({
       );
     }
     return (
-      <Tooltip content="查看大图">
-        <button
-          type="button"
-          onClick={() => onPreviewImage(msg.imageUrl!)}
-          className="block cursor-zoom-in overflow-hidden rounded-lg"
-          aria-label="查看聊天图片"
-        >
-          <img
-            src={getChatImageDisplayUrl(msg.imageUrl, msg.imageKey)}
-            alt="聊天图片"
-            loading="lazy"
-            className={CHAT_PHOTO_CLASS}
-            decoding="async"
-            fetchPriority="low"
-            onLoad={onContentResize}
-          />
-        </button>
-      </Tooltip>
+      <button
+        type="button"
+        onClick={() => onPreviewImage(msg.imageUrl!)}
+        data-tip="查看大图"
+        className="block cursor-zoom-in overflow-hidden rounded-lg"
+        aria-label="查看聊天图片"
+      >
+        <img
+          src={getChatImageDisplayUrl(msg.imageUrl, msg.imageKey)}
+          alt="聊天图片"
+          loading="lazy"
+          className={CHAT_PHOTO_CLASS}
+          decoding="async"
+          fetchPriority="low"
+          onLoad={onContentResize}
+        />
+      </button>
     );
   };
 
@@ -662,14 +670,13 @@ function ChatMessageRow({
             memberTier={userMemberTier}
           />
           {msg.timestamp > 0 && (
-            <Tooltip content={new Date(msg.timestamp).toLocaleString('zh-CN')} side="bottom">
-              <time
-                dateTime={new Date(msg.timestamp).toISOString()}
-                className="text-[10px] text-netease-muted/65 tabular-nums whitespace-nowrap"
-              >
-                {formatChatTime(msg.timestamp)}
-              </time>
-            </Tooltip>
+            <time
+              data-tip={formatChatFullTime(msg.timestamp)}
+              data-tip-side="bottom"
+              className="text-[10px] text-netease-muted/65 tabular-nums whitespace-nowrap"
+            >
+              {formatChatTime(msg.timestamp)}
+            </time>
           )}
         </div>
         <div className={`flex min-w-0 max-w-full items-start gap-1.5 ${isMe ? 'flex-row-reverse justify-end' : ''}`}>
@@ -695,6 +702,7 @@ function ChatMessageRow({
                 {renderPhotoContent()}
                 {isAiBot ? (
                   <AiMessageContent
+                    key={msg.id}
                     msgId={msg.id}
                     timestamp={msg.timestamp}
                     messageText={msg.text || ''}
@@ -743,7 +751,7 @@ function ChatMessageRow({
                     <button
                       type="button"
                       onClick={() => {
-                        setExpandProcessingSteps((v) => !v);
+                        setExpandedForId((cur) => (cur === msg.id ? null : msg.id));
                         requestAnimationFrame(() => onContentResize?.());
                       }}
                       className={`flex flex-shrink-0 items-center gap-0.5 rounded px-1 py-0 text-[9.5px] hover:bg-white/10 hover:text-white/90 focus-visible:outline focus-visible:outline-2 ${
@@ -768,60 +776,63 @@ function ChatMessageRow({
                 )}
               </div>
             )}
-            <ChatMessageReactions
-              reactions={msg.reactions}
-              myUserId={myUserId}
-              alignEnd={isMe}
-              onToggle={(emoji) => onToggleReaction(msg.id, emoji)}
-              containerRef={chatPanelRef}
-              scrollRoot={chatScrollRoot}
-            />
+            {msg.reactions && msg.reactions.length > 0 && (
+              <ChatMessageReactions
+                key={msg.id}
+                reactions={msg.reactions}
+                myUserId={myUserId}
+                alignEnd={isMe}
+                onToggle={(emoji) => onToggleReaction(msg.id, emoji)}
+                containerRef={chatPanelRef}
+                scrollRoot={chatScrollRoot}
+              />
+            )}
           </div>
           <div
             className={`relative mt-1 flex flex-col gap-0.5 transition-opacity ${
               reactionPickerOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
             }`}
           >
-            <Tooltip content="回复">
-              <button
-                type="button"
-                onClick={() => onReply(msg)}
-                className="om-press rounded p-0.5 text-netease-muted hover:bg-white/10 hover:text-white"
-                aria-label="回复"
-              >
-                <Reply className="h-3 w-3" />
-              </button>
-            </Tooltip>
-            <Tooltip content="点评表情">
-              <button
-                type="button"
-                disabled={chatMuted}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => onOpenReactionPicker(reactionPickerOpen ? null : msg.id)}
-                className="om-press rounded p-0.5 text-netease-muted hover:bg-white/10 hover:text-white disabled:opacity-40"
-                aria-label="点评表情"
-              >
-                <Smile className="h-3 w-3" />
-              </button>
-            </Tooltip>
+            <button
+              type="button"
+              onClick={() => onReply(msg)}
+              data-tip="回复"
+              className="om-press rounded p-0.5 text-netease-muted hover:bg-white/10 hover:text-white"
+              aria-label="回复"
+            >
+              <Reply className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              disabled={chatMuted}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onOpenReactionPicker(reactionPickerOpen ? null : msg.id)}
+              data-tip="点评表情"
+              className="om-press rounded p-0.5 text-netease-muted hover:bg-white/10 hover:text-white disabled:opacity-40"
+              aria-label="点评表情"
+            >
+              <Smile className="h-3 w-3" />
+            </button>
             {isStickerImage && msg.imageUrl && !isPureStickerHidden && (
-              <StickerSaveButton imageUrl={msg.imageUrl} imageKey={msg.imageKey} />
+              <StickerSaveButton key={msg.id} imageUrl={msg.imageUrl} imageKey={msg.imageKey} />
             )}
           </div>
         </div>
       </div>
 
-      <ChatMessageContextMenu
-        open={menuPos !== null}
-        pos={menuPos}
-        canRecall={Boolean(canRecall && onRecall)}
-        chatMuted={chatMuted}
-        containerRef={chatPanelRef}
-        onClose={closeMenu}
-        onRecall={() => onRecall?.(msg)}
-        onReaction={() => onOpenReactionPicker(msg.id)}
-        onReply={() => onReply(msg)}
-      />
+      {menuPos !== null && (
+        <ChatMessageContextMenu
+          open
+          pos={menuPos}
+          canRecall={Boolean(canRecall && onRecall)}
+          chatMuted={chatMuted}
+          containerRef={chatPanelRef}
+          onClose={closeMenu}
+          onRecall={() => onRecall?.(msg)}
+          onReaction={() => onOpenReactionPicker(msg.id)}
+          onReply={() => onReply(msg)}
+        />
+      )}
     </div>
   );
 }

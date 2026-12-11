@@ -83,22 +83,71 @@ async function fetchMetingPlaylists(
 export async function importPlaylist(
   platform: PlaylistPlatform,
   input: string,
+  signal?: AbortSignal,
 ): Promise<PlaylistImportResult> {
+  const timeoutMs = 120000;
+  const deadlineAt = Date.now() + timeoutMs;
   const res = await fetchWithTimeout(
     '/api/music/playlist/import',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal,
       body: JSON.stringify({ platform, input: input.trim() }),
     },
-    120000,
+    timeoutMs,
   );
 
-  const data = await res.json().catch(() => ({}));
+  const data = await new Promise<Record<string, unknown>>((resolve, reject) => {
+    if (signal?.aborted) {
+      void res.body?.cancel?.().catch(() => {});
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const remainingMs = Math.max(0, deadlineAt - Date.now());
+    if (remainingMs === 0) {
+      void res.body?.cancel?.().catch(() => {});
+      reject(new DOMException('Request timeout', 'AbortError'));
+      return;
+    }
+    let settled = false;
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const abortRead = (message: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      void res.body?.cancel?.().catch(() => {});
+      reject(new DOMException(message, 'AbortError'));
+    };
+    const onAbort = () => abortRead('Aborted');
+    const timer = window.setTimeout(() => abortRead('Request timeout'), remainingMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    res.json().then(
+      (parsed) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve((parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (signal?.aborted || ((err instanceof DOMException || err instanceof Error) && err.name === 'AbortError')) {
+          reject(err instanceof Error ? err : new DOMException('Aborted', 'AbortError'));
+        } else {
+          resolve({});
+        }
+      },
+    );
+  });
   if (!res.ok) {
     throw new Error(typeof data.error === 'string' ? data.error : '歌单导入失败');
   }
-  return data as PlaylistImportResult;
+  return data as unknown as PlaylistImportResult;
 }
 
 export type PlaylistChannelFilter = 'all' | 'netease' | 'qq' | 'kugou' | 'qishui';

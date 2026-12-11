@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Renderer, Program, Mesh, Color, Triangle } from 'ogl';
 import { isHostPageHidden, subscribeHostVisibility } from '../../hooks/useVisualRenderPolicy';
+import { isSoftwareWebGlRenderer } from '../../lib/perfGuard';
 import {
   advanceAuroraElapsedMs,
   computeAuroraRenderDpr,
@@ -186,6 +187,10 @@ export default function Aurora({
   useEffect(() => {
     const ctn = ctnDom.current;
     if (!ctn) return;
+    if (isSoftwareWebGlRenderer()) {
+      propsRef.current.onUnavailable?.();
+      return;
+    }
 
     let renderer: Renderer;
     try {

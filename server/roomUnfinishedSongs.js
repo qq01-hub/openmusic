@@ -3,7 +3,7 @@ import { getRedisClient, isRedisEnabled } from './roomStorage.js';
 export const UNFINISHED_SONGS_KEY_PREFIX = 'openmusic:owner:unfinished_songs:v1:';
 export const UNFINISHED_SONGS_TTL_SEC = 15 * 24 * 60 * 60;
 export const UNFINISHED_SONGS_TTL_MS = UNFINISHED_SONGS_TTL_SEC * 1000;
-export const MAX_UNFINISHED_SONGS = 200;
+export const MAX_UNFINISHED_SONGS = 501;
 
 const VALID_SOURCES = new Set(['netease', 'tencent', 'kugou', 'qishui']);
 const AUTO_RANDOM_REQUESTERS = new Set(['私人漫游', '收藏随机', '全房合拍', '指定歌单', '歌手随机']);
@@ -33,16 +33,60 @@ export function primaryUnfinishedSongsOwnerKey({ ownerAccountId, creatorId } = {
 }
 
 function enqueueOwnerOp(key, task) {
-  if (!key) return task();
+  if (!key) return Promise.resolve().then(task);
   const prev = pendingOwnerOperations.get(key) || Promise.resolve();
-  const next = prev.catch(() => undefined).then(task);
-  const tracked = next.finally(() => {
+  const next = prev.then(task);
+  const tracked = next.then(() => undefined, () => undefined).finally(() => {
     if (pendingOwnerOperations.get(key) === tracked) {
       pendingOwnerOperations.delete(key);
     }
   });
   pendingOwnerOperations.set(key, tracked);
   return next;
+}
+
+const UNFINISHED_REPLACE_CAS_LUA = `
+local expectedKey = KEYS[1]
+local primaryKey = KEYS[2]
+local expectedRaw = ARGV[1]
+local nextRaw = ARGV[2]
+local ttlSec = tonumber(ARGV[3])
+local cur = redis.call('GET', expectedKey)
+if not cur then return 0 end
+if cur ~= expectedRaw then return -1 end
+if primaryKey ~= expectedKey then
+  local existingPrimary = redis.call('GET', primaryKey)
+  if existingPrimary then return -1 end
+end
+redis.call('SET', primaryKey, nextRaw, 'EX', ttlSec)
+if primaryKey ~= expectedKey then
+  redis.call('DEL', expectedKey)
+end
+for i = 3, #KEYS do
+  if KEYS[i] ~= primaryKey then
+    redis.call('DEL', KEYS[i])
+  end
+end
+return 1
+`;
+
+const UNFINISHED_CLEAR_CAS_LUA = `
+local expectedKey = KEYS[1]
+local expectedRaw = ARGV[1]
+local cur = redis.call('GET', expectedKey)
+if not cur then return 0 end
+if cur ~= expectedRaw then return -1 end
+redis.call('DEL', expectedKey)
+return 1
+`;
+
+function attachRecordSnapshotMeta(record, storageKey, rawSnapshot) {
+  if (!record || typeof record !== 'object') return record;
+  Object.defineProperties(record, {
+    _storageKey: { value: String(storageKey || ''), enumerable: false, configurable: true },
+    _rawSnapshot: { value: String(rawSnapshot || ''), enumerable: false, configurable: true },
+  });
+  return record;
 }
 
 async function waitPendingOwnerOps(keys) {
@@ -73,8 +117,9 @@ export function normalizeUnfinishedSong(song) {
   const album = String(song.album || '').trim().slice(0, 200);
   const pic = String(song.pic || '').trim().slice(0, 2048);
   const rawDuration = Number(song.duration);
+  // 房间内与未播归档默认以毫秒存储；仅兼容历史遗留的秒级字段（< 1000 视为秒），避免 5000ms 等短曲被误放大 1000 倍
   const duration = Number.isFinite(rawDuration) && rawDuration > 0
-    ? Math.round(rawDuration < 10_000 ? rawDuration * 1000 : rawDuration)
+    ? Math.round(rawDuration < 1_000 ? rawDuration * 1000 : rawDuration)
     : undefined;
   return {
     id,
@@ -221,7 +266,7 @@ export async function getUnfinishedSongsForOwner({ ownerAccountId, creatorId } =
       await client.del(key);
       continue;
     }
-    return parsed;
+    return attachRecordSnapshotMeta(parsed, key, raw);
   }
   return null;
 }
@@ -229,11 +274,157 @@ export async function getUnfinishedSongsForOwner({ ownerAccountId, creatorId } =
 export async function clearUnfinishedSongsForOwner({ ownerAccountId, creatorId } = {}) {
   const keys = buildUnfinishedSongsOwnerKeys({ ownerAccountId, creatorId });
   if (keys.length === 0) return false;
-  await waitPendingOwnerOps(keys);
-  const client = getRedisClient();
-  if (!isRedisEnabled() || !client) return false;
-  await Promise.all(keys.map((key) => client.del(key)));
-  return true;
+  const primaryKey = keys[0];
+  return enqueueOwnerOp(primaryKey, async () => {
+    const otherKeys = keys.slice(1);
+    if (otherKeys.length > 0) await waitPendingOwnerOps(otherKeys);
+    const client = getRedisClient();
+    if (!isRedisEnabled() || !client) return false;
+    await Promise.all(keys.map((key) => client.del(key)));
+    return true;
+  });
+}
+
+export async function clearUnfinishedSongsIfMatches({ ownerAccountId, creatorId } = {}, expectedRecord) {
+  const keys = buildUnfinishedSongsOwnerKeys({ ownerAccountId, creatorId });
+  const expectedKey = String(expectedRecord?._storageKey || keys[0] || '');
+  const expectedRaw = typeof expectedRecord?._rawSnapshot === 'string' ? expectedRecord._rawSnapshot : '';
+  if (!expectedKey) return { cleared: false, stale: false, replacedByNewer: false };
+  if (!expectedRaw) {
+    const cleared = await clearUnfinishedSongsForOwner({ ownerAccountId, creatorId });
+    return { cleared, stale: false, replacedByNewer: false };
+  }
+  const lockKey = keys[0] || expectedKey;
+  return enqueueOwnerOp(lockKey, async () => {
+    const otherKeys = keys.filter((k) => k !== lockKey);
+    if (expectedKey !== lockKey && !otherKeys.includes(expectedKey)) otherKeys.push(expectedKey);
+    if (otherKeys.length > 0) await waitPendingOwnerOps(otherKeys);
+    const client = getRedisClient();
+    if (!isRedisEnabled() || !client) return { cleared: false, stale: false, replacedByNewer: false };
+    let status;
+    if (typeof client.eval === 'function') {
+      status = Number(await client.eval(UNFINISHED_CLEAR_CAS_LUA, {
+        keys: [expectedKey],
+        arguments: [expectedRaw],
+      }));
+    } else {
+      const cur = await client.get(expectedKey);
+      if (!cur) {
+        status = 0;
+      } else if (cur !== expectedRaw) {
+        status = -1;
+      } else {
+        await client.del(expectedKey);
+        status = 1;
+      }
+    }
+    if (status === 1) return { cleared: true, stale: false, replacedByNewer: false };
+    if (status === -1) return { cleared: false, stale: true, replacedByNewer: true };
+    return { cleared: false, stale: true, replacedByNewer: false };
+  });
+}
+
+export async function replaceUnfinishedSongsForOwner(
+  { ownerAccountId, creatorId } = {},
+  record,
+  remainingSongs,
+  options = {},
+) {
+  const keys = buildUnfinishedSongsOwnerKeys({ ownerAccountId, creatorId });
+  const primaryKey = keys[0] || '';
+  if (!primaryKey) return { saved: false, count: 0 };
+
+  const requireMatch = options?.requireMatch === true && typeof record?._rawSnapshot === 'string' && record._rawSnapshot.length > 0;
+  const expectedKey = String(record?._storageKey || primaryKey);
+  const expectedRaw = requireMatch ? record._rawSnapshot : '';
+
+  const seen = new Set();
+  const songs = [];
+  for (const item of Array.isArray(remainingSongs) ? remainingSongs : []) {
+    if (songs.length >= MAX_UNFINISHED_SONGS) break;
+    const normalized = normalizeUnfinishedSong(item);
+    if (!normalized) continue;
+    const dedupeKey = `${normalized.source}:${normalized.id}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    songs.push(normalized);
+  }
+
+  if (songs.length === 0) {
+    if (requireMatch) {
+      const res = await clearUnfinishedSongsIfMatches({ ownerAccountId, creatorId }, record);
+      return { saved: false, count: 0, stale: res.stale, replacedByNewer: res.replacedByNewer };
+    }
+    await clearUnfinishedSongsForOwner({ ownerAccountId, creatorId });
+    return { saved: false, count: 0 };
+  }
+
+  const now = Date.now();
+  const ttlSec = computeRemainingTtlSec(record?.savedAt, now);
+  if (ttlSec <= 0) {
+    if (requireMatch) {
+      const res = await clearUnfinishedSongsIfMatches({ ownerAccountId, creatorId }, record);
+      return { saved: false, count: 0, stale: res.stale, replacedByNewer: res.replacedByNewer };
+    }
+    await clearUnfinishedSongsForOwner({ ownerAccountId, creatorId });
+    return { saved: false, count: 0 };
+  }
+
+  const nextRecord = {
+    v: 1,
+    savedAt: Number.isFinite(Number(record?.savedAt)) && Number(record?.savedAt) > 0 ? Number(record.savedAt) : now,
+    roomId: String(record?.roomId || '').trim().toUpperCase().slice(0, 16),
+    roomName: String(record?.roomName || '').trim().slice(0, 64),
+    reason: String(record?.reason || 'destroy').trim().slice(0, 32),
+    songs,
+  };
+  const nextRaw = JSON.stringify(nextRecord);
+
+  return enqueueOwnerOp(primaryKey, async () => {
+    const otherKeys = keys.slice(1);
+    if (expectedKey !== primaryKey && !otherKeys.includes(expectedKey)) otherKeys.push(expectedKey);
+    if (otherKeys.length > 0) await waitPendingOwnerOps(otherKeys);
+    const client = getRedisClient();
+    if (!isRedisEnabled() || !client) return { saved: false, count: 0 };
+
+    if (requireMatch) {
+      const redundantKeys = keys.filter((k) => k !== primaryKey && k !== expectedKey);
+      let status;
+      if (typeof client.eval === 'function') {
+        status = Number(await client.eval(UNFINISHED_REPLACE_CAS_LUA, {
+          keys: [expectedKey, primaryKey, ...redundantKeys],
+          arguments: [expectedRaw, nextRaw, String(ttlSec)],
+        }));
+      } else {
+        const cur = await client.get(expectedKey);
+        if (!cur) {
+          status = 0;
+        } else if (cur !== expectedRaw) {
+          status = -1;
+        } else if (primaryKey !== expectedKey && (await client.get(primaryKey))) {
+          status = -1;
+        } else {
+          await client.set(primaryKey, nextRaw, { EX: ttlSec });
+          if (primaryKey !== expectedKey) await client.del(expectedKey);
+          if (redundantKeys.length > 0) {
+            await Promise.all(redundantKeys.map((key) => client.del(key)));
+          }
+          status = 1;
+        }
+      }
+      if (status !== 1) {
+        return { saved: false, count: 0, stale: true, replacedByNewer: status === -1 };
+      }
+      return { saved: true, count: songs.length, record: attachRecordSnapshotMeta(nextRecord, primaryKey, nextRaw) };
+    }
+
+    await client.set(primaryKey, nextRaw, { EX: ttlSec });
+    const redundantKeys = keys.slice(1);
+    if (redundantKeys.length > 0) {
+      await Promise.all(redundantKeys.map((key) => client.del(key)));
+    }
+    return { saved: true, count: songs.length, record: attachRecordSnapshotMeta(nextRecord, primaryKey, nextRaw) };
+  });
 }
 
 export async function migrateUnfinishedSongsForOwner(fromUserId, toAccountId) {

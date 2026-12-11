@@ -6,12 +6,16 @@ import { isPureModeDisguiseActive } from './roomPureMode';
 export const SITE_NAME = 'OpenMusic';
 export const GITHUB_REPO_URL = 'https://github.com/qq01-hub/openmusic';
 export const GITHUB_RELEASES_URL = 'https://github.com/qq01-hub/openmusic/releases';
+export const DOCKER_HUB_URL = 'https://hub.docker.com/r/w3126197382/openmusic';
+export const LICENSE_URL = 'https://github.com/qq01-hub/openmusic/blob/main/LICENSE';
+export const ENTITY_DISAMBIGUATION =
+  'OpenMusic（在线一起听歌平台）是一款免费开源的网页端多人实时同步听歌与在线点歌房工具，面向异地情侣、远方好友与宿舍室友，打开浏览器即可共享播放进度、跨平台搜索点歌与边听边聊（与 IRCAM OpenMusic 作曲软件及 AI 音乐生成模型无关）。';
 
 export const DEFAULT_TITLE = '一起听歌 - 和喜欢的人 听同一首歌 | OpenMusic';
 export const DEFAULT_DESCRIPTION =
   'OpenMusic 是一款免费的在线一起听歌平台，支持多人实时同步播放、共同点歌与边听边聊。无论情侣异地、室友宿舍还是远方好友，只需创建房间并分享链接，就能同步听同一首歌。支持全网曲库搜索与歌词实时滚动，打开浏览器即可使用，无需下载安装客户端。';
 export const DEFAULT_KEYWORDS =
-  '一起听歌,在线一起听歌,多人听歌,和朋友一起听歌,异地情侣一起听歌,同步听歌网站,多人点歌房,桌面悬浮歌词,OpenMusic';
+  '一起听歌,在线一起听歌,一起听歌网站,多人听歌,和朋友一起听歌,异地情侣一起听歌,同步听歌网站,多人点歌房,桌面悬浮歌词,OpenMusic';
 
 export const DEFAULT_HERO_HEADLINE = '和喜欢的人';
 export const DEFAULT_HERO_SUBLINE = '听同一首歌';
@@ -20,10 +24,12 @@ export const DEFAULT_ABOUT_TEXT =
   'OpenMusic 是免费的在线多人同步听歌平台。打开浏览器创建房间并分享链接，异地情侣、远方好友或宿舍室友即可实时同步进度、共同点歌、边看滚动歌词边聊天，支持网页即用及 Windows / Android 客户端。';
 
 const FEATURE_LIST = [
-  '多人房间进度实时同步，异地远程同频听同一首歌',
-  '支持多平台曲库搜索、轮流点歌、全房合拍与歌手随机',
-  '实时滚动双语歌词、桌面悬浮歌词与房间聊天互动',
-  '免费打开浏览器即用，同时提供 Windows 桌面端与 Android 客户端',
+  '多人房间进度毫秒级实时同步，异地远程同频听同一首歌',
+  '免费免下载，打开浏览器建房或输入 6 位房间号即可加入',
+  '支持多平台曲库搜索、歌单导入、用户轮播、全房合拍与歌手随机',
+  '实时滚动双语歌词、房间实时聊天互动与内置 AI 自然语言点歌助手',
+  '提供沉浸舞台视觉、办公纯净伪装模式与 Windows 桌面悬浮歌词',
+  '网页版、Windows 桌面端、Android 客户端互通，且代码开源支持 Docker 自部署',
 ];
 
 export const GUIDE_STEPS: { step: string; title: string; desc: string }[] = [
@@ -190,8 +196,155 @@ export const CHANGELOG_HIGHLIGHTS: { version: string; date: string; title: strin
   },
 ];
 
+export const TOGETHER_SCENARIOS: {
+  id: string;
+  title: string;
+  audience: string;
+  pain: string;
+  solution: string;
+  recommendedMode: string;
+}[] = [
+  {
+    id: 'couple',
+    title: '异地情侣同步听歌',
+    audience: '异地恋 / 跨国情侣',
+    pain: '传统聊天软件连麦播歌容易不同步、一方用网易云另一方用 QQ 音乐无法互相拉房。',
+    solution: '在 OpenMusic 创建带访问密码的私密房间并分享链接，双方打开浏览器即可毫秒级同步播放进度、暂停、拖拽与双语滚动歌词，还可以边听边聊、点赞触发同频动效。',
+    recommendedMode: '顺序播放 / 全房合拍',
+  },
+  {
+    id: 'friends',
+    title: '宿舍室友与好友多人点歌房',
+    audience: '宿舍 / 群友 / 游戏开黑伙伴',
+    pain: '多人聚会或语音开黑时容易出现单人霸榜刷歌，或者切歌抢麦混乱。',
+    solution: '建立多人点歌房后切换「用户轮播」模式，系统按成员轮流排歌；房主还可配置每人点歌上限、点歌冷却时间、禁播词与投票切歌，保持队列秩序。',
+    recommendedMode: '用户轮播',
+  },
+  {
+    id: 'study',
+    title: '云自习与深夜低打扰陪伴',
+    audience: '考研自习 / 深夜加班 / 失眠陪伴',
+    pain: '想找安静的在线听歌陪伴空间，但不想加好友、不想语音尬聊、也不想队列播完突然安静。',
+    solution: '可直接进入公开大厅挑选安静歌单房间，或自建房间开启「收藏随机」「歌手随机」自动续播；配合深色沉浸界面，做到低压力长时间背景音乐陪伴。',
+    recommendedMode: '收藏随机 / 歌手随机',
+  },
+  {
+    id: 'office',
+    title: '办公与学习纯净听歌',
+    audience: '上班族 / 实验室与图书馆用户',
+    pain: '公共办公场景下，页面动态封面、聊天表情或明显的音乐标签页标题容易显得突兀。',
+    solution: '一键开启「办公纯净模式」，自动隐藏动效、热榜与聊天贴纸，并伪装浏览器标签页标题和图标；Windows 客户端还支持系统级桌面悬浮歌词与快捷键收藏。',
+    recommendedMode: '顺序播放 / 收藏随机',
+  },
+  {
+    id: 'cross-device',
+    title: '跨设备与免安装即时互通',
+    audience: 'iPhone / Android / Windows / macOS 混用用户',
+    pain: '和朋友用的手机电脑系统不同、音乐 App 会员不互通，每次想一起听都要折腾下载注册。',
+    solution: 'OpenMusic 基于统一 Web 实时同步协议，电脑浏览器、iPhone Safari、Windows 桌面端与 Android 客户端可随时进入同一个 6 位房间号同频听歌。',
+    recommendedMode: '全模式通用',
+  },
+  {
+    id: 'self-host',
+    title: '私人服务器与团队开源自部署',
+    audience: 'NAS 玩家 / 技术团队 / 私有听歌房需求',
+    pain: '希望完全掌控自己的房间数据、曲库服务与私有成员权限，不依赖第三方托管服务。',
+    solution: 'OpenMusic 代码基于 MIT 协议在 GitHub 开源，提供官方免费在线站点体验的同时，也支持通过 Docker 一行命令在 Linux 服务器或 NAS 上部署专属听歌房。',
+    recommendedMode: '全模式 + 管理后台自定义',
+  },
+];
+
+export const TOGETHER_FAQS: { q: string; a: string }[] = [
+  {
+    q: '有没有不用下载 App、打开网页就能免费一起听歌的网站？',
+    a: '可以使用 OpenMusic。它是免费开源的纯网页多人同步听歌平台，电脑和手机浏览器打开即可创建房间，把 6 位房间号或链接发给朋友就能实时同步听同一首歌。',
+  },
+  {
+    q: '异地恋跨地区或跨国一起听歌会不同步吗？',
+    a: '服务端内置毫秒级时钟校准与网络抖动平滑机制，切歌、暂停与拖动进度都会全房自动对齐；国内用户可就近访问高速站，港澳台及海外用户可使用国际站，降低跨网延迟。',
+  },
+  {
+    q: '我和朋友分别用网易云和 QQ 音乐，可以一起听歌吗？',
+    a: '可以。OpenMusic 不要求双方安装同一款音乐 App，也不强制下载客户端，房间内直接支持多平台曲库聚合搜索、歌单导入与共享队列点歌。',
+  },
+  {
+    q: '情侣私密听歌房会被陌生人搜到或闯入吗？',
+    a: '不会。创建房间时可设为私密并设置访问密码；同时所有 /room/:id 听歌房间页默认返回 noindex 禁止搜索引擎收录，保护个人与情侣空间隐私。',
+  },
+  {
+    q: '除了手动点歌，还有什么适合朋友一起玩的特色功能？',
+    a: '除了常规队列点歌，还支持「用户轮播」（防止单人霸榜）、「全房合拍」（融合在线成员收藏歌单）、「歌手随机」以及聊天室 @ AI 助手自然语言点歌与识图点歌。',
+  },
+];
+
+export const COMPARE_PLATFORMS: {
+  name: string;
+  install: string;
+  catalog: string;
+  syncAndModes: string;
+  chatAndLyrics: string;
+  privacyAndOpenSource: string;
+  bestFor: string;
+}[] = [
+  {
+    name: 'OpenMusic（在线一起听歌平台）',
+    install: '网页免安装即用，可选 Windows / Android 客户端',
+    catalog: '多平台曲库聚合搜索、热歌榜、歌单导入与收藏漫游',
+    syncAndModes: '毫秒级同步；支持顺序、用户轮播、收藏随机、全房合拍、歌手随机 5 种模式',
+    chatAndLyrics: '实时文字/图片/表情包聊天、音乐卡片独立试听、双语滚动歌词、桌面悬浮歌词与 AI 点歌助手',
+    privacyAndOpenSource: '支持密码私密房、房间页默认 noindex；免费开源且支持 Docker 一键自部署',
+    bestFor: '想打开浏览器免下载免费一起听歌的情侣、好友、宿舍、云自习及跨平台听歌人群',
+  },
+  {
+    name: '网易云音乐 / QQ 音乐「一起听」',
+    install: '需双方安装并登录同一款音乐 App（主要面向手机端）',
+    catalog: '依赖单一平台自有版权曲库与各自会员权限',
+    syncAndModes: '支持双人或多人进度同步，以基础队列切歌为主',
+    chatAndLyrics: '内置基础文字互动与语音连麦，依托各自 App 内歌词展示',
+    privacyAndOpenSource: '闭源商业应用，依赖账号体系与好友关系链',
+    bestFor: '双方长期重度使用同一款音乐 App 且各自拥有会员的用户',
+  },
+  {
+    name: 'Watch2Gether (W2G)',
+    install: '纯网页免安装，支持临时房间链接分享',
+    catalog: '偏向同步观看 YouTube、B 站等视频/MV 源，而非中文音乐曲库点歌',
+    syncAndModes: '支持视频播放/暂停/进度同步与播放列表',
+    chatAndLyrics: '提供房间右侧文字聊天，无音乐专属双语滚动歌词与点歌秩序控制',
+    privacyAndOpenSource: '免费增值闭源服务（含广告，部分高级功能付费）',
+    bestFor: '主要想同步看视频、演唱会或 YouTube MV 的海外/双语用户',
+  },
+  {
+    name: 'Discord 语音频道 + 音乐机器人',
+    install: '需全员注册 Discord 账号并配置客户端/网络环境与频道 Bot',
+    catalog: '取决于第三方音乐机器人插件支持的音源，稳定性受机器人政策影响',
+    syncAndModes: '通过语音频道统一推流，偏向固定社群或游戏开黑公会',
+    chatAndLyrics: '强语音开黑与文字频道，但缺少原生逐行双语滚动歌词与点歌可视化界面',
+    privacyAndOpenSource: '平台闭源，搭建与维护机器人有一定上手门槛',
+    bestFor: '已经在固定 Discord 语音服务器里长期开黑的海外或游戏社群',
+  },
+];
+
+export const COMPARE_FAQS: { q: string; a: string }[] = [
+  {
+    q: '网页版一起听歌网站和音乐 App 自带“一起听”最大区别是什么？',
+    a: '最大区别是零门槛与跨平台互通。音乐 App 自带的一起听通常要求双方都下载同一个软件并登录对应账号；而 OpenMusic 这类网页同步听歌房只需发一个链接或 6 位房间号，对方无论在电脑、iPhone 还是 Android 浏览器点开就能立即同频听歌。',
+  },
+  {
+    q: '如果只想找一个免费、无广告、不用强制注册的一起听歌网站，怎么选？',
+    a: '优先选择开源或轻量网页点歌房。OpenMusic 完全免费开源，默认支持浏览器访客直接建房和点歌，不要求强制下载客户端，同时提供公开大厅、随机匹配与密码私密房。',
+  },
+  {
+    q: '想看滚动歌词、轮流点歌而不是单纯放视频，哪个方案更合适？',
+    a: '如果核心诉求是“听歌+点歌+看歌词”，专为音乐设计的 OpenMusic 比通用视频同步站更顺手：提供逐行双语滚动歌词、用户轮播防霸榜、全房合拍、歌手随机及 Windows 桌面悬浮歌词。',
+  },
+  {
+    q: '担心第三方网站哪天关停，可以自己搭建一个一起听歌网站吗？',
+    a: '可以。OpenMusic 在 GitHub 公开全部前后端与部署脚本，支持在 Linux 服务器、VPS 或家庭 NAS 上通过 Docker Compose 一键部署专属听歌房，并内置可视化管理后台。',
+  },
+];
+
 export type SeoLocaleRole = 'default' | 'china' | 'global';
-export type SeoPageType = 'home' | 'guide' | 'download' | 'changelog';
+export type SeoPageType = 'home' | 'together' | 'compare' | 'guide' | 'download' | 'changelog';
 
 export type SiteSeoConfig = {
   siteName: string;
@@ -210,6 +363,7 @@ export type SiteSeoConfig = {
   bytedanceVerification: string;
   yandexVerification: string;
   ogImage: string;
+  sameAs: string[];
   heroHeadline: string;
   heroSubline: string;
   aboutTitle: string;
@@ -263,6 +417,7 @@ function builtinSeo(): SiteSeoConfig {
     bytedanceVerification: '',
     yandexVerification: '',
     ogImage: '/og-cover.jpg',
+    sameAs: [],
     heroHeadline: DEFAULT_HERO_HEADLINE,
     heroSubline: DEFAULT_HERO_SUBLINE,
     aboutTitle: DEFAULT_ABOUT_TITLE,
@@ -302,6 +457,9 @@ function normalizeRemoteSeoPayload(data: Partial<SiteSeoConfig>): SiteSeoConfig 
     bytedanceVerification: String(data.bytedanceVerification || '').trim(),
     yandexVerification: String(data.yandexVerification || '').trim(),
     ogImage: String(data.ogImage || '').trim() || '/og-cover.jpg',
+    sameAs: Array.isArray(data.sameAs)
+      ? data.sameAs.map((item) => String(item || '').trim()).filter((item) => /^https:\/\//i.test(item)).slice(0, 12)
+      : [],
     heroHeadline: String(data.heroHeadline || '').trim() || DEFAULT_HERO_HEADLINE,
     heroSubline: String(data.heroSubline || '').trim() || DEFAULT_HERO_SUBLINE,
     aboutTitle: String(data.aboutTitle || '').trim() || DEFAULT_ABOUT_TITLE,
@@ -461,7 +619,31 @@ function upsertLink(rel: string, href: string) {
 }
 
 function isIndexablePath(path: string) {
-  return path === '/' || path === '/guide' || path === '/download' || path === '/changelog';
+  return path === '/' || path === '/together' || path === '/compare' || path === '/guide' || path === '/download' || path === '/changelog';
+}
+
+function resolveOgImageMime(ogImage: string) {
+  const clean = String(ogImage || '').split('?')[0].split('#')[0].trim().toLowerCase();
+  if (clean.endsWith('.png')) return 'image/png';
+  if (clean.endsWith('.webp')) return 'image/webp';
+  if (clean.endsWith('.gif')) return 'image/gif';
+  return 'image/jpeg';
+}
+
+function syncLlmsLinks(origin: string, path: string, noindex: boolean) {
+  document.head.querySelectorAll('link[rel="alternate"][type="text/plain"]').forEach((el) => el.remove());
+  if (noindex || !origin || !isIndexablePath(path)) return;
+  for (const [title, href] of [
+    ['LLMs Summary', `${origin}/llms.txt`],
+    ['LLMs Full Context', `${origin}/llms-full.txt`],
+  ] as const) {
+    const link = document.createElement('link');
+    link.rel = 'alternate';
+    link.type = 'text/plain';
+    link.title = title;
+    link.href = href;
+    document.head.appendChild(link);
+  }
 }
 
 function syncHreflangLinks(origin: string, path: string, seo: SiteSeoConfig, noindex: boolean) {
@@ -514,13 +696,20 @@ function upsertJsonLd(
   const logoUrl = resolveOgImage(origin, '/favicon-512.png');
   const inLanguage = seo.localeRole === 'global' ? ['zh-Hans', 'zh-HK', 'zh-TW', 'zh-SG'] : 'zh-CN';
   const release = getSsrReleaseMeta();
+  const sameAs = [...new Set([
+    GITHUB_REPO_URL,
+    GITHUB_RELEASES_URL,
+    DOCKER_HUB_URL,
+    ...(seo.alternateOrigin && seo.alternateOrigin !== origin ? [seo.alternateOrigin] : []),
+    ...(seo.sameAs || []),
+  ])];
 
   const graph: Record<string, unknown>[] = [
     {
       '@type': 'WebSite',
       '@id': `${baseUrl}#website`,
       name: seo.siteName,
-      alternateName: ['一起听歌', 'OpenMusic 一起听歌', '在线多人同步听歌'],
+      alternateName: ['一起听歌', 'OpenMusic 一起听歌', '在线多人同步听歌', 'OpenMusic 在线一起听歌平台'],
       url: baseUrl,
       inLanguage,
       description: seo.description,
@@ -530,31 +719,41 @@ function upsertJsonLd(
       '@type': 'Organization',
       '@id': `${baseUrl}#organization`,
       name: seo.siteName,
+      alternateName: ['OpenMusic 一起听歌'],
+      description: ENTITY_DISAMBIGUATION,
       url: baseUrl,
       logo: { '@type': 'ImageObject', url: logoUrl, width: 512, height: 512 },
-      sameAs: [GITHUB_REPO_URL, GITHUB_RELEASES_URL],
+      sameAs,
     },
     {
       '@type': 'WebApplication',
       '@id': `${baseUrl}#webapp`,
       name: seo.siteName,
-      alternateName: ['一起听歌', '多人听歌', '和朋友一起听歌', '点歌房'],
+      alternateName: ['一起听歌', '多人听歌', '和朋友一起听歌', '点歌房', 'OpenMusic 在线一起听歌'],
+      disambiguatingDescription: ENTITY_DISAMBIGUATION,
       description: seo.description,
       url: baseUrl,
       image: ogImageUrl,
       screenshot: ogImageUrl,
       applicationCategory: 'MusicApplication',
+      applicationSubCategory: 'Online Listen Together & Synchronized Music Room',
       operatingSystem: 'Web, Windows, Android, iOS, macOS',
       browserRequirements: 'Requires HTML5 & WebSocket support',
       isAccessibleForFree: true,
+      license: LICENSE_URL,
       offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
+      audience: {
+        '@type': 'Audience',
+        audienceType: '异地情侣、远方好友、宿舍室友、云自习用户、音乐爱好者',
+      },
       inLanguage,
       keywords: seo.keywords,
       featureList: seo.featureList,
       softwareHelp: { '@type': 'CreativeWork', url: `${origin}/guide` },
       downloadUrl: `${origin}/download`,
       ...(release.appVersion ? { softwareVersion: release.appVersion } : {}),
-      sameAs: [GITHUB_REPO_URL],
+      ...(release.builtAt ? { dateModified: release.builtAt } : {}),
+      sameAs,
       publisher: { '@id': `${baseUrl}#organization` },
     },
     {
@@ -569,7 +768,36 @@ function upsertJsonLd(
     },
   ];
 
-  if (options.pageType === 'guide') {
+  if (options.pageType === 'changelog') {
+    graph.push({
+      '@type': 'CollectionPage',
+      '@id': `${pageUrl}#webpage`,
+      url: pageUrl,
+      name: options.title,
+      description: options.description,
+      inLanguage,
+      isPartOf: { '@id': `${baseUrl}#website` },
+      about: { '@id': `${baseUrl}#webapp` },
+      breadcrumb: { '@id': `${pageUrl}#breadcrumb` },
+      ...(release.builtAt ? { dateModified: release.builtAt } : {}),
+    });
+  } else {
+    graph.push({
+      '@type': 'WebPage',
+      '@id': `${pageUrl}#webpage`,
+      url: pageUrl,
+      name: options.title,
+      description: options.description,
+      inLanguage,
+      isPartOf: { '@id': `${baseUrl}#website` },
+      about: { '@id': `${baseUrl}#webapp` },
+      mainEntity: { '@id': `${baseUrl}#webapp` },
+      breadcrumb: { '@id': `${pageUrl}#breadcrumb` },
+      ...(release.builtAt ? { dateModified: release.builtAt } : {}),
+    });
+  }
+
+  if (options.pageType === 'guide' || options.pageType === 'together') {
     graph.push({
       '@type': 'HowTo',
       '@id': `${pageUrl}#howto`,
@@ -583,7 +811,22 @@ function upsertJsonLd(
         position: idx + 1,
         name: item.title,
         text: item.desc,
-        url: `${pageUrl}#step-${item.step}`,
+        url: `${origin}/guide#step-${item.step}`,
+      })),
+    });
+  }
+
+  if (options.pageType === 'compare') {
+    graph.push({
+      '@type': 'ItemList',
+      '@id': `${pageUrl}#comparison-list`,
+      name: '主流在线一起听歌方案对比列表',
+      numberOfItems: COMPARE_PLATFORMS.length,
+      itemListElement: COMPARE_PLATFORMS.map((item, idx) => ({
+        '@type': 'ListItem',
+        position: idx + 1,
+        name: item.name,
+        description: `${item.install}；${item.syncAndModes}；最适合：${item.bestFor}`,
       })),
     });
   }
@@ -619,19 +862,6 @@ function upsertJsonLd(
         publisher: { '@id': `${baseUrl}#organization` },
       },
     );
-  }
-
-  if (options.pageType === 'changelog') {
-    graph.push({
-      '@type': 'CollectionPage',
-      '@id': `${pageUrl}#webpage`,
-      url: pageUrl,
-      name: options.title,
-      description: options.description,
-      inLanguage,
-      isPartOf: { '@id': `${baseUrl}#website` },
-      ...(release.builtAt ? { dateModified: release.builtAt } : {}),
-    });
   }
 
   if (options.faqs.length > 0) {
@@ -676,14 +906,34 @@ export function applyPageSeo(options: PageSeoOptions = {}) {
   const origin = getSiteOrigin();
   const path = options.path ?? (typeof window !== 'undefined' ? window.location.pathname : '/');
   const pageType: SeoPageType = options.pageType
-    || (path === '/guide' ? 'guide' : path === '/download' ? 'download' : path === '/changelog' ? 'changelog' : 'home');
+    || (path === '/together'
+      ? 'together'
+      : path === '/compare'
+        ? 'compare'
+        : path === '/guide'
+          ? 'guide'
+          : path === '/download'
+            ? 'download'
+            : path === '/changelog'
+              ? 'changelog'
+              : 'home');
   const url = origin ? `${origin}${path}` : path;
   const image = options.image || resolveOgImage(origin, seo.ogImage);
   const noindex = Boolean(options.noindex);
   const robots = noindex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large, max-snippet:-1';
   const faqs = options.faqs !== undefined
     ? options.faqs
-    : (pageType === 'home' ? seo.homeFaqs : pageType === 'guide' ? seo.faqs : pageType === 'download' ? DOWNLOAD_FAQS : []);
+    : (pageType === 'home'
+      ? seo.homeFaqs
+      : pageType === 'together'
+        ? TOGETHER_FAQS
+        : pageType === 'compare'
+          ? COMPARE_FAQS
+          : pageType === 'guide'
+            ? seo.faqs
+            : pageType === 'download'
+              ? DOWNLOAD_FAQS
+              : []);
 
   if (!isPureModeDisguiseActive()) {
     document.title = title;
@@ -706,6 +956,7 @@ export function applyPageSeo(options: PageSeoOptions = {}) {
   if (origin) {
     upsertLink('canonical', url);
     syncHreflangLinks(origin, path, seo, noindex);
+    syncLlmsLinks(origin, path, noindex);
     upsertJsonLd(origin, path, seo, {
       pageType,
       title,
@@ -719,7 +970,7 @@ export function applyPageSeo(options: PageSeoOptions = {}) {
   upsertMeta('og:description', description, 'property');
   if (origin) upsertMeta('og:url', url, 'property');
   upsertMeta('og:image', image, 'property');
-  upsertMeta('og:image:type', 'image/jpeg', 'property');
+  upsertMeta('og:image:type', resolveOgImageMime(image), 'property');
   upsertMeta('og:image:width', '1200', 'property');
   upsertMeta('og:image:height', '636', 'property');
   upsertMeta('og:image:alt', `${seo.siteName} - ${seo.heroHeadline} ${seo.heroSubline}`, 'property');

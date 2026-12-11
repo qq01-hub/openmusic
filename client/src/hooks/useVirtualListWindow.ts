@@ -91,8 +91,8 @@ export function useVirtualListWindow(
   {
     count,
     itemSize,
-    overscan = 6,
-    minVirtualCount = 250,
+    overscan = 4,
+    minVirtualCount = 40,
     defaultViewportHeight = 520,
     resetKey,
     jellyScroll = true,

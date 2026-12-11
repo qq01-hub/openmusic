@@ -4,7 +4,16 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { applySeoToHtml, buildPublicSiteSeo, normalizeSeoPathname } from './seoFiles.js';
+import {
+  applySeoToHtml,
+  buildLlmsFullTxt,
+  buildLlmsTxt,
+  buildPublicSiteSeo,
+  buildRobotsTxt,
+  buildSitemapXml,
+  normalizeSeoPathname,
+  normalizeSiteOrigin,
+} from './seoFiles.js';
 
 const STAT_CHECK_INTERVAL_MS = 1000;
 const MAX_HTML_CACHE_PATHS = 8;
@@ -77,6 +86,7 @@ function seoCacheKey(seo, siteOrigin, pathname, noindex, extra = {}) {
     seo.description,
     seo.keywords,
     seo.ogImage,
+    Array.isArray(seo.sameAs) ? seo.sameAs.join('|') : '',
     seo.heroHeadline,
     seo.heroSubline,
     seo.aboutTitle,
@@ -141,6 +151,69 @@ export function patchClientIndexHtml(clientDist, opts = {}) {
     htmlCache.delete(htmlPath);
   }
   return { ok: true };
+}
+
+function writeTextIfChanged(filePath, content) {
+  try {
+    if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8') === content) {
+      return false;
+    }
+  } catch {
+    // 读取失败时直接覆盖写入
+  }
+  fs.writeFileSync(filePath, content, 'utf8');
+  return true;
+}
+
+/**
+ * 同步生成 client/dist 下的静态 SEO / AI 索引文件（robots.txt、sitemap.xml、llms.txt、llms-full.txt），
+ * 确保源码 + Nginx 静态直出或兜底回落时也能拿到最新域名与后台配置。
+ * @param {string} clientDist
+ * @param {{
+ *   siteOrigin?: string,
+ *   seo?: Record<string, unknown>,
+ *   runtime?: Record<string, unknown>,
+ *   appVersion?: string,
+ *   builtAt?: string,
+ *   lastmod?: string,
+ *   releaseNotes?: string[],
+ * }} opts
+ */
+export function syncClientSeoStaticFiles(clientDist, opts = {}) {
+  if (!clientDist || !fs.existsSync(clientDist)) {
+    return { ok: false, skipped: true };
+  }
+  const seo = resolvePublicSeo(opts);
+  const origin = normalizeSiteOrigin(opts.siteOrigin || seo.canonicalUrl || '');
+  if (!origin) {
+    return { ok: true, skipped: true };
+  }
+  const lastmod = String(opts.lastmod || '').trim()
+    || (typeof opts.builtAt === 'string' && /^\d{4}-\d{2}-\d{2}/.test(opts.builtAt) ? opts.builtAt.slice(0, 10) : '');
+  const files = {
+    'robots.txt': buildRobotsTxt(origin),
+    'sitemap.xml': buildSitemapXml(origin, {
+      alternateOrigin: seo.alternateOrigin,
+      localeRole: seo.localeRole,
+      lastmod,
+    }),
+    'llms.txt': buildLlmsTxt(origin, seo, {
+      appVersion: opts.appVersion,
+      builtAt: opts.builtAt,
+    }),
+    'llms-full.txt': buildLlmsFullTxt(origin, seo, {
+      appVersion: opts.appVersion,
+      builtAt: opts.builtAt,
+      releaseNotes: opts.releaseNotes,
+    }),
+  };
+  let changed = 0;
+  for (const [name, content] of Object.entries(files)) {
+    if (writeTextIfChanged(path.join(clientDist, name), content)) {
+      changed += 1;
+    }
+  }
+  return { ok: true, changed, files: Object.keys(files) };
 }
 
 /**

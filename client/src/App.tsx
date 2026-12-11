@@ -10,7 +10,7 @@ import StartupSplash from './components/StartupSplash';
 import { getSsrSetupRequired } from './lib/seo';
 
 const STARTUP_SEEN_KEY = 'openmusic:startup-splash-seen-day';
-const SEARCH_CRAWLER_UA_RE = /Googlebot|Baiduspider|bingbot|360Spider|Sogou|Bytespider|YisouSpider|YandexBot|Applebot|PetalBot|DuckDuckBot|OAI-SearchBot|GPTBot|PerplexityBot|HeadlessChrome/i;
+const SEARCH_CRAWLER_UA_RE = /Googlebot|Google-Extended|GoogleOther|Baiduspider|bingbot|BingPreview|360Spider|Sogou|Bytespider|ToutiaoSpider|YisouSpider|YandexBot|Applebot|PetalBot|DuckDuckBot|OAI-SearchBot|ChatGPT-User|GPTBot|PerplexityBot|Perplexity-User|ClaudeBot|Claude-SearchBot|Claude-User|Meta-ExternalAgent|Amazonbot|CCBot|HeadlessChrome/i;
 
 function isSearchCrawlerBrowser() {
   if (typeof navigator === 'undefined') return false;
@@ -40,6 +40,8 @@ import { prefetchRooms } from './api/meting';
 const AccountGate = lazyWithRetry(() => import('./components/AccountGate'), 'AccountGate');
 
 const Home = lazyWithRetry(() => import('./pages/Home'), 'Home');
+const TogetherPage = lazyWithRetry(() => import('./pages/TogetherPage'), 'TogetherPage');
+const ComparePage = lazyWithRetry(() => import('./pages/ComparePage'), 'ComparePage');
 const GuidePage = lazyWithRetry(() => import('./pages/GuidePage'), 'GuidePage');
 const DownloadPage = lazyWithRetry(() => import('./pages/DownloadPage'), 'DownloadPage');
 const ChangelogPage = lazyWithRetry(() => import('./pages/ChangelogPage'), 'ChangelogPage');
@@ -84,7 +86,11 @@ const SSR_SETUP_REQUIRED = getSsrSetupRequired();
 
 if (typeof window !== 'undefined') {
   const initialPath = window.location.pathname;
-  const isDocRoute = initialPath === '/guide' || initialPath === '/download' || initialPath === '/changelog';
+  const isDocRoute = initialPath === '/together'
+    || initialPath === '/compare'
+    || initialPath === '/guide'
+    || initialPath === '/download'
+    || initialPath === '/changelog';
   if (SSR_SETUP_REQUIRED === null && !isDocRoute) {
     void getInitialSetupStatusPromise();
   }
@@ -95,6 +101,10 @@ if (typeof window !== 'undefined') {
   if (initialPath === '/') {
     void prefetchRooms().catch(() => undefined);
     tasks.push(Home.preload());
+  } else if (initialPath === '/together') {
+    tasks.push(TogetherPage.preload());
+  } else if (initialPath === '/compare') {
+    tasks.push(ComparePage.preload());
   } else if (initialPath === '/guide') {
     tasks.push(GuidePage.preload());
   } else if (initialPath === '/download') {
@@ -195,7 +205,9 @@ function AdminGate() {
 
 export default function App() {
   const location = useLocation();
-  const isPublicDocRoute = location.pathname === '/guide'
+  const isPublicDocRoute = location.pathname === '/together'
+    || location.pathname === '/compare'
+    || location.pathname === '/guide'
     || location.pathname === '/download'
     || location.pathname === '/changelog';
   const [setupRequired, setSetupRequired] = useState<boolean | null>(() => (
@@ -250,6 +262,8 @@ export default function App() {
               <Setup />
             ) : (
               <Routes>
+                <Route path="/together" element={<TogetherPage />} />
+                <Route path="/compare" element={<ComparePage />} />
                 <Route path="/guide" element={<GuidePage />} />
                 <Route path="/download" element={<DownloadPage />} />
                 <Route path="/changelog" element={<ChangelogPage />} />

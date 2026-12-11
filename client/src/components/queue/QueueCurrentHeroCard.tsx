@@ -4,7 +4,7 @@ import { getClientId } from '../../lib/clientId';
 import { getDisplayInitial } from '../../lib/displayInitial';
 import { resolveRoomAvatarUrl } from '../../lib/avatarImage';
 import { formatCrossSourceTip } from '../../lib/sourceLabels';
-import { useSmoothPlaybackTime } from '../../hooks/useSmoothPlaybackTime';
+import { readLocalPlaybackTime, useSmoothPlaybackTimeEffect } from '../../hooks/useSmoothPlaybackTime';
 import { clampPlaybackTime, useTrackDuration } from '../../hooks/useTrackDuration';
 import { useQueuePulseStore } from '../../stores/queuePulseStore';
 import { useRoomStore } from '../../stores/roomStore';
@@ -89,18 +89,35 @@ function HeroPulseCenterIcon({ isLike }: { isLike: boolean }) {
   );
 }
 
-/** 底缘 2px 流光进度丝（贴齐卡片左右边缘，由外层圆角自然裁切；仅更新单个节点的 GPU scaleX） */
+/** 底缘 2px 流光进度丝（贴齐卡片左右边缘，由外层圆角自然裁切；零 React 重渲染直写单个节点的 GPU scaleX） */
 const QueueHeroProgressThread = memo(function QueueHeroProgressThread({ song }: { song: QueueItem }) {
-  const currentTime = useSmoothPlaybackTime();
   const duration = useTrackDuration(song);
-  const clamped = clampPlaybackTime(currentTime, duration);
-  const ratio = duration > 0 ? Math.min(1, Math.max(0, clamped / duration)) : 0;
+  const fillRef = useRef<HTMLDivElement>(null);
+  const lastRatioRef = useRef(-1);
+
+  const applyTime = (currentTime: number) => {
+    const el = fillRef.current;
+    if (!el) return;
+    const clamped = clampPlaybackTime(currentTime, duration);
+    const ratio = duration > 0 ? Math.min(1, Math.max(0, clamped / duration)) : 0;
+    const quantized = Math.round(ratio * 2000) / 2000;
+    if (quantized === lastRatioRef.current) return;
+    lastRatioRef.current = quantized;
+    el.style.transform = `scaleX(${quantized})`;
+  };
+
+  useSmoothPlaybackTimeEffect(applyTime);
+
+  useEffect(() => {
+    applyTime(readLocalPlaybackTime(song));
+  }, [duration, song.queueId, song.id, song.source]);
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-white/[0.08]" aria-hidden="true">
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-white/[0.08] [contain:strict]" aria-hidden="true">
       <div
-        className="h-full w-full origin-left bg-netease-red shadow-[0_0_8px_rgb(var(--om-accent-rgb)/0.65)]"
-        style={{ transform: `scaleX(${ratio.toFixed(4)})` }}
+        ref={fillRef}
+        className="h-full w-full origin-left bg-netease-red will-change-transform shadow-[0_0_8px_rgb(var(--om-accent-rgb)/0.65)]"
+        style={{ transform: 'scaleX(0)' }}
       />
     </div>
   );

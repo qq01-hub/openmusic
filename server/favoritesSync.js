@@ -59,6 +59,9 @@ export function analyzeFavoritesMigration({
   accountCategories,
   guestCategories,
   maxCategories = 50,
+  accountFavoriteAlbums,
+  guestFavoriteAlbums,
+  maxFavoriteAlbums = MAX_FAVORITE_ALBUMS,
 } = {}) {
   const result = {};
   if (Array.isArray(accountFavorites) || Array.isArray(guestFavorites)) {
@@ -87,7 +90,48 @@ export function analyzeFavoritesMigration({
     result.missingCategories = missingCategories;
     result.droppedCategories = Math.max(0, missingCategories - available);
   }
+  if (Array.isArray(accountFavoriteAlbums) || Array.isArray(guestFavoriteAlbums)) {
+    const seen = new Set((Array.isArray(accountFavoriteAlbums) ? accountFavoriteAlbums : []).map(favoriteAlbumKey).filter(Boolean));
+    let missingFavoriteAlbums = 0;
+    for (const album of Array.isArray(guestFavoriteAlbums) ? guestFavoriteAlbums : []) {
+      const key = favoriteAlbumKey(album);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      missingFavoriteAlbums += 1;
+    }
+    const available = Math.max(0, Number(maxFavoriteAlbums) - (Array.isArray(accountFavoriteAlbums) ? accountFavoriteAlbums.length : 0));
+    result.missingFavoriteAlbums = missingFavoriteAlbums;
+    result.droppedFavoriteAlbums = Math.max(0, missingFavoriteAlbums - available);
+  }
   return result;
+}
+
+export const MAX_FAVORITE_ALBUMS = 500;
+
+export function favoriteAlbumKey(album) {
+  const rawSource = String(album?.source || album?.platform || '').trim().toLowerCase();
+  const source = rawSource === 'qq' ? 'tencent' : rawSource;
+  const id = String(album?.id || '').trim();
+  return source && id ? `${source}:${id}` : '';
+}
+
+export function appendMissingFavoriteAlbums(currentAlbums, incomingAlbums, maxAlbums = MAX_FAVORITE_ALBUMS) {
+  const current = (Array.isArray(currentAlbums) ? currentAlbums : []).slice(0, maxAlbums);
+  const seen = new Set(current.map(favoriteAlbumKey).filter(Boolean));
+  const accepted = [];
+  let dropped = 0;
+  for (const album of Array.isArray(incomingAlbums) ? incomingAlbums : []) {
+    const key = favoriteAlbumKey(album);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    if (current.length + accepted.length < maxAlbums) accepted.push(album);
+    else dropped += 1;
+  }
+  return {
+    items: [...current, ...accepted],
+    imported: accepted.length,
+    dropped,
+  };
 }
 
 export function appendMissingFavoriteSongs(currentFavorites, incomingFavorites, maxFavorites = MAX_FAVORITES) {

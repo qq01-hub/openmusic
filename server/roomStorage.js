@@ -6,7 +6,7 @@ import { getRuntimeConfig } from './runtimeConfig.js';
 import { randomBytes } from 'node:crypto';
 import { createLogger, incrementMetric } from './logger.js';
 import { createRoomChatStore, roomChatKey, ROOM_CHAT_STORAGE_VERSION } from './roomChatStorage.js';
-import { appendMissingFavoriteSongs } from './favoritesSync.js';
+import { appendMissingFavoriteSongs, appendMissingFavoriteAlbums, favoriteAlbumKey, MAX_FAVORITE_ALBUMS } from './favoritesSync.js';
 import { expireMigratedFavoriteSource } from './favoriteRetention.js';
 import { invalidateUserFavoritesCache } from './roomBlend.js';
 import { recordRuntimeEvent } from './adminRuntimeLog.js';
@@ -391,6 +391,7 @@ export async function listRoomIdsForAccount(accountId) {
 
 const FAVORITES_PREFIX = 'openmusic:favorites:';
 const FAVORITE_CATEGORIES_PREFIX = 'openmusic:favorite-categories:';
+const FAVORITE_ALBUMS_PREFIX = 'openmusic:favorite-albums:';
 const MAX_FAVORITES = 5000;
 const MAX_FAVORITE_CATEGORIES = 50;
 const MAX_FAVORITE_CATEGORY_NAME_LENGTH = 30;
@@ -414,7 +415,13 @@ end
 if ARGV[3] == '[]' then
   if current then redis.call('DEL', KEYS[1]) end
 elseif current ~= ARGV[3] then
-  redis.call('SET', KEYS[1], ARGV[3])
+  local pttl = redis.call('PTTL', KEYS[1])
+  if pttl >= 0 then
+    local px = pttl > 0 and pttl or 1
+    redis.call('SET', KEYS[1], ARGV[3], 'PX', px)
+  else
+    redis.call('SET', KEYS[1], ARGV[3])
+  end
 end
 return 1
 `;
@@ -433,7 +440,13 @@ for i = 1, #KEYS do
   if ARGV[offset + 3] == '[]' then
     if ARGV[offset + 1] ~= '0' then redis.call('DEL', KEYS[i]) end
   elseif ARGV[offset + 2] ~= ARGV[offset + 3] then
-    redis.call('SET', KEYS[i], ARGV[offset + 3])
+    local pttl = redis.call('PTTL', KEYS[i])
+    if pttl >= 0 then
+      local px = pttl > 0 and pttl or 1
+      redis.call('SET', KEYS[i], ARGV[offset + 3], 'PX', px)
+    else
+      redis.call('SET', KEYS[i], ARGV[offset + 3])
+    end
   end
 end
 return 1
@@ -445,6 +458,10 @@ function favoriteKey(userId) {
 
 function favoriteCategoriesKey(userId) {
   return `${FAVORITE_CATEGORIES_PREFIX}${userId}`;
+}
+
+function favoriteAlbumsKey(userId) {
+  return `${FAVORITE_ALBUMS_PREFIX}${userId}`;
 }
 
 function songFavoriteId(song) {
@@ -576,6 +593,7 @@ export async function retainMigratedFavoriteSource(userId) {
     return await expireMigratedFavoriteSource(redisClient, [
       favoriteKey(id),
       favoriteCategoriesKey(id),
+      favoriteAlbumsKey(id),
     ]);
   } catch (error) {
     incrementMetric('redis_error_total', { phase: 'favorite_migration_source_retention' });
@@ -789,6 +807,154 @@ export async function setFavoriteSong(userId, song, favorite) {
     return { favorites: mutation.items, favorite: Boolean(favorite) };
   } catch (err) {
     return { error: err.message || '收藏保存失败' };
+  }
+}
+
+function normalizeStoredFavoriteAlbum(album) {
+  if (!album || typeof album !== 'object' || Array.isArray(album)) return null;
+  const id = String(album.id || '').trim();
+  const rawSource = String(album.source || album.platform || '').trim().toLowerCase();
+  const source = rawSource === 'qq' ? 'tencent' : rawSource;
+  const name = String(album.name || album.title || '').trim().slice(0, 200);
+  if (!id || !['netease', 'tencent', 'kugou', 'qishui'].includes(source) || !name) return null;
+  const artist = String(album.artist || album.author || '').trim().slice(0, 200);
+  const pic = String(album.pic || album.coverImgUrl || '').trim().slice(0, 1000);
+  const rawTrackCount = Number(album.trackCount);
+  const trackCount = Number.isFinite(rawTrackCount) && rawTrackCount >= 0
+    ? Math.min(10000, Math.floor(rawTrackCount))
+    : undefined;
+  const publishTime = String(album.publishTime || '').trim().slice(0, 32);
+  const savedAt = Number.isFinite(Number(album.savedAt)) && Number(album.savedAt) > 0
+    ? Math.floor(Number(album.savedAt))
+    : Date.now();
+  return {
+    id,
+    source,
+    name,
+    artist,
+    ...(pic ? { pic } : {}),
+    ...(trackCount !== undefined ? { trackCount } : {}),
+    ...(publishTime ? { publishTime } : {}),
+    savedAt,
+  };
+}
+
+function parseFavoriteAlbums(raw) {
+  if (raw === null || raw === undefined) return [];
+  try {
+    const items = JSON.parse(raw);
+    if (Array.isArray(items)) return items;
+  } catch {
+    // 损坏的数据不能按空收藏处理，避免静默覆盖
+  }
+  throw new Error('专辑收藏数据读取失败，请稍后重试');
+}
+
+async function readFavoriteAlbumsSnapshot(userId) {
+  if (!enabled || !redisClient) throw new Error('专辑收藏存储暂不可用，请稍后重试');
+  const raw = await redisClient.get(favoriteAlbumsKey(userId));
+  return { raw, items: parseFavoriteAlbums(raw) };
+}
+
+async function mutateFavoriteAlbumsAtomically(userId, update) {
+  if (!enabled || !redisClient) throw new Error('Redis 不可用，专辑收藏无法保存');
+  for (let attempt = 0; attempt < FAVORITES_CAS_RETRIES; attempt += 1) {
+    const snapshot = await readFavoriteAlbumsSnapshot(userId);
+    const mutation = update(snapshot.items);
+    if (mutation.error) return mutation;
+    const items = mutation.items.slice(0, MAX_FAVORITE_ALBUMS);
+    const success = Number(await evalRedisScript(redisClient, FAVORITES_CAS_SCRIPT, {
+      keys: [favoriteAlbumsKey(userId)],
+      arguments: [
+        snapshot.raw === null ? '0' : '1',
+        snapshot.raw || '',
+        JSON.stringify(items),
+      ],
+    })) === 1;
+    if (success) {
+      return { ...mutation, items };
+    }
+  }
+  const error = new Error('专辑收藏状态已被并发修改，请重试');
+  error.code = 'FAVORITES_CONFLICT';
+  throw error;
+}
+
+export async function listFavoriteAlbums(userId) {
+  const id = String(userId || '').trim();
+  if (!id) return [];
+  return (await readFavoriteAlbumsSnapshot(id)).items;
+}
+
+export async function setFavoriteAlbum(userId, album, favorite) {
+  const id = String(userId || '').trim();
+  const clean = normalizeStoredFavoriteAlbum(album);
+  if (!id || !clean) return { error: '收藏专辑无效' };
+
+  try {
+    const mutation = await mutateFavoriteAlbumsAtomically(id, (items) => {
+      const targetKey = favoriteAlbumKey(clean);
+      const exists = items.some((item) => favoriteAlbumKey(item) === targetKey);
+      let next = items;
+      if (favorite && !exists) {
+        if (items.length >= MAX_FAVORITE_ALBUMS) {
+          return { error: `收藏专辑已达上限（最多 ${MAX_FAVORITE_ALBUMS} 张）`, code: 'FAVORITE_ALBUMS_LIMIT' };
+        }
+        next = [clean, ...items];
+      } else if (favorite && exists) {
+        next = items.map((item) => (favoriteAlbumKey(item) === targetKey
+          ? { ...item, ...clean, savedAt: item.savedAt || clean.savedAt }
+          : item));
+      } else if (!favorite && exists) {
+        next = items.filter((item) => favoriteAlbumKey(item) !== targetKey);
+      }
+      return { items: next };
+    });
+    if (mutation.error) return mutation;
+    return { albums: mutation.items, favorite: Boolean(favorite), maxAlbums: MAX_FAVORITE_ALBUMS };
+  } catch (err) {
+    return { error: err.message || '专辑收藏保存失败' };
+  }
+}
+
+export async function importFavoriteAlbums(userId, albums, options = {}) {
+  const id = String(userId || '').trim();
+  if (!id || !Array.isArray(albums)) return { error: '专辑收藏数据格式无效' };
+  const cleaned = albums.map(normalizeStoredFavoriteAlbum).filter(Boolean);
+  if (cleaned.length === 0) {
+    return { albums: await listFavoriteAlbums(id), imported: 0, dropped: 0, maxAlbums: MAX_FAVORITE_ALBUMS };
+  }
+
+  try {
+    const mutation = await mutateFavoriteAlbumsAtomically(id, (items) => {
+      if (options.preserveExistingOrder) {
+        return appendMissingFavoriteAlbums(items, cleaned, MAX_FAVORITE_ALBUMS);
+      }
+      const existingKeys = new Set(items.map(favoriteAlbumKey).filter(Boolean));
+      const added = [];
+      let dropped = 0;
+      for (const album of cleaned) {
+        const key = favoriteAlbumKey(album);
+        if (!key || existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        if (items.length + added.length < MAX_FAVORITE_ALBUMS) added.push(album);
+        else dropped += 1;
+      }
+      return {
+        items: [...added, ...items],
+        imported: added.length,
+        dropped,
+      };
+    });
+    if (mutation.error) return mutation;
+    return {
+      albums: mutation.items,
+      imported: mutation.imported || 0,
+      dropped: mutation.dropped || 0,
+      maxAlbums: MAX_FAVORITE_ALBUMS,
+    };
+  } catch (err) {
+    return { error: err.message || '专辑收藏导入失败' };
   }
 }
 

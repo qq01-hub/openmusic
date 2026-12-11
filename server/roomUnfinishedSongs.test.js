@@ -17,12 +17,16 @@ import {
   sweepStaleEmptyRooms,
 } from './roomManager.js';
 import {
+  MAX_UNFINISHED_SONGS,
   UNFINISHED_SONGS_KEY_PREFIX,
   UNFINISHED_SONGS_TTL_SEC,
   clearUnfinishedSongsForOwner,
+  clearUnfinishedSongsIfMatches,
   extractUnfinishedSongsFromRoom,
   getUnfinishedSongsForOwner,
   migrateUnfinishedSongsForOwner,
+  normalizeUnfinishedSong,
+  replaceUnfinishedSongsForOwner,
   summarizeUnfinishedSongs,
 } from './roomUnfinishedSongs.js';
 
@@ -241,6 +245,163 @@ test('销毁房间未播完歌曲保存上限严格为 15 天，超期记录读�
   } finally {
     await flushAllPendingRoomPersists();
     adminDestroyRoom(room.id);
+    await clearUnfinishedSongsForOwner({ ownerAccountId: accountId, creatorId: ownerId });
+  }
+});
+
+test('满 500 队列加 1 首在播（共 501 首）销毁完整归档且部分恢复后保留剩余曲目与原 TTL', async () => {
+  assert.equal(MAX_UNFINISHED_SONGS, 501);
+  const redis = createFakeRedis();
+  const recordedEx = new Map();
+  const rawSet = redis.set.bind(redis);
+  redis.set = async (key, value, options) => {
+    if (options?.EX !== undefined) recordedEx.set(key, options.EX);
+    return rawSet(key, value, options);
+  };
+  _setRoomStorageClientForTests(redis);
+
+  const ownerId = 'owner_full_501';
+  const accountId = 'acct_full_501';
+  const roomObj = {
+    id: 'FULL501',
+    name: '满队房',
+    creatorId: ownerId,
+    ownerAccountId: accountId,
+    current: { id: 'cur_0', source: 'netease', name: '在播曲', artist: '歌手', requestedBy: '房主', requestedById: ownerId },
+    queue: Array.from({ length: 500 }, (_, i) => ({
+      id: `q_${i + 1}`,
+      source: 'netease',
+      name: `待播 ${i + 1}`,
+      artist: '歌手',
+      requestedBy: '房主',
+      requestedById: ownerId,
+    })),
+  };
+
+  const extracted = extractUnfinishedSongsFromRoom(roomObj);
+  assert.equal(extracted.length, 501);
+  assert.equal(extracted[0].id, 'cur_0');
+  assert.equal(extracted[500].id, 'q_500');
+
+  try {
+    const savedAt = Date.now() - 3 * 24 * 60 * 60 * 1000;
+    const partial = await replaceUnfinishedSongsForOwner(
+      { ownerAccountId: accountId, creatorId: ownerId },
+      { savedAt, roomId: 'FULL501', roomName: '满队房', reason: 'owner_destroy' },
+      extracted.slice(100),
+    );
+    assert.equal(partial.saved, true);
+    assert.equal(partial.count, 401);
+
+    const readBack = await getUnfinishedSongsForOwner({ ownerAccountId: accountId, creatorId: ownerId });
+    assert.ok(readBack);
+    assert.equal(readBack.songs.length, 401);
+    assert.equal(readBack.songs[0].id, 'q_100');
+    assert.equal(readBack.songs[400].id, 'q_500');
+
+    const acctKey = `${UNFINISHED_SONGS_KEY_PREFIX}acct:${accountId}`;
+    const ex = recordedEx.get(acctKey);
+    assert.ok(ex > 11 * 24 * 60 * 60 && ex <= 12 * 24 * 60 * 60 + 5, `剩余 TTL 应保持约 12 天，实际 ${ex}`);
+  } finally {
+    await clearUnfinishedSongsForOwner({ ownerAccountId: accountId, creatorId: ownerId });
+  }
+});
+
+test('并发恢复 CAS 防旧快照复活或覆盖新记录，且写入失败不泄漏 unhandledRejection，短曲时长不被放大', async () => {
+  const redis = createFakeRedis();
+  _setRoomStorageClientForTests(redis);
+
+  const ownerId = 'owner_cas_01';
+  const accountId = 'acct_cas_01';
+  const acctKey = `${UNFINISHED_SONGS_KEY_PREFIX}acct:${accountId}`;
+
+  // 1. 短曲 5000ms（5 秒）必须原样保留毫秒，不得被放大 1000 倍
+  const shortNorm = normalizeUnfinishedSong({ id: 'short_5s', source: 'netease', name: '前奏', artist: '歌手', duration: 5000 });
+  assert.equal(shortNorm?.duration, 5000);
+  const legacySec = normalizeUnfinishedSong({ id: 'legacy_269s', source: 'netease', name: '旧曲', artist: '歌手', duration: 269 });
+  assert.equal(legacySec?.duration, 269000);
+
+  // 2. A 读取旧快照后，B 点击不恢复清空记录 -> A 的 requireMatch 部分写回不得复活旧记录
+  const initialRecord = {
+    v: 1,
+    savedAt: Date.now() - 10_000,
+    roomId: 'ROOMA',
+    roomName: '房A',
+    reason: 'owner_destroy',
+    songs: [
+      { id: 's1', source: 'netease', name: '歌1', artist: '歌手' },
+      { id: 's2', source: 'netease', name: '歌2', artist: '歌手' },
+    ],
+  };
+  await redis.set(acctKey, JSON.stringify(initialRecord));
+  const snapA = await getUnfinishedSongsForOwner({ ownerAccountId: accountId, creatorId: ownerId });
+  assert.ok(snapA);
+
+  await clearUnfinishedSongsForOwner({ ownerAccountId: accountId, creatorId: ownerId });
+  const resurrected = await replaceUnfinishedSongsForOwner(
+    { ownerAccountId: accountId, creatorId: ownerId },
+    snapA,
+    snapA.songs.slice(1),
+    { requireMatch: true },
+  );
+  assert.equal(resurrected.saved, false);
+  assert.equal(resurrected.stale, true);
+  assert.equal(resurrected.replacedByNewer, false);
+  assert.equal(await getUnfinishedSongsForOwner({ ownerAccountId: accountId, creatorId: ownerId }), null);
+
+  // 3. A 读取旧快照后，另一个新房间销毁写入更新记录 -> A 的 clearIfMatches 与 requireMatch 写回均不得破坏新记录
+  await redis.set(acctKey, JSON.stringify(initialRecord));
+  const snapOld = await getUnfinishedSongsForOwner({ ownerAccountId: accountId, creatorId: ownerId });
+  const newerRecord = {
+    v: 1,
+    savedAt: Date.now(),
+    roomId: 'ROOMB',
+    roomName: '新房B',
+    reason: 'owner_destroy',
+    songs: [{ id: 'new_1', source: 'tencent', name: '新歌', artist: '歌手' }],
+  };
+  await redis.set(acctKey, JSON.stringify(newerRecord));
+
+  const staleReplace = await replaceUnfinishedSongsForOwner(
+    { ownerAccountId: accountId, creatorId: ownerId },
+    snapOld,
+    snapOld.songs.slice(1),
+    { requireMatch: true },
+  );
+  assert.equal(staleReplace.saved, false);
+  assert.equal(staleReplace.replacedByNewer, true);
+
+  const staleClear = await clearUnfinishedSongsIfMatches({ ownerAccountId: accountId, creatorId: ownerId }, snapOld);
+  assert.equal(staleClear.cleared, false);
+  assert.equal(staleClear.replacedByNewer, true);
+
+  const intact = await getUnfinishedSongsForOwner({ ownerAccountId: accountId, creatorId: ownerId });
+  assert.equal(intact?.roomId, 'ROOMB');
+  assert.deepEqual(intact?.songs.map((s) => s.id), ['new_1']);
+
+  // 4. Redis SET 抛错时调用方捕获拒绝，进程不得触发 unhandledRejection
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  const origSet = redis.set.bind(redis);
+  redis.set = async () => {
+    throw new Error('simulated redis write failure');
+  };
+  try {
+    await assert.rejects(
+      () => replaceUnfinishedSongsForOwner(
+        { ownerAccountId: accountId, creatorId: ownerId },
+        intact,
+        intact.songs,
+        { requireMatch: true },
+      ),
+      /simulated redis write failure/,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(unhandled.length, 0, '不得产生未处理的 Promise 拒绝');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    redis.set = origSet;
     await clearUnfinishedSongsForOwner({ ownerAccountId: accountId, creatorId: ownerId });
   }
 });

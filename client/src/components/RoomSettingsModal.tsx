@@ -49,7 +49,7 @@ const CLEAR_ON_LEAVE_DELAY_MINUTES_MAX = 24 * 60;
 const JOIN_NOTICE_COOLDOWN_MINUTES_MAX = 24 * 60;
 const FORBIDDEN_WORD_MAX_LEN = 20;
 const COOLDOWN_OPTIONS = [0, 10, 30, 60, 120] as const;
-const QUEUE_LIMIT_OPTIONS = [50, 100, 200] as const;
+const QUEUE_LIMIT_OPTIONS = [50, 100, 200, 300, 500] as const;
 const SETTINGS_SCROLL_JELLY_SELECTOR = [
   ':scope > div > section',
   ':scope > div > div',

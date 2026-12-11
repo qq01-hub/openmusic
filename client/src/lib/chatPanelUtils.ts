@@ -32,36 +32,145 @@ export function canRecallChatMessage(
   return true;
 }
 
-export function formatChatTime(timestamp: number): string {
-  if (!timestamp) return '';
-  try {
-    const date = new Date(timestamp);
-    const now = new Date();
-    const time = new Intl.DateTimeFormat('zh-CN', {
+let hmFormatter: Intl.DateTimeFormat | null = null;
+let mdFormatter: Intl.DateTimeFormat | null = null;
+let fullFormatter: Intl.DateTimeFormat | null = null;
+let fullWithSecFormatter: Intl.DateTimeFormat | null = null;
+
+function getHmFormatter(): Intl.DateTimeFormat {
+  if (!hmFormatter) {
+    hmFormatter = new Intl.DateTimeFormat('zh-CN', {
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
-    }).format(date);
+    });
+  }
+  return hmFormatter;
+}
 
-    if (date.toDateString() === now.toDateString()) return time;
+function getMdFormatter(): Intl.DateTimeFormat {
+  if (!mdFormatter) {
+    mdFormatter = new Intl.DateTimeFormat('zh-CN', {
+      month: '2-digit',
+      day: '2-digit',
+    });
+  }
+  return mdFormatter;
+}
 
-    const yesterday = new Date(now);
-    yesterday.setDate(yesterday.getDate() - 1);
-    if (date.toDateString() === yesterday.toDateString()) return `昨天 ${time}`;
-
-    if (date.getFullYear() === now.getFullYear()) {
-      const md = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' }).format(date);
-      return `${md} ${time}`;
-    }
-
-    return new Intl.DateTimeFormat('zh-CN', {
+function getFullFormatter(): Intl.DateTimeFormat {
+  if (!fullFormatter) {
+    fullFormatter = new Intl.DateTimeFormat('zh-CN', {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
-    }).format(date);
+    });
+  }
+  return fullFormatter;
+}
+
+function getFullWithSecFormatter(): Intl.DateTimeFormat {
+  if (!fullWithSecFormatter) {
+    fullWithSecFormatter = new Intl.DateTimeFormat('zh-CN', {
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
+  }
+  return fullWithSecFormatter;
+}
+
+let cachedTodayStartMs = 0;
+let cachedTomorrowStartMs = 0;
+let cachedYesterdayStartMs = 0;
+let cachedCurrentYear = 0;
+let cachedDayKey = '';
+const CHAT_TIME_CACHE_LIMIT = 512;
+const chatTimeCache = new Map<number, string>();
+const chatFullTimeCache = new Map<number, string>();
+
+function ensureDayBounds() {
+  const nowMs = Date.now();
+  if (nowMs >= cachedTodayStartMs && nowMs < cachedTomorrowStartMs) return;
+  const now = new Date(nowMs);
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const day = now.getDate();
+  // 按本地日历计算昨日/今日/明日零点，准确跨越 23h/25h 夏令时切换日
+  const startOfToday = new Date(year, month, day).getTime();
+  const startOfTomorrow = new Date(year, month, day + 1).getTime();
+  const startOfYesterday = new Date(year, month, day - 1).getTime();
+  cachedTodayStartMs = startOfToday;
+  cachedTomorrowStartMs = startOfTomorrow;
+  cachedYesterdayStartMs = startOfYesterday;
+  cachedCurrentYear = year;
+  const nextDayKey = `${year}-${month}-${day}:${startOfToday}:${startOfYesterday}`;
+  if (nextDayKey !== cachedDayKey) {
+    cachedDayKey = nextDayKey;
+    chatTimeCache.clear();
+  }
+}
+
+export function formatChatTime(timestamp: number): string {
+  if (!timestamp) return '';
+  try {
+    ensureDayBounds();
+    const minuteKey = Math.floor(timestamp / 60_000);
+    const cached = chatTimeCache.get(minuteKey);
+    if (cached !== undefined) {
+      chatTimeCache.delete(minuteKey);
+      chatTimeCache.set(minuteKey, cached);
+      return cached;
+    }
+
+    const date = new Date(timestamp);
+    const time = getHmFormatter().format(date);
+    let formatted: string;
+    if (timestamp >= cachedTodayStartMs && timestamp < cachedTomorrowStartMs) {
+      formatted = time;
+    } else if (timestamp >= cachedYesterdayStartMs && timestamp < cachedTodayStartMs) {
+      formatted = `昨天 ${time}`;
+    } else if (date.getFullYear() === cachedCurrentYear) {
+      formatted = `${getMdFormatter().format(date)} ${time}`;
+    } else {
+      formatted = getFullFormatter().format(date);
+    }
+
+    if (chatTimeCache.size >= CHAT_TIME_CACHE_LIMIT) {
+      const oldest = chatTimeCache.keys().next().value;
+      if (oldest !== undefined) chatTimeCache.delete(oldest);
+    }
+    chatTimeCache.set(minuteKey, formatted);
+    return formatted;
+  } catch {
+    return '';
+  }
+}
+
+export function formatChatFullTime(timestamp: number): string {
+  if (!timestamp) return '';
+  const secKey = Math.floor(timestamp / 1000);
+  const cached = chatFullTimeCache.get(secKey);
+  if (cached !== undefined) {
+    chatFullTimeCache.delete(secKey);
+    chatFullTimeCache.set(secKey, cached);
+    return cached;
+  }
+  try {
+    const formatted = getFullWithSecFormatter().format(new Date(timestamp));
+    if (chatFullTimeCache.size >= CHAT_TIME_CACHE_LIMIT) {
+      const oldest = chatFullTimeCache.keys().next().value;
+      if (oldest !== undefined) chatFullTimeCache.delete(oldest);
+    }
+    chatFullTimeCache.set(secKey, formatted);
+    return formatted;
   } catch {
     return '';
   }

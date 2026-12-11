@@ -341,12 +341,14 @@ const HotRankListPane = memo(function HotRankListPane({
   onAdd: (song: SearchResult) => void;
 }) {
   const scrollBodyRef = useRef<HTMLDivElement>(null);
-  // 渐进补齐全量 + 行级 content-visibility: auto：避免 200 行内滚动途中反复卸载/重建 DOM 与图片，让快速滚屏全程留在 GPU 合成线程
-  const progressiveCount = useProgressiveRenderCount(view.songs.length, viewSource, 24, 28);
+  // 超过 32 首直接走流式虚拟窗口，避免进房时连续多帧挂载 200 行热榜 DOM（3000+ 节点）拖垮首屏与低配帧率
+  const useVirtual = view.songs.length > 32;
+  const progressiveCount = useProgressiveRenderCount(useVirtual ? 0 : view.songs.length, viewSource, 24, 24);
   const { startIndex, endIndex, topSpacerPx, bottomSpacerPx } = useVirtualListWindow(scrollBodyRef, {
-    count: progressiveCount,
+    count: useVirtual ? view.songs.length : progressiveCount,
     itemSize: 52,
-    minVirtualCount: 250,
+    overscan: 4,
+    minVirtualCount: 32,
     defaultViewportHeight: 680,
     resetKey: viewSource,
     jellyScroll: active,

@@ -38,11 +38,12 @@ export function roomUsersEqual(a: RoomUser[], b: RoomUser[]): boolean {
   return true;
 }
 
-function queueItemEqual(a: QueueItem, b: QueueItem): boolean {
+export function queueItemEqual(a: QueueItem, b: QueueItem): boolean {
   return a.queueId === b.queueId
     && a.id === b.id
     && a.source === b.source
     && a.name === b.name
+    && a.requestedBy === b.requestedBy
     && a.requestedById === b.requestedById
     && a.ownerPriority === b.ownerPriority
     && a.priorityBy === b.priorityBy

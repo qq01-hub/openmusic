@@ -15,7 +15,7 @@ import { songKey } from '../api/music';
 import { invalidateRoomHighlightsCache } from '../api/music/toplist';
 import { isElectronRenderer } from '../lib/electronLyrics';
 
-import type { ChatMention, ChatReplyRef, ChatMessage, FavoritePlatformSyncResult, FavoriteSong, PlaybackMediaShare, PlaybackState, QueueItem, RoomAiConfig, RoomSongPulse, RoomState, Song, SongHistoryItem, UnfinishedSongsPrompt } from '../types';
+import type { ChatMention, ChatReplyRef, ChatMessage, FavoriteAlbum, FavoritePlatformSyncResult, FavoriteSong, PlaybackMediaShare, PlaybackState, QueueItem, RoomAiConfig, RoomSongPulse, RoomState, Song, SongHistoryItem, UnfinishedSongsPrompt } from '../types';
 import { sanitizeIncomingChatMessage } from '../lib/chatAi';
 
 import { stopSharedAudio } from '../lib/audioElement';
@@ -1818,6 +1818,14 @@ export function useSocket() {
     return emitWithAck('list_favorites', {}, { success: false, error: '连接超时，请重试' });
   }, []);
 
+  const listFavoriteAlbums = useCallback((): Promise<{ success: boolean; albums?: FavoriteAlbum[]; error?: string }> => {
+    return emitWithAck('list_favorite_albums', {}, { success: false, error: '连接超时，请重试' });
+  }, []);
+
+  const setFavoriteAlbum = useCallback((album: FavoriteAlbum, favorite: boolean): Promise<{ success: boolean; albums?: FavoriteAlbum[]; favorite?: boolean; maxAlbums?: number; error?: string; code?: string }> => {
+    return emitWithAck('set_favorite_album', { album, favorite }, { success: false, error: '连接超时，请重试' });
+  }, []);
+
   const listFavoriteCategories = useCallback((): Promise<{ success: boolean; categories?: string[]; error?: string }> => {
     return emitWithAck('list_favorite_categories', {}, { success: false, error: '连接超时，请重试' });
   }, []);
@@ -1917,7 +1925,9 @@ export function useSocket() {
     restored?: number;
     skipped?: number;
     failed?: number;
+    remaining?: number;
     total?: number;
+    unfinishedSongsPrompt?: UnfinishedSongsPrompt;
     error?: string;
     code?: string;
     room?: RoomState;
@@ -1927,7 +1937,9 @@ export function useSocket() {
       restored?: number;
       skipped?: number;
       failed?: number;
+      remaining?: number;
       total?: number;
+      unfinishedSongsPrompt?: UnfinishedSongsPrompt;
       error?: string;
       code?: string;
       room?: RoomState;
@@ -2576,6 +2588,8 @@ export function useSocket() {
     recallChat,
 
     listFavorites,
+    listFavoriteAlbums,
+    setFavoriteAlbum,
     listFavoriteCategories,
     createFavoriteCategory,
     renameFavoriteCategory,

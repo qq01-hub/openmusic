@@ -1,6 +1,7 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import type { LyricLine } from '../../types';
-import { useSmoothPlaybackTime } from '../../hooks/useSmoothPlaybackTime';
+import { filterDisplayLyrics } from '../../api/music';
+import { useActiveLyricPosition } from '../../hooks/useSmoothPlaybackTime';
 import Lyrics from '../Lyrics';
 
 interface Props {
@@ -23,12 +24,13 @@ function SyncedLyricsPane({
   instantScroll = false,
   mobileCentered = false,
 }: Props) {
-  const currentTime = useSmoothPlaybackTime();
+  const displayLines = useMemo(() => filterDisplayLyrics(lines), [lines]);
+  const { activeIndex } = useActiveLyricPosition(displayLines);
 
   return (
     <Lyrics
-      lines={lines}
-      currentTime={currentTime}
+      lines={displayLines}
+      activeIndexOverride={activeIndex}
       onSeek={onSeek}
       variant={variant}
       size={size}

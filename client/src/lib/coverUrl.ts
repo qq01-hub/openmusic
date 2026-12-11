@@ -151,13 +151,19 @@ export function upgradeInsecureCoverUrl(url: string): string {
   return `https://${url.slice('http://'.length)}`;
 }
 
+const resizedCoverUrlCache = new Map<string, string>();
+
 export function resizeCoverUrl(url: string, size: CoverSize = 'full'): string {
   if (!url) return url;
+  const cacheKey = `${size}\0${url}`;
+  const cached = resizedCoverUrlCache.get(cacheKey);
+  if (cached !== undefined) return cached;
 
   const px = size === 'full' ? FULL_COVER_PX : COVER_SIZE_PX[size];
 
   // 任意尺寸都先去掉 NetEase ?param=NyN，避免原图链自带缩略参数导致不显示
   let next = /music\.126\.net|126\.net|param=\d+y\d+/i.test(url) ? stripNeteaseParam(url) : url;
+  let result: string;
 
   if (next.startsWith('/api/meting')) {
     try {
@@ -165,25 +171,30 @@ export function resizeCoverUrl(url: string, size: CoverSize = 'full'): string {
       if (parsed.searchParams.get('type') === 'pic') {
         const targetPx = size === 'full' ? FULL_COVER_PX : COVER_SIZE_PX[size] <= 96 ? 96 : 320;
         parsed.searchParams.set('size', String(targetPx));
-        return `${parsed.pathname}?${parsed.searchParams.toString()}`;
+        result = `${parsed.pathname}?${parsed.searchParams.toString()}`;
+      } else {
+        result = appendMetingThumbParam(next, px);
       }
     } catch {
-      return appendMetingThumbParam(next, px);
+      result = appendMetingThumbParam(next, px);
     }
-    return appendMetingThumbParam(next, px);
+  } else if (next.includes('/api/media-proxy')) {
+    result = resizeMediaProxyUrl(next, px);
+  } else {
+    // 先在原始直链上完成目标分辨率升级，再做 http -> https / media-proxy 转换
+    const resized = resizeDirectCoverUrl(next, px);
+    const upgraded = upgradeInsecureCoverUrl(resized);
+    result = upgraded.includes('/api/media-proxy')
+      ? resizeMediaProxyUrl(upgraded, px)
+      : upgraded;
   }
 
-  if (next.includes('/api/media-proxy')) {
-    return resizeMediaProxyUrl(next, px);
+  if (resizedCoverUrlCache.size >= 512) {
+    const oldest = resizedCoverUrlCache.keys().next().value;
+    if (oldest !== undefined) resizedCoverUrlCache.delete(oldest);
   }
-
-  // 先在原始直链上完成目标分辨率升级，再做 http -> https / media-proxy 转换
-  const resized = resizeDirectCoverUrl(next, px);
-  const upgraded = upgradeInsecureCoverUrl(resized);
-  if (upgraded.includes('/api/media-proxy')) {
-    return resizeMediaProxyUrl(upgraded, px);
-  }
-  return upgraded;
+  resizedCoverUrlCache.set(cacheKey, result);
+  return result;
 }
 
 export function getFallbackCoverUrl(seed = ''): string {

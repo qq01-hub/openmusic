@@ -10,8 +10,10 @@
 }
 
 .home-room-grid-item {
-  /* 保留布局隔离，避免绘制隔离裁切卡片放大、倾斜后的边缘和阴影 */
+  /* 视口外房间卡片跳过布局与绘制，显著降低大厅滚动时的 Style Recalc 与光栅化压力 */
   contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 206px;
 }
 
 /* 仅暂停真正滚出视口外的卡片声波，可见卡片滚动期间始终保持流畅动画 */
@@ -7395,4 +7397,74 @@ html.om-glass-reduced .om-glass-toast {
   .om-home-play-ring {
     display: none;
   }
+}
+
+/* ============================================================================
+ * 自适应流畅度护航（html.om-perf-lite）：
+ * 仅在低配硬件、软件光栅化 GPU 或运行期连续重度卡顿时自动生效，
+ * 用高质感半透明深色磨砂替代大面积高半径 backdrop-filter 卷积与主线程循环动画，
+ * 在保持精致深色层次的前提下，确保 500 首队列、聊天与首页滚屏稳定流畅。
+ * ============================================================================ */
+html.om-perf-lite {
+  --room-panel-filter: none;
+  --room-panel-wing-filter: none;
+  --room-chrome-filter: none;
+  --mr-saved-panel-glass-filter: none;
+  --mr-saved-button-glass-filter: none;
+  --mr-saved-panel-glass-svg-filter: none;
+  --mr-saved-button-glass-svg-filter: none;
+}
+
+html.om-perf-lite .room-main-panel--queue,
+html.om-perf-lite .room-main-panel--hot,
+html.om-perf-lite .room-main-panel--chat,
+html.om-perf-lite .room-glass-bar,
+html.om-perf-lite .room-chrome-bar,
+html.om-perf-lite .home-liquid-header,
+html.om-perf-lite .home-liquid-console,
+html.om-perf-lite .om-command-bar,
+html.om-perf-lite .mineradio-bottom-bar.visible,
+html.om-perf-lite .room-immersive-mode .mineradio-bottom-bar.visible.room-immersive-bottom,
+html.om-perf-lite .room-feature-dialog.overflow-y-auto,
+html.om-perf-lite .account-modal-panel,
+html.om-perf-lite .om-glass-popover,
+html.om-perf-lite .om-glass-toast-success,
+html.om-perf-lite .om-glass-toast-error,
+html.om-perf-lite .om-glass-donation,
+html.om-perf-lite .om-player-footer-glass {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.om-perf-lite .room-main-panel--queue::before,
+html.om-perf-lite .room-main-panel--hot::before,
+html.om-perf-lite .room-main-panel--chat::before,
+html.om-perf-lite .home-liquid-header::before,
+html.om-perf-lite .home-liquid-console::before,
+html.om-perf-lite .om-command-bar::before,
+html.om-perf-lite .room-feature-dialog:not(.overflow-y-auto)::before,
+html.om-perf-lite .room-modal-panel.room-feature-dialog:not(.overflow-y-auto)::before,
+html.om-perf-lite .mineradio-glass-panel.room-feature-dialog:not(.overflow-y-auto)::before {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: linear-gradient(168deg, rgba(22, 23, 30, 0.88) 0%, rgba(14, 15, 20, 0.90) 100%) !important;
+}
+
+html.om-perf-lite .room-glass-bar,
+html.om-perf-lite .room-chrome-bar,
+html.om-perf-lite .home-liquid-header,
+html.om-perf-lite .home-liquid-console,
+html.om-perf-lite .om-glass-popover,
+html.om-perf-lite .om-player-footer-glass {
+  background: rgba(16, 17, 23, 0.88) !important;
+}
+
+html.om-perf-lite .rb-gradient-text-flow,
+html.om-perf-lite .rb-shiny-text,
+html.om-perf-lite .animate-ping,
+html.om-perf-lite .home-card-anim,
+html.om-perf-lite .om-home-play-ring,
+html.om-perf-lite .om-header-playing-pulse,
+html.om-perf-lite .om-scroll-jelly-in {
+  animation: none !important;
 }

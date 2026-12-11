@@ -30,18 +30,33 @@ export function isPublicCoverUrl(url: string, method = 'GET'): boolean {
   } catch { return false; }
 }
 
+const NEEDS_API_SIGN_CACHE_MAX = 512;
+const needsApiSignCache = new Map<string, boolean>();
+
 export function needsApiSign(url: string, method = 'GET'): boolean {
   if (!url || !url.includes('/api/')) return false;
+  const cacheKey = `${method}\u0000${url}`;
+  const cached = needsApiSignCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  let result = false;
   try {
     const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
     const parsed = new URL(url, origin);
     const pathname = parsed.pathname.toLowerCase();
-    if (parsed.origin !== origin || !pathname.startsWith('/api/')) return false;
-    if (PUBLIC_API_PATHS.has(pathname)) return false;
-    if (isPublicCoverParsedUrl(parsed, origin, method)) return false;
-    if (pathname.startsWith('/api/admin/') || pathname.startsWith('/api/setup/')) return false;
-    if (pathname === '/api/rooms' && method.toUpperCase() === 'GET') return false;
-    if (isPublicRoomCoverPath(pathname, method)) return false;
-    return true;
-  } catch { return false; }
+    if (parsed.origin !== origin || !pathname.startsWith('/api/')) result = false;
+    else if (PUBLIC_API_PATHS.has(pathname)) result = false;
+    else if (isPublicCoverParsedUrl(parsed, origin, method)) result = false;
+    else if (pathname.startsWith('/api/admin/') || pathname.startsWith('/api/setup/')) result = false;
+    else if (pathname === '/api/rooms' && method.toUpperCase() === 'GET') result = false;
+    else if (isPublicRoomCoverPath(pathname, method)) result = false;
+    else result = true;
+  } catch {
+    result = false;
+  }
+  if (needsApiSignCache.size >= NEEDS_API_SIGN_CACHE_MAX) {
+    const oldest = needsApiSignCache.keys().next().value;
+    if (oldest !== undefined) needsApiSignCache.delete(oldest);
+  }
+  needsApiSignCache.set(cacheKey, result);
+  return result;
 }

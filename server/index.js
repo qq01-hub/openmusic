@@ -15,9 +15,12 @@ import {
   saveClientOAuthState,
 } from './clientOAuthHandoff.js';
 import {
+  buildUnfinishedSongsOwnerKeys,
   clearUnfinishedSongsForOwner,
+  clearUnfinishedSongsIfMatches,
   getUnfinishedSongsForOwner,
   migrateUnfinishedSongsForOwner,
+  replaceUnfinishedSongsForOwner,
   summarizeUnfinishedSongs,
 } from './roomUnfinishedSongs.js';
 import { createRiskChallengeBus } from './riskChallengeBus.js';
@@ -106,6 +109,7 @@ import { getAdminEntryPath } from './adminConfig.js';
 import { isSetupRequired, mountSetupApi } from './setupApi.js';
 import {
   buildHttpLinkHeader,
+  buildLlmsFullTxt,
   buildLlmsTxt,
   buildPublicSiteSeo,
   buildRobotsTxt,
@@ -114,7 +118,7 @@ import {
   resolveSiteOrigin,
   sanitizeIndexNowKey,
 } from './seoFiles.js';
-import { patchClientIndexHtml, readClientIndexHtml } from './seoIndexHtml.js';
+import { patchClientIndexHtml, readClientIndexHtml, syncClientSeoStaticFiles } from './seoIndexHtml.js';
 import { getChangelogReleases } from './changelogService.js';
 import express from 'express';
 import cors from 'cors';
@@ -266,6 +270,7 @@ import {
   ackPermanentDecisionNotice,
 } from './permanentApplication.js';
 import { importNeteasePlaylist, importQqPlaylist, importKugouPlaylist, importQishuiPlaylist, fetchNeteasePlaylistMetas } from './playlistImport.js';
+import { searchAlbums, importAlbum, platformToMusicSource } from './albumService.js';
 import { resolveSongShareLink } from './songShareLink.js';
 import { fetchNeteaseHotToplist } from './neteaseToplist.js';
 import { createNeteasePlaylistSearchHandler } from './neteasePlaylistSearch.js';
@@ -273,9 +278,9 @@ import { getHotSongs } from './songHotRank.js';
 import { listRoomHighlights } from './roomHighlights.js';
 import { fetchMusicSuggestions } from './musicSuggestions.js';
 import { normalizeMetingFailure } from './metingError.js';
-import { hasRedisEnvConfig, createFavoriteShare, revokeFavoriteShare, importFavoriteShare, importFavoriteSongs, importFavoriteCategories, listFavoriteSongs, listFavoriteCategories, createFavoriteCategory, renameFavoriteCategory, deleteFavoriteCategory, previewFavoriteShare, setFavoriteSong, setFavoriteCategory, getRedisClient, addRoomToAccountIndex, listRoomIdsForAccount, retainMigratedFavoriteSource, rememberUserNeteaseCloudSongIds, hasUserNeteaseCloudSongId, markFavoriteSongAsCloud } from './roomStorage.js';
+import { hasRedisEnvConfig, createFavoriteShare, revokeFavoriteShare, importFavoriteShare, importFavoriteSongs, importFavoriteCategories, importFavoriteAlbums, listFavoriteSongs, listFavoriteCategories, listFavoriteAlbums, createFavoriteCategory, renameFavoriteCategory, deleteFavoriteCategory, previewFavoriteShare, setFavoriteSong, setFavoriteCategory, setFavoriteAlbum, getRedisClient, addRoomToAccountIndex, listRoomIdsForAccount, retainMigratedFavoriteSource, rememberUserNeteaseCloudSongIds, hasUserNeteaseCloudSongId, markFavoriteSongAsCloud } from './roomStorage.js';
 import { analyzeFavoritesMigration, filterFavoriteCategories } from './favoritesSync.js';
-import { sanitizeFavoriteSongInput } from './favoriteSongInput.js';
+import { sanitizeFavoriteSongInput, sanitizeFavoriteAlbumInput } from './favoriteSongInput.js';
 import {
   createChatImageUploadToken,
   isQiniuConfigured,
@@ -2489,6 +2494,95 @@ app.post('/api/music/playlist/import', async (req, res) => {
   }
 });
 
+/** 多平台专辑搜索 */
+app.get('/api/music/albums/search', async (req, res) => {
+  const identity = requireSessionIdentity(req, res);
+  if (!identity) return;
+  if (!limitProxyRequest(proxyLimitKey('album-search', req))) {
+    return res.status(429).json({ error: '请求过于频繁，请稍后再试' });
+  }
+  const keyword = String(req.query?.keyword || req.query?.s || '').trim().slice(0, 80);
+  const channel = String(req.query?.channel || 'all').trim().toLowerCase();
+  const page = Math.max(1, parseInt(String(req.query?.page || '1'), 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query?.limit || '20'), 10) || 20));
+  if (!keyword) {
+    return res.json({ albums: [], total: 0, page, limit });
+  }
+  if (!['all', 'netease', 'qq', 'kugou', 'qishui'].includes(channel)) {
+    return res.status(400).json({ error: '不支持的平台筛选' });
+  }
+  const runtime = getRuntimeConfig();
+  if (channel !== 'all') {
+    const source = platformToMusicSource(channel);
+    if (!isMusicSourceEnabled(source, runtime.musicSourcesEnabled)) {
+      return res.status(503).json({ error: '该音源已关闭' });
+    }
+  }
+  const presence = findUserRoomPresence(identity.userId);
+  const blocked = runtime.blockedArtistKeywords;
+  try {
+    const result = await searchAlbums({
+      keyword,
+      channel,
+      page,
+      limit,
+      enabledSources: runtime.musicSourcesEnabled,
+      filterAlbums: Array.isArray(blocked) && blocked.length > 0
+        ? (list) => filterSongPayloadByArtist(list, blocked)
+        : undefined,
+      context: {
+        userId: identity.userId,
+        userNickname: presence?.userNickname || '',
+        roomId: presence?.roomId || '',
+        roomName: presence?.roomName || '',
+      },
+    });
+    res.json(result);
+  } catch (err) {
+    console.error('Album search error:', err.message);
+    res.status(502).json({ error: '专辑搜索失败，请稍后重试' });
+  }
+});
+
+/** 解析专辑曲目（支持专辑 ID 或分享链接） */
+app.post('/api/music/album/import', async (req, res) => {
+  const identity = requireSessionIdentity(req, res);
+  if (!identity) return;
+  if (!limitProxyRequest(proxyLimitKey('album', req))) {
+    return res.status(429).json({ error: '请求过于频繁，请稍后再试' });
+  }
+  const platform = String(req.body?.platform || '').trim().toLowerCase();
+  const input = String(req.body?.input || '').trim();
+  if (!input) return res.status(400).json({ error: '请提供专辑链接或 ID' });
+  if (!['netease', 'qq', 'kugou', 'qishui'].includes(platform)) {
+    return res.status(400).json({ error: '不支持的平台' });
+  }
+  const source = platformToMusicSource(platform);
+  const runtime = getRuntimeConfig();
+  if (!isMusicSourceEnabled(source, runtime.musicSourcesEnabled)) {
+    return res.status(503).json({ error: `${platform === 'qq' ? 'QQ' : platform === 'kugou' ? '酷狗' : platform === 'qishui' ? '汽水' : '网易'}音源已关闭` });
+  }
+  const presence = findUserRoomPresence(identity.userId);
+  try {
+    const result = await importAlbum({
+      platform,
+      input,
+      hintAlbum: req.body?.hintAlbum && typeof req.body.hintAlbum === 'object' ? req.body.hintAlbum : null,
+      context: {
+        userId: identity.userId,
+        userNickname: presence?.userNickname || '',
+        roomId: presence?.roomId || '',
+        roomName: presence?.roomName || '',
+      },
+    });
+    const songs = filterSongPayloadByArtist(result.songs, runtime.blockedArtistKeywords);
+    res.json({ ...result, songs, total: songs.length });
+  } catch (err) {
+    console.error('Album import error:', err.message);
+    res.status(400).json({ error: err.message || '专辑加载失败' });
+  }
+});
+
 /** 仅解析当前调用者本人绑定的音乐账号凭证：房主可读本房账号，任意用户可读自身账户保存的音乐账号，绝不跨用户透出他人凭证。 */
 async function resolveCallerMusicLibraryEntries(req, identity, requestedRoomId = '') {
   const enabledSources = getRuntimeConfig().musicSourcesEnabled;
@@ -3963,17 +4057,21 @@ async function syncAccountRoomIdentity(req, res, account) {
     const accountFavorites = await listFavoriteSongs(roomUserId);
     const guestCategories = await listFavoriteCategories(currentIdentity.userId);
     const accountCategories = await listFavoriteCategories(roomUserId);
+    const guestFavoriteAlbums = await listFavoriteAlbums(currentIdentity.userId);
+    const accountFavoriteAlbums = await listFavoriteAlbums(roomUserId);
     const migration = analyzeFavoritesMigration({
       accountFavorites,
       guestFavorites,
       accountCategories,
       guestCategories,
+      accountFavoriteAlbums,
+      guestFavoriteAlbums,
     });
-    if (migration.droppedFavorites > 0 || migration.droppedCategories > 0) {
+    if (migration.droppedFavorites > 0 || migration.droppedCategories > 0 || migration.droppedFavoriteAlbums > 0) {
       incrementMetric('account_favorites_migration_total', { outcome: 'capacity_rejected' });
       throw new AccountAuthError(
         'FAVORITES_MIGRATION_CAPACITY',
-        `账户与游客收藏合并后超过容量上限，请先导出并减少当前游客收藏后重试（歌曲超出 ${migration.droppedFavorites || 0} 首，分类超出 ${migration.droppedCategories || 0} 个）`,
+        `账户与游客收藏合并后超过容量上限，请先导出并减少当前游客收藏后重试（歌曲超出 ${migration.droppedFavorites || 0} 首，分类超出 ${migration.droppedCategories || 0} 个，专辑超出 ${migration.droppedFavoriteAlbums || 0} 张）`,
         409,
       );
     }
@@ -3994,7 +4092,17 @@ async function syncAccountRoomIdentity(req, res, account) {
         throw new Error(`登录后收藏迁移失败: ${migratedFavorites.error || `容量不足，仍有 ${migratedFavorites.dropped} 首未迁移`}`);
       }
     }
-    if (guestFavorites.length > 0 || guestCategories.length > 0) {
+    if (guestFavoriteAlbums.length > 0) {
+      const migratedAlbums = await importFavoriteAlbums(
+        roomUserId,
+        guestFavoriteAlbums,
+        { preserveExistingOrder: true },
+      );
+      if (migratedAlbums.error || migratedAlbums.dropped > 0) {
+        throw new Error(`登录后专辑收藏迁移失败: ${migratedAlbums.error || `容量不足，仍有 ${migratedAlbums.dropped} 张未迁移`}`);
+      }
+    }
+    if (guestFavorites.length > 0 || guestCategories.length > 0 || guestFavoriteAlbums.length > 0) {
       await retainMigratedFavoriteSource(currentIdentity.userId);
       incrementMetric('account_favorites_migration_total', { outcome: 'redis_to_redis' });
     }
@@ -6028,14 +6136,28 @@ app.post('/api/account/favorites/sync', async (req, res) => {
     ? await importFavoriteSongs(identity.userId, filterFavoriteCategories(localSongs, categoryResult.categories))
     : { favorites: await listFavoriteSongs(identity.userId), imported: 0, dropped: 0 };
   if (result.error) return res.status(400).json({ error: result.error, code: 'FAVORITES_SYNC_FAILED' });
+  const rawAlbumsInput = Array.isArray(req.body?.albums) ? req.body.albums : [];
+  const rawLocalAlbums = rawAlbumsInput.slice(0, 500);
+  const overflowAlbums = Math.max(0, rawAlbumsInput.length - rawLocalAlbums.length);
+  const localAlbums = rawLocalAlbums.map(sanitizeFavoriteAlbumInput).filter(Boolean);
+  const rejectedAlbums = rawLocalAlbums.length - localAlbums.length;
+  const albumResult = localAlbums.length > 0
+    ? await importFavoriteAlbums(identity.userId, localAlbums)
+    : { albums: await listFavoriteAlbums(identity.userId), imported: 0, dropped: 0, maxAlbums: 500 };
+  if (albumResult.error) return res.status(400).json({ error: albumResult.error, code: 'FAVORITES_SYNC_FAILED' });
+  const albumsDropped = (albumResult.dropped || 0) + rejectedAlbums + overflowAlbums;
   return res.json({
     success: true,
     status: handoff?.sourceUserId === identity.userId ? 'identity_same' : 'merged',
     identitySame: Boolean(handoff?.sourceUserId === identity.userId),
     favorites: result.favorites,
+    albums: albumResult.albums,
     imported: result.imported,
     dropped: (result.dropped || 0) + rejectedSongs,
+    albumsImported: albumResult.imported || 0,
+    albumsDropped,
     maxFavorites: result.maxFavorites,
+    maxFavoriteAlbums: albumResult.maxAlbums || 500,
     categories: categoryResult.categories,
   });
 });
@@ -6309,6 +6431,21 @@ app.get('/llms.txt', (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=3600');
   res.type('text/plain; charset=utf-8').send(buildLlmsTxt(origin, buildPublicSiteSeo(runtime), {
     appVersion: release.appVersion,
+    builtAt: release.builtAt,
+  }));
+});
+
+app.get('/llms-full.txt', (req, res) => {
+  const runtime = getRuntimeConfig();
+  const origin = resolveSiteOrigin(req, ALLOWED_ORIGINS, {
+    canonicalEnv: runtime.seoCanonicalUrl || SITE_CANONICAL_URL,
+  });
+  const release = readSeoReleaseContext();
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.type('text/plain; charset=utf-8').send(buildLlmsFullTxt(origin, buildPublicSiteSeo(runtime), {
+    appVersion: release.appVersion,
+    builtAt: release.builtAt,
+    releaseNotes: release.releaseNotes,
   }));
 });
 
@@ -6379,6 +6516,14 @@ try {
     builtAt: bootRelease.builtAt,
     releaseNotes: bootRelease.releaseNotes,
   });
+  syncClientSeoStaticFiles(clientDist, {
+    runtime: bootRuntime,
+    siteOrigin: bootOrigin,
+    appVersion: bootRelease.appVersion,
+    builtAt: bootRelease.builtAt,
+    lastmod: bootRelease.lastmod,
+    releaseNotes: bootRelease.releaseNotes,
+  });
   if (patched.ok && !patched.unchanged && bootRuntime.seoBaiduVerification) {
     console.log('[seo] baidu-site-verification written into client/dist/index.html');
   }
@@ -6388,9 +6533,9 @@ try {
 
 /** 规范化 301 重定向：消除 /index.html 与尾部斜杠重复收录 */
 app.get('/index.html', (req, res) => redirectPermanentWithQuery(req, res, '/'));
-app.get(/^\/(guide|download|changelog)\/+$/, (req, res) => redirectPermanentWithQuery(req, res, `/${req.params[0]}`));
+app.get(/^\/(together|compare|guide|download|changelog)\/+$/, (req, res) => redirectPermanentWithQuery(req, res, `/${req.params[0]}`));
 
-app.get(['/', '/guide', '/download', '/changelog'], (req, res, next) => {
+app.get(['/', '/together', '/compare', '/guide', '/download', '/changelog'], (req, res, next) => {
   sendSpaIndexHtml(req, res, next, { pathname: req.path });
 });
 
@@ -6626,6 +6771,7 @@ const socketToRoom = new Map();
 const socketToUserId = new Map();
 const socketToAccountSessionKey = new Map();
 const accountSessionSockets = new Map();
+const restoringUnfinishedSongOwners = new Set();
 
 function accountSessionSocketKey(token) {
   const value = accountTokenSessionId(token);
@@ -6843,6 +6989,8 @@ function monitorSocketAccountSession(socket) {
     if (!limitAccountDeletion(`admin:${getIpRateBucket(ip)}`)) throw new AccountAuthError('ACCOUNT_DELETION_RATE_LIMITED', '注销操作过于频繁，请稍后重试', 429);
     return accountDeletion.remove(id);
   },
+  getSeoReleaseContext: readSeoReleaseContext,
+  isSetupRequired,
 }));
 
 function isPrivateHostname(hostname) {
@@ -8894,21 +9042,26 @@ io.on('connection', (socket) => {
       callback?.({ success: false, error: auth.error || '仅房主可恢复未播完歌曲', code: 'FORBIDDEN' });
       return;
     }
-    if (socket.data.restoringUnfinishedSongs) {
+    const roomInternalForLock = getRoomInternal(auth.roomId);
+    if (!roomInternalForLock) {
+      callback?.({ success: false, error: '房间不存在', code: 'ROOM_NOT_FOUND' });
+      return;
+    }
+    const ownerAccountId = String(socket.data?.accountId || roomInternalForLock.ownerAccountId || '').trim();
+    const ownerLockKeys = buildUnfinishedSongsOwnerKeys({ ownerAccountId, creatorId: actorId });
+    if (
+      socket.data.restoringUnfinishedSongs
+      || ownerLockKeys.some((lockKey) => restoringUnfinishedSongOwners.has(lockKey))
+    ) {
       callback?.({ success: false, error: '正在恢复中，请稍候', code: 'RESTORE_IN_PROGRESS' });
       return;
     }
     socket.data.restoringUnfinishedSongs = true;
+    for (const lockKey of ownerLockKeys) restoringUnfinishedSongOwners.add(lockKey);
     let restored = 0;
     let skipped = 0;
     let failed = 0;
     try {
-      const roomInternal = getRoomInternal(auth.roomId);
-      if (!roomInternal) {
-        callback?.({ success: false, error: '房间不存在', code: 'ROOM_NOT_FOUND' });
-        return;
-      }
-      const ownerAccountId = String(socket.data?.accountId || roomInternal.ownerAccountId || '').trim();
       const record = await getUnfinishedSongsForOwner({ ownerAccountId, creatorId: actorId });
       if (!record || !record.songs.length) {
         clearRoomUnfinishedSongsPrompt(auth.roomId);
@@ -8918,17 +9071,18 @@ io.on('connection', (socket) => {
 
       const cloudCredCache = new Map();
 
-      let interrupted = false;
-      for (const song of record.songs) {
+      let remainingSongs = [];
+      for (let i = 0; i < record.songs.length; i += 1) {
+        const song = record.songs[i];
         if (!socket.connected || socketToRoom.get(socket.id) !== auth.roomId) {
-          interrupted = true;
-          failed += record.songs.length - restored - skipped - failed;
+          remainingSongs = record.songs.slice(i);
+          failed += remainingSongs.length;
           break;
         }
         const user = getRoomInternal(auth.roomId)?.users.get(actorId);
         if (!user) {
-          interrupted = true;
-          failed += record.songs.length - restored - skipped - failed;
+          remainingSongs = record.songs.slice(i);
+          failed += remainingSongs.length;
           break;
         }
         const useCloudOwner = await resolveVerifiedCloudOwnerForAdd({
@@ -8952,7 +9106,8 @@ io.on('connection', (socket) => {
           if (addResult.error.includes('已经在歌单') || addResult.error.includes('禁播') || addResult.code === 'ARTIST_FILTERED') {
             skipped += 1;
           } else {
-            failed += record.songs.length - restored - skipped - failed;
+            remainingSongs = record.songs.slice(i);
+            failed += remainingSongs.length;
             break;
           }
         } else {
@@ -8960,9 +9115,30 @@ io.on('connection', (socket) => {
         }
       }
 
-      if (!interrupted || restored > 0) {
-        await clearUnfinishedSongsForOwner({ ownerAccountId, creatorId: actorId });
-        clearRoomUnfinishedSongsPrompt(auth.roomId);
+      let remainingPrompt = null;
+      let effectiveRemaining = 0;
+      if (remainingSongs.length === 0) {
+        const clearRes = await clearUnfinishedSongsIfMatches(
+          { ownerAccountId, creatorId: actorId },
+          record,
+        );
+        if (!clearRes?.replacedByNewer) {
+          clearRoomUnfinishedSongsPrompt(auth.roomId);
+        }
+      } else {
+        const saved = await replaceUnfinishedSongsForOwner(
+          { ownerAccountId, creatorId: actorId },
+          record,
+          remainingSongs,
+          { requireMatch: true },
+        );
+        if (saved?.saved && saved.record) {
+          remainingPrompt = summarizeUnfinishedSongs(saved.record);
+          effectiveRemaining = saved.count;
+          // 仍有未恢复曲目留在 Redis，保留房间提示标记，房主刷新重进后仍可继续恢复
+        } else if (!saved?.replacedByNewer) {
+          clearRoomUnfinishedSongsPrompt(auth.roomId);
+        }
       }
 
       if (restored > 0) {
@@ -8978,6 +9154,8 @@ io.on('connection', (socket) => {
         restored,
         skipped,
         failed,
+        remaining: effectiveRemaining,
+        ...(remainingPrompt ? { unfinishedSongsPrompt: remainingPrompt } : {}),
         total: record.songs.length,
         room: getViewerRoomPayload(socket, auth.roomId),
       });
@@ -8985,6 +9163,7 @@ io.on('connection', (socket) => {
       callback?.({ success: false, error: '恢复未播完歌曲失败，请稍后重试', code: 'RESTORE_FAILED' });
     } finally {
       socket.data.restoringUnfinishedSongs = false;
+      for (const lockKey of ownerLockKeys) restoringUnfinishedSongOwners.delete(lockKey);
     }
   });
 
@@ -9870,6 +10049,42 @@ io.on('connection', (socket) => {
     }
     const favorites = await listFavoriteSongs(identity.userId);
     callback?.({ success: true, favorites });
+  });
+
+  socket.on('list_favorite_albums', async (_payload, callback) => {
+    if (rejectRateLimited(socket, limitSocketAction, 'list_favorite_albums', callback)) return;
+    const identity = resolveIdentityFromCookies(socket.handshake?.headers?.cookie || '');
+    if (!identity?.userId) {
+      callback?.({ success: false, error: '会话未就绪，请刷新页面后重试' });
+      return;
+    }
+    try {
+      const albums = await listFavoriteAlbums(identity.userId);
+      callback?.({ success: true, albums });
+    } catch (err) {
+      callback?.({ success: false, error: err.message || '加载收藏专辑失败' });
+    }
+  });
+
+  socket.on('set_favorite_album', async (payload, callback) => {
+    if (rejectRateLimited(socket, limitSocketAction, 'set_favorite_album', callback)) return;
+    const identity = resolveIdentityFromCookies(socket.handshake?.headers?.cookie || '');
+    if (!identity?.userId) {
+      callback?.({ success: false, error: '会话未就绪，请刷新页面后重试' });
+      return;
+    }
+    const { album, favorite } = socketPayload(payload);
+    const clean = sanitizeFavoriteAlbumInput(album);
+    if (!clean) {
+      callback?.({ success: false, error: '收藏专辑数据无效' });
+      return;
+    }
+    const result = await setFavoriteAlbum(identity.userId, clean, Boolean(favorite));
+    if (result.error) {
+      callback?.({ success: false, error: result.error, ...(result.code ? { code: result.code } : {}) });
+      return;
+    }
+    callback?.({ success: true, albums: result.albums, favorite: result.favorite, maxAlbums: result.maxAlbums });
   });
 
   socket.on('list_favorite_categories', async (_payload, callback) => {

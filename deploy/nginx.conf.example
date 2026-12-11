@@ -187,6 +187,7 @@ server {
     }
 
     location = /robots.txt {
+        proxy_cache off;
         proxy_pass http://openmusic_backend;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
@@ -200,6 +201,7 @@ server {
     }
 
     location = /sitemap.xml {
+        proxy_cache off;
         proxy_pass http://openmusic_backend;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
@@ -212,8 +214,52 @@ server {
         proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
     }
 
-    # 首页 HTML 走 Node，保证百度验证 meta 写入源码
+    # AI 搜索概要/全量知识文件与公开 SEO 页面回源 Node，确保热更新 SEO 配置与路由级 SSR 立即生效
+    location = /llms.txt {
+        proxy_cache off;
+        proxy_pass http://openmusic_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header EO-Connecting-IP $http_eo_connecting_ip;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header iqp $http_iqp;
+        proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    }
+
+    location = /llms-full.txt {
+        proxy_cache off;
+        proxy_pass http://openmusic_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header EO-Connecting-IP $http_eo_connecting_ip;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header iqp $http_iqp;
+        proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    }
+
+    location ~ ^/(?:together|compare|guide|download|changelog)/?$ {
+        proxy_cache off;
+        proxy_pass http://openmusic_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header EO-Connecting-IP $http_eo_connecting_ip;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header iqp $http_iqp;
+        proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    }
+
+    # 首页 HTML 走 Node，保证多引擎站长验证与 SSR 元数据写入源码
     location = / {
+        proxy_cache off;
         proxy_pass http://openmusic_backend;
         proxy_http_version 1.1;
         proxy_set_header Connection "";

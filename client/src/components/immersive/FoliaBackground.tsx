@@ -51,7 +51,7 @@ function writeStructuredLyricsCache(cacheKey: string, lyrics: Record<string, unk
   }
 }
 
-export default function FoliaBackground({ song, isPlaying }: { song: Track | null | undefined; isPlaying: boolean }) {
+export default function FoliaBackground({ song, isPlaying, paused = false }: { song: Track | null | undefined; isPlaying: boolean; paused?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const [reload, setReload] = useState(0);
   const [ready, setReady] = useState(0);
@@ -272,6 +272,9 @@ export default function FoliaBackground({ song, isPlaying }: { song: Track | nul
         ...(audioPayload ?? {}),
       });
     };
+    if (paused) {
+      return;
+    }
     if (!isPlaying) {
       if (!isHostPageHidden()) pushClock(true, false);
       return;
@@ -318,7 +321,7 @@ export default function FoliaBackground({ song, isPlaying }: { song: Track | nul
       unsubscribe();
       cancelAnimationFrame(raf);
     };
-  }, [ready, isPlaying, key, lyricOffsetSeconds, playbackVersion]);
+  }, [ready, isPlaying, paused, key, lyricOffsetSeconds, playbackVersion]);
   return <div className="pointer-events-auto absolute inset-0 z-10">
     {analyzeBeats && <GalaxyBeatMapDriver song={song} isPlaying={isPlaying} />}
     <div ref={host} data-folia-stage aria-label="Folia 沉浸歌词舞台" className="absolute inset-0" />

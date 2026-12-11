@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +8,7 @@ import {
   applySeoToHtml,
   buildHreflangEntries,
   buildHttpLinkHeader,
+  buildLlmsFullTxt,
   buildLlmsTxt,
   buildPublicSiteSeo,
   buildRobotsTxt,
@@ -14,8 +16,10 @@ import {
   sanitizeBaiduPushToken,
   sanitizeBaiduVerificationCode,
   sanitizeIndexNowKey,
+  sanitizeSameAsUrls,
   sanitizeVerificationCode,
 } from './seoFiles.js';
+import { syncClientSeoStaticFiles } from './seoIndexHtml.js';
 import { getSnapshotChangelogReleases, parseGithubReleaseBody } from './changelogService.js';
 import { isAccountPublicPath } from './accountAccess.js';
 
@@ -47,6 +51,7 @@ test('preservePlaceholderWhenEmpty 在构建期保留 __SITE_ORIGIN__ 与 SSR �
     seoShenmaVerification: 'sm_222',
     seoBytedanceVerification: '714J9ekaIyNCYbz/ERq/',
     seoYandexVerification: 'yx_444',
+    seoSameAs: 'https://alternativeto.net/software/openmusic/\nhttps://www.zhihu.com/people/openmusic',
     seoBaiduPushToken: 'secret-token-must-never-leak',
   });
 
@@ -80,6 +85,8 @@ test('preservePlaceholderWhenEmpty 在构建期保留 __SITE_ORIGIN__ 与 SSR �
   assert.match(rendered, /<meta name="yandex-verification" content="yx_444" \/>/);
   assert.match(rendered, /<link rel="alternate" hreflang="zh-CN" href="https:\/\/music\.qqovo\.cn\/" \/>/);
   assert.match(rendered, /<link rel="alternate" hreflang="x-default" href="https:\/\/qqovo\.top\/" \/>/);
+  assert.match(rendered, /<link rel="alternate" type="text\/plain" title="LLMs Summary" href="https:\/\/music\.qqovo\.cn\/llms\.txt" \/>/);
+  assert.match(rendered, /<link rel="alternate" type="text\/plain" title="LLMs Full Context" href="https:\/\/music\.qqovo\.cn\/llms-full\.txt" \/>/);
 
   // SSR 状态安全内嵌
   const ssrMatch = rendered.match(/<script type="application\/json" id="openmusic-ssr-state">([\s\S]*?)<\/script>/);
@@ -97,14 +104,49 @@ test('preservePlaceholderWhenEmpty 在构建期保留 __SITE_ORIGIN__ 与 SSR �
   const parsed = JSON.parse(ldMatch[1]);
   assert.ok(Array.isArray(parsed['@graph']));
   const types = new Set(parsed['@graph'].map((n) => n['@type']));
-  assert.deepEqual([...types].sort(), ['BreadcrumbList', 'FAQPage', 'Organization', 'WebApplication', 'WebSite']);
+  assert.deepEqual([...types].sort(), ['BreadcrumbList', 'FAQPage', 'Organization', 'WebApplication', 'WebPage', 'WebSite']);
   const webapp = parsed['@graph'].find((n) => n['@type'] === 'WebApplication');
   assert.equal(webapp.url, 'https://music.qqovo.cn/');
   assert.equal(webapp.image, 'https://music.qqovo.cn/og-cover.jpg');
   assert.equal(webapp.softwareVersion, 'v3.7.60');
   assert.equal(webapp.isAccessibleForFree, true);
+  assert.match(webapp.disambiguatingDescription, /IRCAM/);
+  assert.ok(webapp.sameAs.includes('https://alternativeto.net/software/openmusic'));
+  assert.ok(webapp.sameAs.includes('https://qqovo.top'));
+  const homeWebPage = parsed['@graph'].find((n) => n['@type'] === 'WebPage');
+  assert.equal(homeWebPage.dateModified, '2026-12-11T12:00:00.000Z');
   const homeFaq = parsed['@graph'].find((n) => n['@type'] === 'FAQPage');
   assert.equal(homeFaq.mainEntity.length, 4);
+
+  // 路由分流：/together 输出场景专题、HowTo 与 5 题场景 FAQ
+  const togetherHtml = applySeoToHtml(rendered, {
+    seo,
+    siteOrigin: 'https://music.qqovo.cn',
+    pathname: '/together',
+    appVersion: 'v3.7.60',
+    builtAt: '2026-12-11T12:00:00.000Z',
+  });
+  assert.match(togetherHtml, /<link rel="canonical" href="https:\/\/music\.qqovo\.cn\/together" \/>/);
+  assert.match(togetherHtml, /<link rel="alternate" hreflang="x-default" href="https:\/\/qqovo\.top\/together" \/>/);
+  assert.match(togetherHtml, /六大高频一起听歌场景/);
+  const togetherLd = JSON.parse(togetherHtml.match(/<script type="application\/ld\+json" id="openmusic-json-ld">([\s\S]*?)<\/script>/)[1]);
+  assert.ok(togetherLd['@graph'].some((n) => n['@type'] === 'HowTo'));
+  assert.equal(togetherLd['@graph'].find((n) => n['@type'] === 'FAQPage').mainEntity.length, 5);
+
+  // 路由分流：/compare 输出客观对比表、ItemList 与 4 题对比 FAQ
+  const compareHtml = applySeoToHtml(rendered, {
+    seo,
+    siteOrigin: 'https://music.qqovo.cn',
+    pathname: '/compare',
+    appVersion: 'v3.7.60',
+    builtAt: '2026-12-11T12:00:00.000Z',
+  });
+  assert.match(compareHtml, /<link rel="canonical" href="https:\/\/music\.qqovo\.cn\/compare" \/>/);
+  assert.match(compareHtml, /Watch2Gether/);
+  const compareLd = JSON.parse(compareHtml.match(/<script type="application\/ld\+json" id="openmusic-json-ld">([\s\S]*?)<\/script>/)[1]);
+  const compareList = compareLd['@graph'].find((n) => n['@type'] === 'ItemList');
+  assert.equal(compareList.numberOfItems, 4);
+  assert.equal(compareLd['@graph'].find((n) => n['@type'] === 'FAQPage').mainEntity.length, 4);
 
   // 路由分流：/guide 输出 HowTo + 8 FAQ + 专属正文
   const guideHtml = applySeoToHtml(rendered, {
@@ -156,7 +198,7 @@ test('preservePlaceholderWhenEmpty 在构建期保留 __SITE_ORIGIN__ 与 SSR �
   const changelogLd = JSON.parse(changelogHtml.match(/<script type="application\/ld\+json" id="openmusic-json-ld">([\s\S]*?)<\/script>/)[1]);
   assert.ok(changelogLd['@graph'].some((n) => n['@type'] === 'CollectionPage'));
 
-  // 房间页 noindex 且零 hreflang
+  // 房间页 noindex 且零 hreflang、零 llms link
   const roomHtml = applySeoToHtml(rendered, {
     seo,
     siteOrigin: 'https://music.qqovo.cn',
@@ -165,6 +207,15 @@ test('preservePlaceholderWhenEmpty 在构建期保留 __SITE_ORIGIN__ 与 SSR �
   });
   assert.match(roomHtml, /<meta name="robots" content="noindex, nofollow" \/>/);
   assert.equal((roomHtml.match(/hreflang=/g) || []).length, 0);
+  assert.equal((roomHtml.match(/type="text\/plain"/g) || []).length, 0);
+
+  // og:image:type 按实际扩展名推断
+  const pngHtml = applySeoToHtml(TEMPLATE_HTML, {
+    seo: buildPublicSiteSeo({ seoOgImage: '/og-cover.png' }),
+    siteOrigin: 'https://music.qqovo.cn',
+    pathname: '/',
+  });
+  assert.match(pngHtml, /<meta property="og:image:type" content="image\/png" \/>/);
 });
 
 test('海外国际站输出 html lang="zh-Hans" 与对称 hreflang 及 HTTP Link 头', () => {
@@ -199,10 +250,16 @@ test('海外国际站输出 html lang="zh-Hans" 与对称 hreflang 及 HTTP Link
   assert.equal(buildHttpLinkHeader('https://music.qqovo.cn', {}, '/room/ABC123', true), '');
 });
 
-test('robots.txt、sitemap.xml 与 llms.txt 完整输出 4 个公开路由与真实 lastmod', () => {
+test('robots.txt、sitemap.xml、llms.txt 与 llms-full.txt 完整输出 6 个公开路由与 AI 检索支持', () => {
   const robots = buildRobotsTxt('https://music.qqovo.cn');
   assert.match(robots, /Disallow: \/api\//);
   assert.match(robots, /Disallow: \/socket\.io\//);
+  assert.match(robots, /Allow: \/llms\.txt/);
+  assert.match(robots, /Allow: \/llms-full\.txt/);
+  assert.match(robots, /User-agent: OAI-SearchBot/);
+  assert.match(robots, /User-agent: PerplexityBot/);
+  assert.match(robots, /User-agent: Claude-SearchBot/);
+  assert.match(robots, /User-agent: Bytespider/);
   assert.match(robots, /Sitemap: https:\/\/music\.qqovo\.cn\/sitemap\.xml/);
 
   const sitemap = buildSitemapXml('https://music.qqovo.cn', {
@@ -212,27 +269,95 @@ test('robots.txt、sitemap.xml 与 llms.txt 完整输出 4 个公开路由与真
   });
   assert.match(sitemap, /xmlns:xhtml="http:\/\/www\.w3\.org\/1999\/xhtml"/);
   assert.match(sitemap, /<loc>https:\/\/music\.qqovo\.cn\/<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/music\.qqovo\.cn\/together<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/music\.qqovo\.cn\/compare<\/loc>/);
   assert.match(sitemap, /<loc>https:\/\/music\.qqovo\.cn\/guide<\/loc>/);
   assert.match(sitemap, /<loc>https:\/\/music\.qqovo\.cn\/download<\/loc>/);
   assert.match(sitemap, /<loc>https:\/\/music\.qqovo\.cn\/changelog<\/loc>/);
   assert.match(sitemap, /<lastmod>2026-12-11<\/lastmod>/);
+  assert.match(sitemap, /<xhtml:link rel="alternate" hreflang="x-default" href="https:\/\/qqovo\.top\/compare" \/>/);
   assert.match(sitemap, /<xhtml:link rel="alternate" hreflang="x-default" href="https:\/\/qqovo\.top\/changelog" \/>/);
 
-  const llms = buildLlmsTxt(
-    'https://music.qqovo.cn',
-    buildPublicSiteSeo({
-      seoCanonicalUrl: 'https://music.qqovo.cn',
-      seoAlternateOrigin: 'https://qqovo.top',
-      seoLocaleRole: 'china',
-    }),
-    { appVersion: 'v3.7.60' },
-  );
+  const siteSeo = buildPublicSiteSeo({
+    seoCanonicalUrl: 'https://music.qqovo.cn',
+    seoAlternateOrigin: 'https://qqovo.top',
+    seoLocaleRole: 'china',
+    seoSameAs: 'https://alternativeto.net/software/openmusic/',
+  });
+  const llms = buildLlmsTxt('https://music.qqovo.cn', siteSeo, {
+    appVersion: 'v3.7.60',
+    builtAt: '2026-12-11T12:00:00.000Z',
+  });
   assert.match(llms, /# OpenMusic/);
+  assert.match(llms, /https:\/\/music\.qqovo\.cn\/llms-full\.txt/);
+  assert.match(llms, /https:\/\/music\.qqovo\.cn\/together/);
+  assert.match(llms, /https:\/\/music\.qqovo\.cn\/compare/);
   assert.match(llms, /https:\/\/music\.qqovo\.cn\/guide/);
   assert.match(llms, /https:\/\/music\.qqovo\.cn\/download/);
   assert.match(llms, /https:\/\/music\.qqovo\.cn\/changelog/);
   assert.match(llms, /https:\/\/qqovo\.top/);
+  assert.match(llms, /https:\/\/alternativeto\.net\/software\/openmusic/);
   assert.match(llms, /v3\.7\.60/);
+
+  const llmsFull = buildLlmsFullTxt('https://music.qqovo.cn', siteSeo, {
+    appVersion: 'v3.7.60',
+    builtAt: '2026-12-11T12:00:00.000Z',
+    releaseNotes: ['新功能｜新增 AI 索引知识库'],
+  });
+  assert.match(llmsFull, /llms-full\.txt/);
+  assert.match(llmsFull, /English Overview:/);
+  assert.match(llmsFull, /六大典型使用场景/);
+  assert.match(llmsFull, /Watch2Gether/);
+  assert.match(llmsFull, /常见问题解答（FAQ）/);
+  assert.match(llmsFull, /新功能｜新增 AI 索引知识库/);
+});
+
+test('seoSameAs 严格过滤非法协议与内网地址，syncClientSeoStaticFiles 幂等写入静态文件', () => {
+  assert.deepEqual(
+    sanitizeSameAsUrls([
+      'https://alternativeto.net/software/openmusic/',
+      'https://alternativeto.net/software/openmusic',
+      'http://insecure.example.com',
+      'javascript:alert(1)',
+      'https://127.0.0.1/admin',
+      'https://localhost/test',
+      'https://www.zhihu.com/question/123',
+    ]),
+    ['https://alternativeto.net/software/openmusic', 'https://www.zhihu.com/question/123'],
+  );
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openmusic-seo-static-'));
+  try {
+    const first = syncClientSeoStaticFiles(tmpDir, {
+      siteOrigin: 'https://music.qqovo.cn',
+      runtime: {
+        seoCanonicalUrl: 'https://music.qqovo.cn',
+        seoAlternateOrigin: 'https://qqovo.top',
+        seoLocaleRole: 'china',
+      },
+      appVersion: 'v3.7.60',
+      builtAt: '2026-12-11T12:00:00.000Z',
+    });
+    assert.equal(first.ok, true);
+    assert.equal(first.changed, 4);
+    assert.match(fs.readFileSync(path.join(tmpDir, 'llms-full.txt'), 'utf8'), /https:\/\/music\.qqovo\.cn\/compare/);
+    assert.match(fs.readFileSync(path.join(tmpDir, 'robots.txt'), 'utf8'), /User-agent: OAI-SearchBot/);
+
+    const second = syncClientSeoStaticFiles(tmpDir, {
+      siteOrigin: 'https://music.qqovo.cn',
+      runtime: {
+        seoCanonicalUrl: 'https://music.qqovo.cn',
+        seoAlternateOrigin: 'https://qqovo.top',
+        seoLocaleRole: 'china',
+      },
+      appVersion: 'v3.7.60',
+      builtAt: '2026-12-11T12:00:00.000Z',
+    });
+    assert.equal(second.ok, true);
+    assert.equal(second.changed, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('站长验证码、IndexNow Key 与百度推送 Token 严格消毒防止注入', () => {

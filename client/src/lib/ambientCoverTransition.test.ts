@@ -111,18 +111,26 @@ test('同封面晚到调色板仅就地更新 tuning，不触发重复淡入', (
     tuning: makeTuning('#22c55e', '48 180 96'),
   };
 
-  // incoming 阶段晚到调色板
+  // incoming 阶段晚到调色板（即使预烘焙 resourceUrl 变化也必须原位更新，不得产生重复 id 或重置可见性）
+  const updatedAWithNewPlate: AmbientCoverLayerSnapshot = {
+    ...updatedA,
+    id: 1,
+    resourceUrl: 'data:image/jpeg;base64,baked-late-plate',
+  };
   const incomingState = revealIncomingAmbientCover(commitReadyAmbientCover(createInitialAmbientCoverState(), coverA), 1);
-  const updatedIncoming = commitReadyAmbientCover(incomingState, updatedA);
+  const updatedIncoming = commitReadyAmbientCover(incomingState, updatedAWithNewPlate);
+  assert.equal(updatedIncoming.base, null, '不得把同封面旧层错误晋升为 base 产生重复 key');
   assert.equal(updatedIncoming.incoming?.id, 1, '保留原快照 id 避免 DOM 重建');
   assert.equal(updatedIncoming.incomingVisible, true);
+  assert.equal(updatedIncoming.incoming?.resourceUrl, 'data:image/jpeg;base64,baked-late-plate');
   assert.equal(updatedIncoming.incoming?.tuning.accentHex, '#22c55e');
 
   // base 阶段晚到调色板
   const baseState = finishAmbientCoverTransition(incomingState, 1);
-  const updatedBase = commitReadyAmbientCover(baseState, updatedA);
+  const updatedBase = commitReadyAmbientCover(baseState, updatedAWithNewPlate);
   assert.equal(updatedBase.base?.id, 1);
   assert.equal(updatedBase.incoming, null);
+  assert.equal(updatedBase.base?.resourceUrl, 'data:image/jpeg;base64,baked-late-plate');
   assert.equal(updatedBase.base?.tuning.accentHex, '#22c55e');
 });
 

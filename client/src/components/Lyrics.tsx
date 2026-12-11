@@ -8,9 +8,11 @@ import type { LyricLine } from '../types';
 
 interface Props {
   lines: LyricLine[];
-  currentTime: number;
-  onSeek?: (time: number) => void;
+  currentTime?: number;
+  /** 由外部直接传入已二分算好的行号时跳过重复计算与 22Hz 重渲染 */
+  activeIndexOverride?: number;
   /** 侧边布局：左对齐，当前句居中 */
+  onSeek?: (time: number) => void;
   variant?: 'center' | 'side';
   size?: 'default' | 'large';
   /** 全屏歌词：展示全部行并允许手动滚动 */
@@ -37,13 +39,15 @@ function prefersReducedMotion(): boolean {
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-function Lyrics({ lines, currentTime, ...props }: Props) {
+function Lyrics({ lines, currentTime = 0, activeIndexOverride, ...props }: Props) {
   const displayLines = useMemo(() => filterDisplayLyrics(lines), [lines]);
-  const activeIndex = findActiveLyricIndex(displayLines, currentTime + LYRIC_SYNC_LEAD_SEC);
+  const activeIndex = activeIndexOverride !== undefined
+    ? activeIndexOverride
+    : findActiveLyricIndex(displayLines, currentTime + LYRIC_SYNC_LEAD_SEC);
   return <MemoLyricsContent {...props} displayLines={displayLines} activeIndex={activeIndex} />;
 }
 
-type ContentProps = Omit<Props, 'lines' | 'currentTime'> & {
+type ContentProps = Omit<Props, 'lines' | 'currentTime' | 'activeIndexOverride'> & {
   displayLines: LyricLine[];
   activeIndex: number;
 };

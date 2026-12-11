@@ -1,9 +1,8 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { LyricLine, QueueItem } from '../../types';
-import { filterDisplayLyrics, getTrackKey, LYRIC_SYNC_LEAD_SEC } from '../../api/music';
-import { findActiveLyricIndex } from '../../lib/lyricActiveIndex';
-import { useSmoothPlaybackTime } from '../../hooks/useSmoothPlaybackTime';
-import { useTrackDuration, clampPlaybackTime } from '../../hooks/useTrackDuration';
+import { filterDisplayLyrics, getTrackKey } from '../../api/music';
+import { useActiveLyricPosition } from '../../hooks/useSmoothPlaybackTime';
+import { useTrackDuration } from '../../hooks/useTrackDuration';
 import { useTrackLyrics } from '../../hooks/useTrackLyrics';
 import { useRoomStore } from '../../stores/roomStore';
 import Tooltip from '../Tooltip';
@@ -303,15 +302,11 @@ function MiniPlayerLyricTickerContent({
 const MemoMiniPlayerLyricTickerContent = memo(MiniPlayerLyricTickerContent);
 
 function MiniPlayerLyricTicker({ song }: Props) {
-  const currentTime = useSmoothPlaybackTime();
   const isPlaying = useRoomStore((s) => s.room?.isPlaying ?? false);
   const duration = useTrackDuration(song);
-  const displayTime = clampPlaybackTime(currentTime, duration);
   const lyrics = useTrackLyrics(song);
   const displayLines = useMemo(() => filterDisplayLyrics(lyrics), [lyrics]);
-  const syncTime = displayTime + LYRIC_SYNC_LEAD_SEC;
-  const activeIndex = findActiveLyricIndex(displayLines, syncTime);
-  const beforeFirstLine = displayLines.length > 0 && activeIndex < 0 && syncTime < displayLines[0].time;
+  const { activeIndex, beforeFirstLine } = useActiveLyricPosition(displayLines, duration);
 
   return (
     <MemoMiniPlayerLyricTickerContent

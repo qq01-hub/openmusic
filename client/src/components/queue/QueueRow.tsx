@@ -288,11 +288,17 @@ function QueueRow({
   const setLikeAnchorRef = useCallback((anchor: HTMLElement | null) => {
     likeAnchorRef.current = anchor;
   }, []);
-  // 虚拟列表滚动挂载新行时跳过已经发生的脉冲
-  const pulseSeqAtMount = useRef(activePulse?.seq);
+  // 虚拟列表 DOM 槽位复用或首次挂载到新歌曲时跳过已经发生的脉冲
+  const pulseBaselineRef = useRef<{ queueId: string; seq: number | undefined }>({
+    queueId: song.queueId,
+    seq: activePulse?.seq,
+  });
+  if (pulseBaselineRef.current.queueId !== song.queueId) {
+    pulseBaselineRef.current = { queueId: song.queueId, seq: activePulse?.seq };
+  }
   const isLikePulse = activePulse?.kind === 'like';
   // 首次收到点赞时，只读计数可能要等后续队列快照才出现
-  const pulseSeq = activePulse && activePulse.seq !== pulseSeqAtMount.current && (!isLikePulse || canLike || likeCount > 0)
+  const pulseSeq = activePulse && activePulse.seq !== pulseBaselineRef.current.seq && (!isLikePulse || canLike || likeCount > 0)
     ? activePulse.seq
     : undefined;
   const anchorLikeCount = isLikePulse ? likeCount : undefined;
@@ -330,35 +336,46 @@ function QueueRow({
     }
   }, [pulseSeq, isLikePulse, anchorLikeCount]);
 
-  const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
+  const [categoryPickerForId, setCategoryPickerForId] = useState<string | null>(null);
+  const categoryPickerOpen = categoryPickerForId === song.queueId;
   const categoryPickerRootRef = useRef<HTMLDivElement>(null);
-  const [categorySaving, setCategorySaving] = useState(false);
-  const [dislikeNodSeq, setDislikeNodSeq] = useState(0);
-  const [zapSeq, setZapSeq] = useState(0);
+  const [categorySavingForId, setCategorySavingForId] = useState<string | null>(null);
+  const categorySaving = categorySavingForId === song.queueId;
+  const [dislikeNod, setDislikeNod] = useState<{ id: string; seq: number }>({ id: '', seq: 0 });
+  const [zapState, setZapState] = useState<{ id: string; seq: number }>({ id: '', seq: 0 });
+  const dislikeNodSeq = dislikeNod.id === song.queueId ? dislikeNod.seq : 0;
+  const zapSeq = zapState.id === song.queueId ? zapState.seq : 0;
   const nearDislikeThreshold = !pureMode && dislikeSkipThreshold > 1 && dislikeCount > 0 && dislikeCount >= dislikeSkipThreshold - 1;
+
+  // 槽位切换到其他歌曲时主动收起旧分类弹层，防止滚回原歌曲时幽灵般重新弹出
+  useEffect(() => {
+    setCategoryPickerForId((cur) => (cur && cur !== song.queueId ? null : cur));
+  }, [song.queueId]);
 
   useEffect(() => {
     if (!categoryPickerOpen) return;
     const closeOnOutsidePointer = (event: PointerEvent) => {
       const target = event.target as Node | null;
-      if (!categoryPickerRootRef.current?.contains(target) && !(target instanceof Element && target.closest('[role="listbox"]'))) setCategoryPickerOpen(false);
+      if (!categoryPickerRootRef.current?.contains(target) && !(target instanceof Element && target.closest('[role="listbox"]'))) setCategoryPickerForId(null);
     };
     document.addEventListener('pointerdown', closeOnOutsidePointer, true);
     return () => document.removeEventListener('pointerdown', closeOnOutsidePointer, true);
   }, [categoryPickerOpen]);
 
   const handleFavoriteDoubleClick = useCallback(() => {
-    setCategoryPickerOpen(true);
-  }, []);
+    setCategoryPickerForId(song.queueId);
+  }, [song.queueId]);
 
   const handleCategoryChange = useCallback(async (category: string) => {
     if (categorySaving || !onSelectFavoriteCategory) return;
-    setCategorySaving(true);
+    const capturedQueueId = song.queueId;
+    const capturedSong = song;
+    setCategorySavingForId(capturedQueueId);
     try {
-      await onSelectFavoriteCategory(song, category);
-      setCategoryPickerOpen(false);
+      await onSelectFavoriteCategory(capturedSong, category);
+      setCategoryPickerForId((cur) => (cur === capturedQueueId ? null : cur));
     } finally {
-      setCategorySaving(false);
+      setCategorySavingForId((cur) => (cur === capturedQueueId ? null : cur));
     }
   }, [categorySaving, onSelectFavoriteCategory, song]);
 
@@ -517,7 +534,7 @@ function QueueRow({
                 className={`om-press om-ico-btn flex min-w-8 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${likedByMe ? 'bg-netease-red/[0.18] text-netease-red' : 'text-white/60 hover:bg-white/[0.1] hover:text-white'}`}
               >
                 {likeIcon}
-                <RollingNumber value={likeCount} />
+                <RollingNumber value={likeCount} resetKey={song.queueId} />
               </button>
             </QueueTip>
           )}
@@ -528,7 +545,9 @@ function QueueRow({
               <button
                 type="button"
                 onClick={() => {
-                  if (!pureMode && !dislikedByMe) setDislikeNodSeq((s) => s + 1);
+                  if (!pureMode && !dislikedByMe) {
+                    setDislikeNod((prev) => ({ id: song.queueId, seq: prev.id === song.queueId ? prev.seq + 1 : 1 }));
+                  }
                   onDislike();
                 }}
                 className={`om-press om-ico-btn flex min-w-7 items-center justify-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] tabular-nums ${
@@ -543,7 +562,7 @@ function QueueRow({
                 <span key={dislikeNodSeq} className={dislikeNodSeq > 0 ? 'om-dislike-nod' : 'inline-flex items-center justify-center'}>
                   <ThumbsDown className="om-ico om-ico--thumb-down h-3.5 w-3.5" />
                 </span>
-                {dislikeCount > 0 && <RollingNumber value={dislikeCount} />}
+                {dislikeCount > 0 && <RollingNumber value={dislikeCount} resetKey={song.queueId} />}
               </button>
             </QueueTip>
           )}
@@ -565,14 +584,14 @@ function QueueRow({
                     aria-label={likedByMe ? '取消点赞' : '点赞'}
                   >
                     {likeIcon}
-                    {likeCount > 0 && <RollingNumber value={likeCount} />}
+                    {likeCount > 0 && <RollingNumber value={likeCount} resetKey={song.queueId} />}
                   </button>
                 </QueueTip>
               )}
               {!canLike && likeCount > 0 && (
                 <span ref={setLikeAnchorRef} className="flex min-w-8 items-center justify-center gap-0.5 px-1.5 py-1 text-[11px] tabular-nums text-white/50">
                   {likeIcon}
-                  <RollingNumber value={likeCount} />
+                  <RollingNumber value={likeCount} resetKey={song.queueId} />
                 </span>
               )}
               {canJump && (
@@ -580,7 +599,9 @@ function QueueRow({
                   <button
                     type="button"
                     onClick={() => {
-                      if (!pureMode) setZapSeq((s) => s + 1);
+                      if (!pureMode) {
+                        setZapState((prev) => ({ id: song.queueId, seq: prev.id === song.queueId ? prev.seq + 1 : 1 }));
+                      }
                       onJump(song.queueId);
                     }}
                     className="om-press om-ico-btn rounded-full p-1.5 text-amber-400/80 hover:bg-amber-400/[0.14] hover:text-amber-300 sm:opacity-45 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"

@@ -3,10 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Captions } from 'lucide-react';
 import type { QueueItem } from '../types';
 import { useTrackLyrics } from '../hooks/useTrackLyrics';
-import { useSmoothPlaybackTime } from '../hooks/useSmoothPlaybackTime';
-import { useTrackDuration, clampPlaybackTime } from '../hooks/useTrackDuration';
-import { filterDisplayLyrics, getCoverUrl, getTrackKey, LYRIC_SYNC_LEAD_SEC } from '../api/music';
-import { findActiveLyricIndex } from '../lib/lyricActiveIndex';
+import { useActiveLyricPosition } from '../hooks/useSmoothPlaybackTime';
+import { useTrackDuration } from '../hooks/useTrackDuration';
+import { filterDisplayLyrics, getCoverUrl, getTrackKey } from '../api/music';
 import { createElectronLyricsPayload, isElectronRenderer } from '../lib/electronLyrics';
 import { getSourceShortLabel } from '../lib/sourceLabels';
 import { useSignedApiUrl } from '../lib/signedApiUrl';
@@ -41,11 +40,10 @@ function notify(message: string, type: 'success' | 'error' = 'error') {
 }
 
 function useDesktopLyricsState(song: QueueItem | null) {
-  const currentTime = useSmoothPlaybackTime();
   const duration = useTrackDuration(song);
   const lyrics = useTrackLyrics(song);
   const displayLines = useMemo(() => filterDisplayLyrics(lyrics), [lyrics]);
-  const activeIndex = findActiveLyricIndex(displayLines, clampPlaybackTime(currentTime, duration) + LYRIC_SYNC_LEAD_SEC);
+  const { activeIndex } = useActiveLyricPosition(displayLines, duration);
   return { displayLines, activeIndex };
 }
 

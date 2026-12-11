@@ -233,6 +233,7 @@ class ActiveJellyBudget {
 }
 
 export interface VirtualScrollJellyController {
+  onScrollOffset: (scrollOffset: number) => void;
   onVisibleWindowChange: (visibleStartIndex: number, visibleStopIndex: number) => void;
   reset: () => void;
   destroy: () => void;
@@ -240,7 +241,7 @@ export interface VirtualScrollJellyController {
 }
 
 /**
- * 面向 react-window 虚拟列表的零重渲染果冻入场控制器。
+ * 面向 react-window 虚拟列表的零重渲染、零同步回流果冻入场控制器。
  */
 export function createVirtualIndexScrollJellyController(
   scrollEl: HTMLElement,
@@ -250,16 +251,15 @@ export function createVirtualIndexScrollJellyController(
   },
 ): VirtualScrollJellyController {
   const budget = new ActiveJellyBudget();
-  let motion = createScrollMotionState(scrollEl.scrollTop, 0);
+  let motion = createScrollMotionState(0, 0);
   let prevStopIndex = -1;
   let rafId = 0;
   let pendingTrigger: Array<{ index: number; delayMs: number }> = [];
 
-  const onScroll = () => {
+  const updateOffset = (scrollOffset: number) => {
     markListScrollActive(320);
-    motion = updateScrollMotionState(motion, scrollEl.scrollTop, performance.now());
+    motion = updateScrollMotionState(motion, scrollOffset, performance.now());
   };
-  scrollEl.addEventListener('scroll', onScroll, { passive: true });
 
   const flushPending = () => {
     rafId = 0;
@@ -274,16 +274,14 @@ export function createVirtualIndexScrollJellyController(
   };
 
   return {
+    onScrollOffset: updateOffset,
     onVisibleWindowChange: (_visibleStartIndex, visibleStopIndex) => {
-      const now = performance.now();
-      const currentTop = scrollEl.scrollTop;
-      if (currentTop !== motion.lastScrollTop) {
-        motion = updateScrollMotionState(motion, currentTop, now);
-      }
+      // 严禁在此处（React componentDidUpdate 同步提交后）读取 scrollEl.scrollTop，避免触发强制同步 Style Recalc 与 Layout！
       if (prefersReducedMotion() || options.disabled?.()) {
         prevStopIndex = visibleStopIndex;
         return;
       }
+      const now = performance.now();
       const isRecentDownScroll = motion.scrollingDown
         && motion.lastScrollTs > 0
         && now - motion.lastScrollTs <= 220;
@@ -312,10 +310,9 @@ export function createVirtualIndexScrollJellyController(
         rafId = 0;
       }
       budget.clearAll();
-      motion = createScrollMotionState(scrollEl.scrollTop, 0);
+      motion = createScrollMotionState(0, 0);
     },
     destroy: () => {
-      scrollEl.removeEventListener('scroll', onScroll);
       if (rafId) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;

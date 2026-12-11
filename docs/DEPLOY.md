@@ -406,7 +406,21 @@ curl -fsS https://music.example.com/api/health
 | `/assets/*`、`/vendor/folia/assets/*` | 遵循源站（`365d immutable`） | 遵循源站 | 保留源站 `immutable`，避免强覆写抹除 |
 | `/qface/*`、`/desk-pet/*`、`/vendor/*`、图标与静态图片 | 遵循源站（7d / 30d） | 遵循源站 | 避免强锁 365 天导致无哈希资源无法更新 |
 | `/downloads/*` | 成功下载短缓存（建议 1 小时）+ 分片回源 | 遵循源站 | 发布时刷新固定下载地址，错误响应避免长缓存 |
-| 站点默认兜底（含 `/robots.txt`、`/sitemap.xml`、`/site.webmanifest`） | **遵循源站**（无缓存头不缓存） | 遵循源站 | 避免 HTML 入口误落入全站长缓存 |
+| 站点默认兜底（含 `/robots.txt`、`/sitemap.xml`、`/llms.txt`、`/llms-full.txt`、`/site.webmanifest`） | **遵循源站**（无缓存头不缓存） | 遵循源站 | 避免 HTML 入口误落入全站长缓存；公开页面 `/together`、`/compare`、`/guide`、`/download`、`/changelog` 同样遵循源站不长缓存 |
+
+### AI 搜索引擎与 WAF / Bot 放行建议
+
+为确保 ChatGPT Search、Perplexity、Claude、Google AI Overviews、豆包、Kimi、DeepSeek、元宝等 AI 检索器能够稳定读取公开页面与 `/llms.txt`、`/llms-full.txt`，接入 EdgeOne / Cloudflare / 宝塔 WAF 时建议检查：
+
+1. **放行主流搜索引擎与 AI 检索爬虫**：对 `OAI-SearchBot`、`ChatGPT-User`、`PerplexityBot`、`Perplexity-User`、`Claude-SearchBot`、`Claude-User`、`Googlebot`、`Google-Extended`、`bingbot`、`Baiduspider`、`Bytespider` 访问公开页面（`/`、`/together`、`/compare`、`/guide`、`/download`、`/changelog`、`/robots.txt`、`/sitemap.xml`、`/llms.txt`、`/llms-full.txt`）关闭 JS 质询、人机验证码拦截与 AI 爬虫屏蔽规则。
+2. **后台配置补齐与主动推送**：在 **管理后台 → 运行时配置 → 站点展示** 保存规范主域、各搜索引擎验证码、外部权威主页（`sameAs`）以及 **IndexNow Key**（推送 Bing / ChatGPT Search 索引）与 **百度普通收录 Token**。
+3. **上线验收命令**（确认返回 `HTTP 200` 且非 WAF 拦截页）：
+
+```bash
+curl -sI -A "OAI-SearchBot/1.0" https://你的域名/llms-full.txt
+curl -sI -A "PerplexityBot/1.0" https://你的域名/compare
+curl -sI -A "Baiduspider/2.0" https://你的域名/together
+```
 
 宝塔详细步骤见 [deploy/DEPLOY-BAOTA.md](../deploy/DEPLOY-BAOTA.md)
 

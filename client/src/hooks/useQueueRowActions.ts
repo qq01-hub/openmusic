@@ -26,7 +26,10 @@ export function useQueueRowActions() {
   const canControlPlayback = useRoomStore((s) => s.canControlPlayback);
   const memberJumpEnabled = useRoomStore((s) => Boolean(s.room?.memberJumpEnabled));
   const dislikeSkipThreshold = useRoomStore((s) => resolveDislikeSkipThreshold(s.room));
-  const hasManualOrder = useRoomStore((s) => (s.room?.queue || []).some((song) => Number.isFinite(song.manualOrder)));
+  const hasManualOrder = useMemo(
+    () => (queue || []).some((song) => Number.isFinite(song.manualOrder)),
+    [queue],
+  );
   const queueLikeSortEnabled = useRoomStore((s) => s.room?.queueLikeSortEnabled !== false);
   const isUserRoundRobin = useRoomStore((s) => s.room?.playMode === 'user-round-robin');
   const likeOrderScope: 'queue' | 'requester' | 'none' = !queueLikeSortEnabled

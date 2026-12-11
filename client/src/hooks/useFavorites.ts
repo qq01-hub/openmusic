@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { songKey } from '../api/music';
+import { albumKey } from '../api/music/album';
 import { useSocket } from './useSocket';
-import type { FavoriteSong, Song } from '../types';
+import type { FavoriteAlbum, FavoriteSong, Song } from '../types';
 import { fetchAccountSession } from '../lib/accountAuth';
 import { isAccountSessionRevisionEvent } from '../lib/accountSessionSignal';
 import { getAccountSessionGeneration, hasAnonymousAccess } from '../lib/accountAccessSession';
@@ -18,6 +19,8 @@ import {
 let sharedFavoriteSongs: FavoriteSong[] = [];
 let sharedFavoriteIds = new Set<string>();
 let sharedFavoriteCategories: string[] = [];
+let sharedFavoriteAlbums: FavoriteAlbum[] = [];
+let sharedFavoriteAlbumIds = new Set<string>();
 type FavoritesLoadResult = { success: boolean; error?: string };
 let loadPromise: Promise<FavoritesLoadResult> | null = null;
 let loadGeneration = 0;
@@ -82,6 +85,12 @@ function updateSharedCategories(categories: string[]) {
   notifyListeners();
 }
 
+function updateSharedFavoriteAlbums(albums: FavoriteAlbum[]) {
+  sharedFavoriteAlbums = albums;
+  sharedFavoriteAlbumIds = new Set(albums.map(albumKey));
+  notifyListeners();
+}
+
 function updateSharedSyncState(state: FavoritesSyncState) {
   sharedSyncState = state;
   syncListeners.forEach((listener) => listener());
@@ -115,6 +124,7 @@ if (typeof window !== 'undefined') {
     loadPromise = null;
     updateSharedCategories([]);
     updateSharedFavorites([]);
+    updateSharedFavoriteAlbums([]);
   };
   window.addEventListener('openmusic:account-session-changed', invalidate);
   window.addEventListener('openmusic:account-auth-required', invalidate);
@@ -124,9 +134,11 @@ if (typeof window !== 'undefined') {
 }
 
 export function useFavorites() {
-  const { listFavorites, listFavoriteCategories, createFavoriteCategory, renameFavoriteCategory, deleteFavoriteCategory, setFavorite, setFavoriteCategory, importFavorites: importFavoritesOnServer } = useSocket();
+  const { listFavorites, listFavoriteAlbums, setFavoriteAlbum, listFavoriteCategories, createFavoriteCategory, renameFavoriteCategory, deleteFavoriteCategory, setFavorite, setFavoriteCategory, importFavorites: importFavoritesOnServer } = useSocket();
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => sharedFavoriteIds);
   const [favoriteSongs, setFavoriteSongs] = useState<FavoriteSong[]>(() => sharedFavoriteSongs);
+  const [favoriteAlbums, setFavoriteAlbums] = useState<FavoriteAlbum[]>(() => sharedFavoriteAlbums);
+  const [favoriteAlbumIds, setFavoriteAlbumIds] = useState<Set<string>>(() => sharedFavoriteAlbumIds);
   const [syncState, setSyncState] = useState<FavoritesSyncState>(() => sharedSyncState);
   const [categories, setCategories] = useState<string[]>(() => sharedFavoriteCategories);
   const retryTimer = useRef<number | null>(null);
@@ -135,6 +147,8 @@ export function useFavorites() {
     const listener = () => {
       setFavoriteIds((prev) => (prev === sharedFavoriteIds ? prev : sharedFavoriteIds));
       setFavoriteSongs((prev) => (prev === sharedFavoriteSongs ? prev : sharedFavoriteSongs));
+      setFavoriteAlbums((prev) => (prev === sharedFavoriteAlbums ? prev : sharedFavoriteAlbums));
+      setFavoriteAlbumIds((prev) => (prev === sharedFavoriteAlbumIds ? prev : sharedFavoriteAlbumIds));
       setCategories((prev) => (prev === sharedFavoriteCategories ? prev : sharedFavoriteCategories));
     };
     listeners.add(listener);
@@ -147,6 +161,8 @@ export function useFavorites() {
         sharedFavoriteSongs = [];
         sharedFavoriteIds = new Set();
         sharedFavoriteCategories = [];
+        sharedFavoriteAlbums = [];
+        sharedFavoriteAlbumIds = new Set();
       }
     };
   }, []);
@@ -170,15 +186,21 @@ export function useFavorites() {
       assertCurrent();
       if (!account) {
         if (hasAnonymousAccess()) {
-          const [result, categoryResult] = await Promise.all([listFavorites(), listFavoriteCategories()]);
+          const [result, categoryResult, albumResult] = await Promise.all([
+            listFavorites(),
+            listFavoriteCategories(),
+            listFavoriteAlbums().catch(() => ({ success: false as const, albums: [] as FavoriteAlbum[] })),
+          ]);
           assertCurrent();
           if (!result.success) throw new Error(result.error || '收藏列表加载失败');
           if (!categoryResult.success) throw new Error(categoryResult.error || '收藏分类加载失败');
           updateSharedCategories(categoryResult.categories || []);
           updateSharedFavorites(result.favorites || []);
+          if (albumResult.success) updateSharedFavoriteAlbums(albumResult.albums || []);
           return { success: true };
         }
         updateSharedFavorites([]);
+        updateSharedFavoriteAlbums([]);
         throw new Error('请先登录账户，原游客收藏会在登录后迁移');
       }
 
@@ -219,6 +241,9 @@ export function useFavorites() {
             ));
           }
           updateSharedFavorites(next);
+          const albumAfterSync = await listFavoriteAlbums().catch(() => ({ success: false as const, albums: [] as FavoriteAlbum[] }));
+          assertCurrent();
+          if (albumAfterSync.success) updateSharedFavoriteAlbums(albumAfterSync.albums || []);
         } catch (error) {
           if (generation === loadGeneration) updateSharedSyncState(markFavoritesSyncFailed(error, attempt));
           throw error;
@@ -226,7 +251,11 @@ export function useFavorites() {
         return { success: true };
       }
 
-      const [result, categoryResult] = await Promise.all([listFavorites(), listFavoriteCategories()]);
+      const [result, categoryResult, albumResult] = await Promise.all([
+        listFavorites(),
+        listFavoriteCategories(),
+        listFavoriteAlbums().catch(() => ({ success: false as const, albums: [] as FavoriteAlbum[] })),
+      ]);
       assertCurrent();
       if (!result.success) throw new Error(result.error || '收藏列表加载失败');
       if (!categoryResult.success) throw new Error(categoryResult.error || '收藏分类加载失败');
@@ -234,6 +263,7 @@ export function useFavorites() {
       removeCache(categoriesCacheKey(account.id));
       updateSharedCategories(categoryResult.categories || []);
       updateSharedFavorites(result.favorites || []);
+      if (albumResult.success) updateSharedFavoriteAlbums(albumResult.albums || []);
       return { success: true };
     })().catch((error): FavoritesLoadResult => ({
       success: false,
@@ -244,7 +274,7 @@ export function useFavorites() {
       if (loadPromise === pending) loadPromise = null;
     });
     return pending;
-  }, [listFavoriteCategories, listFavorites]);
+  }, [listFavoriteAlbums, listFavoriteCategories, listFavorites]);
 
   useEffect(() => { void ensureLoaded(); }, [ensureLoaded]);
 
@@ -392,12 +422,53 @@ export function useFavorites() {
     });
   }, [importFavoritesOnServer]);
 
+  const isFavoriteAlbum = useCallback(
+    (album: { id: string; source: FavoriteAlbum['source'] } | null) => (album ? favoriteAlbumIds.has(albumKey(album)) : false),
+    [favoriteAlbumIds],
+  );
+
+  const toggleFavoriteAlbum = useCallback(async (album: FavoriteAlbum) => {
+    const key = albumKey(album);
+    const favorite = !favoriteAlbumIds.has(key);
+    try {
+      const result = await runFavoriteRequest(() => setFavoriteAlbum(album, favorite), (next) => {
+        if (next.albums) updateSharedFavoriteAlbums(next.albums);
+      });
+      if (!result.success) throw new Error(result.error || '专辑收藏失败');
+      window.dispatchEvent(new CustomEvent('openmusic:visual-toast', {
+        detail: { message: favorite ? '已收藏专辑' : '已取消收藏专辑', type: 'success' },
+      }));
+      return { success: true as const, albums: result.albums || sharedFavoriteAlbums, favorite };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '专辑收藏失败，请稍后重试';
+      window.dispatchEvent(new CustomEvent('openmusic:visual-toast', {
+        detail: { message, type: 'error' },
+      }));
+      return { success: false as const, error: message };
+    }
+  }, [favoriteAlbumIds, setFavoriteAlbum]);
+
+  const listCachedFavoriteAlbums = useCallback(async () => {
+    const loaded = await ensureLoaded();
+    if (!loaded.success) return { success: false, albums: [] as FavoriteAlbum[], error: loaded.error };
+    const generation = loadGeneration;
+    const result = await listFavoriteAlbums();
+    if (generation !== loadGeneration) return { success: false, albums: [] as FavoriteAlbum[], error: '账户已变化，请重新读取收藏' };
+    if (result.success) updateSharedFavoriteAlbums(result.albums || []);
+    return result;
+  }, [ensureLoaded, listFavoriteAlbums]);
+
   return {
     favoriteIds,
     favorites: favoriteSongs,
+    favoriteAlbums,
+    favoriteAlbumIds,
     isFavorite,
+    isFavoriteAlbum,
     toggleFavorite,
+    toggleFavoriteAlbum,
     listFavorites: listCachedFavorites,
+    listFavoriteAlbums: listCachedFavoriteAlbums,
     setFavorite: setCachedFavorite,
     setFavoriteCategory: setCachedFavoriteCategory,
     importFavorites: importCachedFavorites,

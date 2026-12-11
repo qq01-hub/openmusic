@@ -36,17 +36,26 @@ export function commitReadyAmbientCover(
   prev: AmbientCoverTransitionState,
   next: AmbientCoverLayerSnapshot,
 ): AmbientCoverTransitionState {
-  // 若目标封面已是当前顶层/底层，只同步最新调色板（避免不必要的重淡入）
-  if (prev.incoming && prev.incoming.coverUrl === next.coverUrl && prev.incoming.resourceUrl === next.resourceUrl) {
+  // 若目标封面已是当前顶层/底层（按逻辑 coverUrl 匹配），就地同步最新预烘焙资源与调色板，
+  // 保留原快照 id 与正在进行的淡入状态，杜绝晚到调色板生成重复 React key
+  if (prev.incoming && prev.incoming.coverUrl === next.coverUrl) {
     return {
       ...prev,
-      incoming: { ...prev.incoming, tuning: next.tuning },
+      incoming: {
+        ...prev.incoming,
+        resourceUrl: next.resourceUrl,
+        tuning: next.tuning,
+      },
       emptyFading: false,
     };
   }
-  if ((!prev.incoming || !prev.incomingVisible) && prev.base && prev.base.coverUrl === next.coverUrl && prev.base.resourceUrl === next.resourceUrl) {
+  if ((!prev.incoming || !prev.incomingVisible) && prev.base && prev.base.coverUrl === next.coverUrl) {
     return {
-      base: { ...prev.base, tuning: next.tuning },
+      base: {
+        ...prev.base,
+        resourceUrl: next.resourceUrl,
+        tuning: next.tuning,
+      },
       incoming: null,
       incomingVisible: false,
       emptyFading: false,

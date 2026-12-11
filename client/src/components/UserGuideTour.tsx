@@ -233,13 +233,34 @@ export default function UserGuideTour({ scope, paused = false, delayMs = 700 }: 
 
   useEffect(() => {
     if (!active || !step) return;
-    const onScrollOrResize = () => {
+    let rafId = 0;
+    const syncRect = () => {
+      rafId = 0;
       const el = findAnchor(step);
-      if (el) setAnchorRect(el.getBoundingClientRect());
+      if (!el) return;
+      const next = el.getBoundingClientRect();
+      setAnchorRect((prev) => (
+        prev
+        && Math.abs(prev.top - next.top) < 0.5
+        && Math.abs(prev.left - next.left) < 0.5
+        && Math.abs(prev.width - next.width) < 0.5
+        && Math.abs(prev.height - next.height) < 0.5
+          ? prev
+          : next
+      ));
     };
-    window.addEventListener('scroll', onScrollOrResize, true);
-    window.addEventListener('resize', onScrollOrResize);
+    const onScrollOrResize = (event?: Event) => {
+      // 忽略与当前高亮锚点无关的子滚动容器（如队列/聊天滚屏），杜绝滚屏触发指引强制回流
+      if (event?.type === 'scroll' && event.target instanceof HTMLElement) {
+        const anchor = document.querySelector(getGuideSelector(step.id));
+        if (anchor && !event.target.contains(anchor)) return;
+      }
+      if (!rafId) rafId = window.requestAnimationFrame(syncRect);
+    };
+    window.addEventListener('scroll', onScrollOrResize, { capture: true, passive: true });
+    window.addEventListener('resize', onScrollOrResize, { passive: true });
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener('scroll', onScrollOrResize, true);
       window.removeEventListener('resize', onScrollOrResize);
     };
@@ -249,7 +270,11 @@ export default function UserGuideTour({ scope, paused = false, delayMs = 700 }: 
     const tip = popoverRef.current;
     if (!tip) return;
     const rect = tip.getBoundingClientRect();
-    setPopoverSize({ w: rect.width, h: rect.height });
+    setPopoverSize((prev) => (
+      Math.abs(prev.w - rect.width) < 0.5 && Math.abs(prev.h - rect.height) < 0.5
+        ? prev
+        : { w: rect.width, h: rect.height }
+    ));
   }, [step, anchorRect]);
 
   useEffect(() => {

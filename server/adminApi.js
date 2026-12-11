@@ -64,7 +64,7 @@ import { sanitizeDeviceId } from './deviceIdentity.js';
 import { getRuntimeConfigForAdmin, setRuntimeConfig, getRuntimeConfig } from './runtimeConfig.js';
 import { testAiModelChat, testAiModelVision, fetchAiProviderModels, getAiModelConfig, isAiModelConfigured, getAiPoolStatusSummary, resetAiPoolCooldown } from './aiModelService.js';
 import fs from 'fs';
-import { patchClientIndexHtml } from './seoIndexHtml.js';
+import { patchClientIndexHtml, syncClientSeoStaticFiles } from './seoIndexHtml.js';
 import { INDEXABLE_PATHS, normalizeSiteOrigin, sanitizeBaiduPushToken, sanitizeIndexNowKey } from './seoFiles.js';
 import { mountSystemUpgradeApi } from './systemUpgrade.js';
 import path from 'path';
@@ -646,6 +646,8 @@ export function mountAdminApi(app, {
   clearRoomOwnerBindings = null,
   issueOAuthState,
   deleteAccount,
+  getSeoReleaseContext = null,
+  isSetupRequired: checkSetupRequired = null,
 }) {
   const requireAdminOrigin = createRequireAdminOrigin(allowedOrigins);
 
@@ -1483,10 +1485,24 @@ export function mountAdminApi(app, {
     }
     try {
       const cfg = getRuntimeConfig();
+      const siteOrigin = cfg.seoCanonicalUrl || process.env.SITE_CANONICAL_URL || '';
+      const release = typeof getSeoReleaseContext === 'function' ? (getSeoReleaseContext() || {}) : {};
       patchClientIndexHtml(CLIENT_DIST, {
         runtime: cfg,
         baiduVerification: cfg.seoBaiduVerification,
-        siteOrigin: cfg.seoCanonicalUrl || '',
+        siteOrigin,
+        ...(typeof checkSetupRequired === 'function' ? { setupRequired: checkSetupRequired() } : {}),
+        ...(release.appVersion ? { appVersion: release.appVersion } : {}),
+        ...(release.builtAt ? { builtAt: release.builtAt } : {}),
+        ...(Array.isArray(release.releaseNotes) ? { releaseNotes: release.releaseNotes } : {}),
+      });
+      syncClientSeoStaticFiles(CLIENT_DIST, {
+        runtime: cfg,
+        siteOrigin,
+        ...(release.appVersion ? { appVersion: release.appVersion } : {}),
+        ...(release.builtAt ? { builtAt: release.builtAt } : {}),
+        ...(release.lastmod ? { lastmod: release.lastmod } : {}),
+        ...(Array.isArray(release.releaseNotes) ? { releaseNotes: release.releaseNotes } : {}),
       });
     } catch (err) {
       console.warn('[seo] patch index.html after runtime-config failed:', err?.message || err);

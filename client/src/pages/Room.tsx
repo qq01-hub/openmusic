@@ -8,12 +8,22 @@ import { filterCrossPlatformDuplicates, type FavoriteDuplicateMode } from '../li
 
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 
-import { Search, Loader2, Check, LogOut, X, Heart, Plus, Download, ListMusic, Upload, History, ListPlus, Pencil, Share2, Lock, LockOpen, ChevronLeft, SlidersHorizontal, Shield, Maximize2, Smartphone, ImagePlus, MoreHorizontal, RefreshCw, Users, Trash2, Shuffle, Dices, Megaphone, Radio, Library, Cloud } from 'lucide-react';
+import { Search, Loader2, Check, LogOut, X, Heart, Plus, Download, ListMusic, Upload, History, ListPlus, Pencil, Share2, Lock, LockOpen, ChevronLeft, SlidersHorizontal, Shield, Maximize2, Smartphone, ImagePlus, MoreHorizontal, RefreshCw, Users, Trash2, Shuffle, Dices, Megaphone, Radio, Library, Cloud, Disc3 } from 'lucide-react';
 import { copyToClipboard } from '../lib/copyToClipboard';
 import { isSongInRoomQueue } from '../lib/roomSongStatus';
 
 import { searchAllSongs, getAvailableSources, getSongByShareLink, listRooms, type SearchFilterMode } from '../api/music';
 import { importPlaylist, searchPlaylists, type PlaylistSearchItem, type PlaylistPlatform, type PlaylistChannelFilter as PlaylistChannelFilterMode } from '../api/music/playlist';
+import {
+  albumKey,
+  albumSourceToPlatform,
+  importAlbum,
+  searchAlbums,
+  toFavoriteAlbumInput,
+  type AlbumChannelFilter as AlbumChannelFilterMode,
+  type AlbumPlatform,
+  type AlbumSearchItem,
+} from '../api/music/album';
 import { fetchDjPrograms, type DjRadioItem } from '../api/music/djRadio';
 import { fetchMyLibraryAccounts } from '../api/myMusicLibrary';
 import {
@@ -31,13 +41,14 @@ import { refreshQualityCapabilities } from '../api/music/quality';
 import { addSongsToQueue, formatBulkAddToast } from '../lib/addSongsToQueue';
 import { rememberPlaylistImportHistory } from '../lib/playlistImportHistory';
 import { detectPlaylistLink } from '../lib/playlistLink';
+import { detectAlbumLink } from '../lib/albumLink';
 import { detectSongLink } from '../lib/songLink';
 import { consumeLinuxdoReturnParam, fetchLinuxdoStatus, type LinuxdoBinding } from '../lib/linuxdoAuth';
 import { consumeGithubReturnParam, fetchGithubStatus, type GithubBinding } from '../lib/githubAuth';
 import { fetchWechatUinStatus, type WechatUinBinding } from '../lib/wechatUinAuth';
 import { hasAnonymousAccess } from '../lib/accountAccessSession';
 
-import type { BannedSong, FavoriteSong, ForbiddenWord, MusicSource, RoomAudioQuality, RoomMemberSettings, RoomMemberTier, RoomMusicAccounts, RoomSummary, RoomUser, SearchResult, Song, SongHistoryItem, UnfinishedSongsPrompt } from '../types';
+import type { BannedSong, FavoriteAlbum, FavoriteSong, ForbiddenWord, MusicSource, RoomAudioQuality, RoomMemberSettings, RoomMemberTier, RoomMusicAccounts, RoomSummary, RoomUser, SearchResult, Song, SongHistoryItem, UnfinishedSongsPrompt } from '../types';
 
 import type { MusicProviderMeta } from '../api/music/types';
 
@@ -56,6 +67,7 @@ import {
 import { normalizeDislikeSkipMode } from '../lib/dislikeSkip';
 
 import { songKey, getCoverUrl, getTrackKey } from '../api/music';
+import { resizeCoverUrl } from '../lib/coverUrl';
 import SongCover from '../components/SongCover';
 import { fileToRoomCoverDataUrl, isSupportedRoomCoverFile } from '../lib/roomCoverImage';
 
@@ -69,6 +81,7 @@ import PlaylistChannelFilter from '../components/PlaylistChannelFilter';
 import PageNumberPagination from '../components/PageNumberPagination';
 import SearchSkeleton from '../components/SearchSkeleton';
 import PlaylistSearchList from '../components/PlaylistSearchList';
+import AlbumSearchList from '../components/AlbumSearchList';
 import SongResultList from '../components/SongResultList';
 import SongResultRow from '../components/SongResultRow';
 import SearchInputWithSuggestions, { type SelectedMusicSuggestion } from '../components/SearchInputWithSuggestions';
@@ -83,7 +96,7 @@ import { modalEventBoundary } from '../components/Modal';
 import FavoriteButton from '../components/FavoriteButton';
 import PageSizeSelect from '../components/PageSizeSelect';
 import { useMediaQuery } from '../hooks/useMediaQuery';
-import { useRoomSongKeySets } from '../hooks/useRoomSongKeySets';
+import { useCancelableQueueKeys, useRoomSongKeySets } from '../hooks/useRoomSongKeySets';
 import { useProgressiveRenderCount, useVirtualListWindow } from '../hooks/useVirtualListWindow';
 import { useSongHistoryStore } from '../stores/songHistoryStore';
 
@@ -288,7 +301,7 @@ const FAVORITES_IMPORT_BATCH_SIZE = 500;
 const FAVORITES_PAGE_SIZE_OPTIONS = [15, 30, 50, 100] as const;
 type FavoritesPageSize = (typeof FAVORITES_PAGE_SIZE_OPTIONS)[number];
 const DEFAULT_FAVORITES_PAGE_SIZE: FavoritesPageSize = 15;
-type SearchMode = 'song' | 'playlist';
+type SearchMode = 'song' | 'playlist' | 'album';
 
 interface PlaylistSearchBackup {
   keyword: string;
@@ -299,7 +312,16 @@ interface PlaylistSearchBackup {
   pageSize: SongResultPageSize;
 }
 
-type SearchDetailOrigin = 'radio' | 'recommend-playlist';
+interface AlbumSearchBackup {
+  keyword: string;
+  results: AlbumSearchItem[];
+  page: number;
+  total: number;
+  channel: AlbumChannelFilterMode;
+  pageSize: SongResultPageSize;
+}
+
+type SearchDetailOrigin = 'radio' | 'recommend-playlist' | 'favorite-albums';
 
 const RoomOnlineUsersBridge = memo(function RoomOnlineUsersBridge({
   onNotice,
@@ -471,8 +493,12 @@ export default function Room() {
   const { joinRoom, addSong, addSongs, removeSong, leaveRoom, shareSongToChat, createFavoriteShare, revokeFavoriteShare, previewFavoriteShare, importFavoriteShare, renameRoomName, setRoomLock, setRoomFmMode, setRoomPlaylistRoaming, setRoomAnnouncement, setRoomCustomCover, setChatHistoryVisibleOnJoin, setChatShowAvatars, setRoomHideIpLocation, setRoomJoinNotice, setRoomAiSettings, setRoomMaxAdmins, setRoomAdminSelfManageMemberTier, setRoomPlaybackRate, setSongRequestEnabled, unbanRoomSong, addRoomForbiddenWord, removeRoomForbiddenWord, setRoomMemberTier, removeRoomMemberTier, setRoomMemberSettings, loadSongHistory, transferOwner, destroyRoom, restoreUnfinishedSongs, clearUnfinishedSongs, applyRoomPermanent, cancelRoomPermanent, clearQueue, shuffleQueue, createMusicAccountQr, checkMusicAccountQr, bindMusicAccount, listMusicAccounts, setMusicAccountShared, unbindMusicAccount, skipSong, togglePlay } = useSocket();
   const {
     favoriteIds,
+    favoriteAlbums,
+    favoriteAlbumIds,
     toggleFavorite,
+    toggleFavoriteAlbum,
     listFavorites,
+    listFavoriteAlbums,
     setFavoriteCategory,
     importFavorites,
     applyFavorites,
@@ -488,16 +514,11 @@ export default function Room() {
   const isCurrentUserReadOnly = useRoomStore((s) =>
     Boolean(s.room?.users.find((user) => user.id === s.mySocketId)?.readOnly),
   );
-  const cancelableQueueKeys = useRoomStore(
-    useShallow((s) => new Set(
-      (s.room?.queue || [])
-        .filter((song) => !isCurrentUserReadOnly && (
-          canControlPlayback
-          || song.requestedById === mySocketId
-          || (!song.requestedById && song.requestedBy === nickname)
-        ))
-        .map(songKey),
-    )),
+  const cancelableQueueKeys = useCancelableQueueKeys(
+    isCurrentUserReadOnly,
+    canControlPlayback,
+    mySocketId,
+    nickname,
   );
 
 
@@ -533,11 +554,13 @@ export default function Room() {
   const [query, setQuery] = useState('');
   const [songSearchHistory, setSongSearchHistory] = useState<string[]>(() => readSearchHistory('song'));
   const [playlistSearchHistory, setPlaylistSearchHistory] = useState<string[]>(() => readSearchHistory('playlist'));
+  const [albumSearchHistory, setAlbumSearchHistory] = useState<string[]>(() => readSearchHistory('album'));
 
   const [results, setResults] = useState<SearchResult[]>([]);
 
   const [searching, setSearching] = useState(false);
   const [playlistSearchLoading, setPlaylistSearchLoading] = useState(false);
+  const [albumSearchLoading, setAlbumSearchLoading] = useState(false);
   const [joinError, setJoinError] = useState('');
   const [shellReady, setShellReady] = useState(() => roomShellReadyLoaded);
 
@@ -573,11 +596,16 @@ export default function Room() {
   const [overlaySearchMode, setOverlaySearchMode] = useState<SearchMode>('song');
   const [overlayQuery, setOverlayQuery] = useState('');
   const rememberSearch = useCallback((mode: SearchHistoryMode, keyword: string) => {
-    const setter = mode === 'song' ? setSongSearchHistory : setPlaylistSearchHistory;
+    const setter = mode === 'song'
+      ? setSongSearchHistory
+      : mode === 'playlist'
+        ? setPlaylistSearchHistory
+        : setAlbumSearchHistory;
     setter((current) => addSearchHistory(current, keyword));
   }, []);
   useEffect(() => writeSearchHistory('song', songSearchHistory), [songSearchHistory]);
   useEffect(() => writeSearchHistory('playlist', playlistSearchHistory), [playlistSearchHistory]);
+  useEffect(() => writeSearchHistory('album', albumSearchHistory), [albumSearchHistory]);
   const prevOverlayOpenRef = useRef(false);
   const songSearchRequestRef = useRef(0);
   const songSearchAbortRef = useRef<AbortController | null>(null);
@@ -602,12 +630,37 @@ export default function Room() {
   const roomSwitcherMenuRef = useRef<HTMLDivElement>(null);
   const [roomSwitcherPos, setRoomSwitcherPos] = useState<{ top: number; left: number; width: number } | null>(null);
   const [isPlaylistResults, setIsPlaylistResults] = useState(false);
+  const [isAlbumResults, setIsAlbumResults] = useState(false);
+  const [activeAlbumDetail, setActiveAlbumDetail] = useState<AlbumSearchItem | null>(null);
+  const [savingAlbumTracks, setSavingAlbumTracks] = useState(false);
   const [isRadioResults, setIsRadioResults] = useState(false);
   const [searchDetailOrigin, setSearchDetailOrigin] = useState<SearchDetailOrigin | null>(null);
   const [playlistSearchResults, setPlaylistSearchResults] = useState<PlaylistSearchItem[]>([]);
   const [playlistSearchPage, setPlaylistSearchPage] = useState(1);
   const [playlistSearchPageSize, setPlaylistSearchPageSize] = useState<SongResultPageSize>(getStoredSongResultPageSize);
   const [playlistSearchTotal, setPlaylistSearchTotal] = useState(0);
+  const [albumSearchResults, setAlbumSearchResults] = useState<AlbumSearchItem[]>([]);
+  const [albumSearchPage, setAlbumSearchPage] = useState(1);
+  const [albumSearchPageSize, setAlbumSearchPageSize] = useState<SongResultPageSize>(getStoredSongResultPageSize);
+  const [albumSearchTotal, setAlbumSearchTotal] = useState(0);
+  const [albumChannelFilter, setAlbumChannelFilter] = useState<AlbumChannelFilterMode>('all');
+  const [albumSearchBackup, setAlbumSearchBackup] = useState<AlbumSearchBackup | null>(null);
+  const albumSearchRequestRef = useRef(0);
+  const albumSearchAbortRef = useRef<AbortController | null>(null);
+  const albumImportRequestRef = useRef(0);
+  const albumImportAbortRef = useRef<AbortController | null>(null);
+  const playlistSearchRequestRef = useRef(0);
+  const playlistImportRequestRef = useRef(0);
+  const playlistImportAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    albumSearchRequestRef.current += 1;
+    albumSearchAbortRef.current?.abort();
+    albumImportRequestRef.current += 1;
+    albumImportAbortRef.current?.abort();
+    playlistSearchRequestRef.current += 1;
+    playlistImportRequestRef.current += 1;
+    playlistImportAbortRef.current?.abort();
+  }, []);
   const [radioProgramRadio, setRadioProgramRadio] = useState<DjRadioItem | null>(null);
   const [radioProgramPage, setRadioProgramPage] = useState(1);
   const [radioProgramPageSize, setRadioProgramPageSize] = useState<SongResultPageSize>(getStoredSongResultPageSize);
@@ -646,11 +699,14 @@ export default function Room() {
   const [visualFxOpen, setVisualFxOpen] = useState(false);
   const [visualFxDragging, setVisualFxDragging] = useState(false);
   const isLgUp = useMediaQuery('(min-width: 1024px)');
+  const isSmUp = useMediaQuery('(min-width: 640px)');
   const isTablet = useMediaQuery('(min-width: 768px) and (max-width: 1023px)');
   const isMdUp = isLgUp || isTablet;
   const canUseImmersive = isMdUp && !pureMode;
   const showImmersiveEntry = canUseImmersive;
   const [favoritesOpen, setFavoritesOpen] = useState(false);
+  const [favoritesTab, setFavoritesTab] = useState<'songs' | 'albums'>('songs');
+  const [favoriteAlbumQuery, setFavoriteAlbumQuery] = useState('');
   const [songHistoryOpen, setSongHistoryOpen] = useState(false);
   const [favoritesLoading, setFavoritesLoading] = useState(false);
   const [favoriteShareOpen, setFavoriteShareOpen] = useState(false);
@@ -885,6 +941,7 @@ export default function Room() {
   const [forbiddenWordSaving, setForbiddenWordSaving] = useState(false);
   const lastSongRequestAtRef = useRef(0);
   const favoritesScrollRef = useRef<HTMLDivElement>(null);
+  const favoriteAlbumsScrollRef = useRef<HTMLDivElement>(null);
   const songHistoryScrollRef = useRef<HTMLDivElement>(null);
   const songHistoryItems = useSongHistoryStore((s) => s.songs);
   const songHistoryLoading = useSongHistoryStore((s) => s.loading);
@@ -1023,15 +1080,21 @@ export default function Room() {
     const res = await restoreUnfinishedSongs();
     setUnfinishedSongsBusy(null);
     if (res.success) {
-      setUnfinishedSongsPrompt(null);
+      const remaining = Number(res.remaining) || 0;
+      setUnfinishedSongsPrompt(remaining > 0 && res.unfinishedSongsPrompt ? res.unfinishedSongsPrompt : null);
       const restored = Number(res.restored) || 0;
       const skipped = Number(res.skipped) || 0;
       const failed = Number(res.failed) || 0;
       if (restored > 0 && skipped === 0 && failed === 0) {
         showToast(`已恢复 ${restored} 首未播完歌曲到队列`, 'success');
       } else if (restored > 0) {
-        const extra = [skipped > 0 ? `${skipped} 首已跳过` : '', failed > 0 ? `${failed} 首超出上限` : ''].filter(Boolean).join('，');
+        const extra = [
+          skipped > 0 ? `${skipped} 首已跳过` : '',
+          remaining > 0 ? `${remaining} 首因队列已满已保留待后续恢复` : (failed > 0 ? `${failed} 首超出上限` : ''),
+        ].filter(Boolean).join('，');
         showToast(`已恢复 ${restored} 首未播完歌曲（${extra}）`, 'success');
+      } else if (remaining > 0) {
+        showToast(`当前队列已满，${remaining} 首未播完歌曲已保留`, 'error');
       } else {
         showToast('未播完歌曲均已在当前队列中或已被过滤', 'success');
       }
@@ -1150,7 +1213,7 @@ export default function Room() {
     minStayMinutes: Math.floor((room?.songRequestMinStaySec ?? 0) / 60),
     maxPerUser: room?.songRequestMaxPerUser ?? 0,
     cooldownSec: room?.songRequestCooldownSec ?? 0,
-    queueMaxLength: room?.queueMaxLength ?? 200,
+    queueMaxLength: room?.queueMaxLength ?? 500,
   }), [
     room?.songRequestEnabled,
     room?.queueLikeSortEnabled,
@@ -1373,6 +1436,7 @@ export default function Room() {
       setFavoritesLoading(true);
     }
     void listCategories();
+    void listFavoriteAlbums();
     const res = await listFavorites();
     setFavoritesLoading(false);
     if (res.success) {
@@ -1382,7 +1446,31 @@ export default function Room() {
     } else {
       showToast(res.error || '收藏列表加载失败', 'error');
     }
-  }, [cachedFavorites.length, listFavorites, listCategories, showToast, applyFavorites]);
+  }, [cachedFavorites.length, listFavorites, listFavoriteAlbums, listCategories, showToast, applyFavorites]);
+
+  const deferredFavoriteAlbumQuery = useDeferredValue(favoriteAlbumQuery);
+  const filteredFavoriteAlbums = useMemo(() => {
+    const q = deferredFavoriteAlbumQuery.trim().toLowerCase();
+    if (!q) return favoriteAlbums;
+    return favoriteAlbums.filter((album) =>
+      album.name.toLowerCase().includes(q)
+      || album.artist.toLowerCase().includes(q),
+    );
+  }, [favoriteAlbums, deferredFavoriteAlbumQuery]);
+  const favoriteAlbumsResetKey = `${favoritesOpen && favoritesTab === 'albums' ? 'open' : 'closed'}:${deferredFavoriteAlbumQuery.trim()}:${isSmUp ? 'sm' : 'xs'}`;
+  const favoriteAlbumsVirtual = useVirtualListWindow(favoriteAlbumsScrollRef, {
+    count: favoritesOpen && favoritesTab === 'albums' ? filteredFavoriteAlbums.length : 0,
+    // 严格匹配行高 + 间距：窄屏 h-[68px]+space-y-1.5(6px)=74px，桌面 h-[72px]+space-y-2(8px)=80px
+    itemSize: isSmUp ? 80 : 74,
+    minVirtualCount: 24,
+    resetKey: favoriteAlbumsResetKey,
+  });
+  const visibleFavoriteAlbums = useMemo(
+    () => (favoriteAlbumsVirtual.startIndex === 0 && favoriteAlbumsVirtual.endIndex === filteredFavoriteAlbums.length
+      ? filteredFavoriteAlbums
+      : filteredFavoriteAlbums.slice(favoriteAlbumsVirtual.startIndex, favoriteAlbumsVirtual.endIndex)),
+    [favoriteAlbumsVirtual.endIndex, favoriteAlbumsVirtual.startIndex, filteredFavoriteAlbums],
+  );
 
   // 收藏弹框的试听由全局播放器驱动，不随弹框卸载停止；
   // 关闭收藏或在其上叠开分享弹框时主动收尾，避免看不见的弹框继续出声
@@ -1800,7 +1888,7 @@ export default function Room() {
   }, []);
 
   useEffect(() => {
-    const overlayOpen = Boolean(searchedKeyword || searching || playlistSearchLoading);
+    const overlayOpen = Boolean(searchedKeyword || searching || playlistSearchLoading || albumSearchLoading);
     const anyModalOverlayOpen = overlayOpen
       || showPlayer
       || settingsOpen
@@ -1819,6 +1907,8 @@ export default function Room() {
       let keyword = '';
       if (fromSearched.startsWith('歌单：')) {
         keyword = playlistSearchBackup?.keyword.trim() || '';
+      } else if (fromSearched.startsWith('专辑：')) {
+        keyword = albumSearchBackup?.keyword.trim() || '';
       } else if (!fromSearched.startsWith('正在')) {
         keyword = fromSearched;
       } else {
@@ -1832,7 +1922,9 @@ export default function Room() {
     searchedKeyword,
     searching,
     playlistSearchLoading,
+    albumSearchLoading,
     playlistSearchBackup,
+    albumSearchBackup,
     query,
     showPlayer,
     settingsOpen,
@@ -1851,19 +1943,33 @@ export default function Room() {
     document.documentElement.classList.remove('om-overlay-open');
   }, []);
 
+  const cancelPendingSearchRequests = useCallback(() => {
+    songSearchRequestRef.current += 1;
+    songSearchAbortRef.current?.abort();
+    playlistSearchRequestRef.current += 1;
+    playlistImportRequestRef.current += 1;
+    playlistImportAbortRef.current?.abort();
+    albumSearchRequestRef.current += 1;
+    albumSearchAbortRef.current?.abort();
+    albumImportRequestRef.current += 1;
+    albumImportAbortRef.current?.abort();
+  }, []);
+
   const doSearch = useCallback(async (
     keyword: string,
     filterMode = searchFilterMode,
     suggestion?: SelectedMusicSuggestion,
     artistFilter?: string,
   ) => {
+    cancelPendingSearchRequests();
     const requestId = ++songSearchRequestRef.current;
     songArtistFilterRef.current = artistFilter;
-    songSearchAbortRef.current?.abort();
     const controller = new AbortController();
     songSearchAbortRef.current = controller;
 
     resetRadioProgramState();
+    setPlaylistSearchLoading(false);
+    setAlbumSearchLoading(false);
     if (isRadioResults) {
       setIsRadioResults(false);
       setSearchDetailOrigin(null);
@@ -1909,15 +2015,15 @@ export default function Room() {
 
     }
 
-  }, [sources, searchFilterMode, isRadioResults, resetRadioProgramState, showToast]);
+  }, [sources, searchFilterMode, isRadioResults, resetRadioProgramState, showToast, cancelPendingSearchRequests]);
 
   const handleSearchFilterChange = useCallback((next: SearchFilterMode) => {
-    if (isPlaylistResults || isRadioResults) return;
+    if (isPlaylistResults || isAlbumResults || isRadioResults) return;
     setSearchFilterMode(next);
     if (searchedKeyword.trim()) {
       doSearch(searchedKeyword, next, undefined, songArtistFilterRef.current);
     }
-  }, [isPlaylistResults, isRadioResults, searchedKeyword, doSearch]);
+  }, [isPlaylistResults, isAlbumResults, isRadioResults, searchedKeyword, doSearch]);
 
   const doPlaylistSearch = useCallback(async (
     keyword: string,
@@ -1925,32 +2031,38 @@ export default function Room() {
     channel = playlistChannelFilter,
     limit = playlistSearchPageSize,
   ) => {
-    songSearchRequestRef.current += 1;
-    songSearchAbortRef.current?.abort();
+    cancelPendingSearchRequests();
+    const reqId = ++playlistSearchRequestRef.current;
     resetRadioProgramState();
     setSearching(false);
+    setAlbumSearchLoading(false);
     const trimmed = keyword.trim();
     if (!trimmed) {
       setPlaylistSearchResults([]);
       setPlaylistSearchTotal(0);
+      setPlaylistSearchLoading(false);
       return;
     }
     setPlaylistSearchLoading(true);
     setIsPlaylistResults(false);
+    setIsAlbumResults(false);
+    setActiveAlbumDetail(null);
     setResults([]);
     try {
       const data = await searchPlaylists(trimmed, page, limit, channel);
+      if (reqId !== playlistSearchRequestRef.current) return;
       setPlaylistSearchResults(data.playlists);
       setPlaylistSearchPage(data.page);
       setPlaylistSearchTotal(data.total);
       setPlaylistSearchLoading(false);
     } catch (err) {
+      if (reqId !== playlistSearchRequestRef.current) return;
       setPlaylistSearchResults([]);
       setPlaylistSearchTotal(0);
       setPlaylistSearchLoading(false);
       showToast(err instanceof Error ? err.message : '歌单搜索失败', 'error');
     }
-  }, [playlistChannelFilter, playlistSearchPageSize, showToast, resetRadioProgramState]);
+  }, [playlistChannelFilter, playlistSearchPageSize, showToast, resetRadioProgramState, cancelPendingSearchRequests]);
 
   const handlePlaylistPageChange = useCallback((nextPage: number) => {
     void doPlaylistSearch(searchedKeyword, nextPage);
@@ -1971,15 +2083,198 @@ export default function Room() {
     }
   }, [searchedKeyword, activeSearchMode, doPlaylistSearch]);
 
+  const doAlbumSearch = useCallback(async (
+    keyword: string,
+    page = 1,
+    channel = albumChannelFilter,
+    limit = albumSearchPageSize,
+  ) => {
+    cancelPendingSearchRequests();
+    const reqId = ++albumSearchRequestRef.current;
+    const controller = new AbortController();
+    albumSearchAbortRef.current = controller;
+    resetRadioProgramState();
+    setSearching(false);
+    setPlaylistSearchLoading(false);
+    const trimmed = keyword.trim();
+    if (!trimmed) {
+      setAlbumSearchResults([]);
+      setAlbumSearchTotal(0);
+      setAlbumSearchLoading(false);
+      return;
+    }
+    setAlbumSearchLoading(true);
+    setIsPlaylistResults(false);
+    setIsAlbumResults(false);
+    setActiveAlbumDetail(null);
+    setResults([]);
+    try {
+      const data = await searchAlbums(trimmed, page, limit, channel, controller.signal);
+      if (reqId !== albumSearchRequestRef.current) return;
+      setAlbumSearchResults(data.albums);
+      setAlbumSearchPage(data.page);
+      setAlbumSearchTotal(data.total);
+      setAlbumSearchLoading(false);
+    } catch (err) {
+      if (reqId !== albumSearchRequestRef.current || controller.signal.aborted) return;
+      setAlbumSearchResults([]);
+      setAlbumSearchTotal(0);
+      setAlbumSearchLoading(false);
+      const isTimeout = err instanceof DOMException && err.name === 'AbortError';
+      showToast(isTimeout ? '专辑搜索超时，请重试' : (err instanceof Error ? err.message : '专辑搜索失败'), 'error');
+    }
+  }, [albumChannelFilter, albumSearchPageSize, showToast, resetRadioProgramState, cancelPendingSearchRequests]);
+
+  const handleAlbumPageChange = useCallback((nextPage: number) => {
+    void doAlbumSearch(searchedKeyword, nextPage);
+  }, [searchedKeyword, doAlbumSearch]);
+
+  const handleAlbumPageSizeChange = useCallback((next: SongResultPageSize) => {
+    setAlbumSearchPageSize(next);
+    setStoredSongResultPageSize(next);
+    if (searchedKeyword.trim() && activeSearchMode === 'album') {
+      void doAlbumSearch(searchedKeyword, 1, albumChannelFilter, next);
+    }
+  }, [searchedKeyword, activeSearchMode, albumChannelFilter, doAlbumSearch]);
+
+  const handleAlbumChannelChange = useCallback((next: AlbumChannelFilterMode) => {
+    setAlbumChannelFilter(next);
+    if (searchedKeyword.trim() && activeSearchMode === 'album') {
+      void doAlbumSearch(searchedKeyword, 1, next);
+    }
+  }, [searchedKeyword, activeSearchMode, doAlbumSearch]);
+
+  const handleAlbumImport = useCallback(async (
+    platform: AlbumPlatform,
+    input: string,
+    options?: { hintAlbum?: Partial<AlbumSearchItem> | null; origin?: SearchDetailOrigin | null },
+  ) => {
+    cancelPendingSearchRequests();
+    const importReqId = ++albumImportRequestRef.current;
+    const importController = new AbortController();
+    albumImportAbortRef.current = importController;
+    resetRadioProgramState();
+    setPlaylistSearchLoading(false);
+    setAlbumSearchLoading(false);
+
+    if (!options?.origin && activeSearchMode === 'album' && searchedKeyword.trim() && albumSearchResults.length > 0) {
+      setAlbumSearchBackup({
+        keyword: searchedKeyword,
+        results: albumSearchResults,
+        page: albumSearchPage,
+        total: albumSearchTotal,
+        channel: albumChannelFilter,
+        pageSize: albumSearchPageSize,
+      });
+    } else if (options?.origin) {
+      setSearchDetailOrigin(options.origin);
+    }
+
+    setSearching(true);
+    setIsPlaylistResults(false);
+    setIsAlbumResults(true);
+    setIsRadioResults(false);
+    setActiveAlbumDetail(null);
+    if (!isLgUp) {
+      setSearchMode('song');
+    }
+    setActiveSearchMode('song');
+    setOverlaySearchMode('song');
+    setPlaylistSearchResults([]);
+    setPlaylistSearchTotal(0);
+    setAlbumSearchResults([]);
+    setAlbumSearchTotal(0);
+    const platformLabel = platform === 'netease' ? '网易' : platform === 'qq' ? 'QQ' : platform === 'kugou' ? '酷狗' : '汽水';
+    setSearchedKeyword(`正在加载${platformLabel}专辑…`);
+    setResults([]);
+
+    try {
+      const result = await importAlbum(platform, input, options?.hintAlbum, importController.signal);
+      if (importReqId !== albumImportRequestRef.current) return;
+      setActiveAlbumDetail(result.album);
+      setResults(result.songs);
+      setSearchedKeyword(`专辑：${result.album.name}`);
+      if (result.songs.length === 0) {
+        showToast('专辑为空或曲目暂不可解析', 'error');
+      }
+    } catch (err) {
+      if (importReqId !== albumImportRequestRef.current || importController.signal.aborted) return;
+      setResults([]);
+      setSearchedKeyword('');
+      setIsAlbumResults(false);
+      setActiveAlbumDetail(null);
+      setSearchDetailOrigin(null);
+      const isTimeout = err instanceof DOMException && err.name === 'AbortError';
+      showToast(isTimeout ? '专辑加载超时，请重试' : (err instanceof Error ? err.message : '专辑加载失败'), 'error');
+    } finally {
+      if (importReqId === albumImportRequestRef.current) {
+        setSearching(false);
+      }
+    }
+  }, [showToast, activeSearchMode, searchedKeyword, albumSearchResults, albumSearchPage, albumSearchTotal, albumChannelFilter, albumSearchPageSize, isLgUp, resetRadioProgramState, cancelPendingSearchRequests]);
+
+  const handleSelectAlbumFromSearch = useCallback((album: AlbumSearchItem) => {
+    void handleAlbumImport(album.platform, album.id, { hintAlbum: album });
+  }, [handleAlbumImport]);
+
+  const handleToggleFavoriteAlbumItem = useCallback((album: AlbumSearchItem | FavoriteAlbum) => {
+    const input: FavoriteAlbum = 'platform' in album ? toFavoriteAlbumInput(album) : album;
+    void toggleFavoriteAlbum(input);
+  }, [toggleFavoriteAlbum]);
+
+  const handleOpenFavoriteAlbum = useCallback((album: FavoriteAlbum) => {
+    setFavoritesOpen(false);
+    const platform = albumSourceToPlatform(album.source);
+    void handleAlbumImport(platform, album.id, {
+      origin: 'favorite-albums',
+      hintAlbum: {
+        id: album.id,
+        platform,
+        source: album.source,
+        name: album.name,
+        artist: album.artist,
+        pic: album.pic,
+        coverImgUrl: album.pic,
+        trackCount: album.trackCount || 0,
+        publishTime: album.publishTime,
+      },
+    });
+  }, [handleAlbumImport]);
+
+  const handleFavoriteAllAlbumTracks = useCallback(async () => {
+    if (savingAlbumTracks || results.length === 0) return;
+    setSavingAlbumTracks(true);
+    try {
+      const res = await importFavorites(results);
+      if (!res.success) {
+        showToast(res.error || '批量收藏失败', 'error');
+        return;
+      }
+      const imported = res.imported ?? 0;
+      const dropped = res.dropped ?? 0;
+      if (imported > 0) {
+        showToast(dropped > 0 ? `已收藏 ${imported} 首专辑歌曲（${dropped} 首因上限未保存）` : `已收藏本专辑 ${imported} 首歌曲`, 'success');
+      } else {
+        showToast('本专辑歌曲均已在我的收藏中', 'success');
+      }
+    } finally {
+      setSavingAlbumTracks(false);
+    }
+  }, [savingAlbumTracks, results, importFavorites, showToast]);
+
   const handlePlaylistImport = useCallback(async (
     platform: PlaylistPlatform,
     input: string,
     options?: { deferOverlay?: boolean },
   ) => {
-    songSearchRequestRef.current += 1;
-    songSearchAbortRef.current?.abort();
+    cancelPendingSearchRequests();
+    const playlistImportReqId = ++playlistImportRequestRef.current;
+    const importController = new AbortController();
+    playlistImportAbortRef.current = importController;
     resetRadioProgramState();
     setSearching(false);
+    setPlaylistSearchLoading(false);
+    setAlbumSearchLoading(false);
     setPlaylistImportOpen(false);
     if (activeSearchMode === 'playlist' && searchedKeyword.trim() && playlistSearchResults.length > 0) {
       setPlaylistSearchBackup({
@@ -1996,6 +2291,8 @@ export default function Room() {
     if (!deferOverlay) {
       setSearching(true);
       setIsPlaylistResults(true);
+      setIsAlbumResults(false);
+      setActiveAlbumDetail(null);
       setIsRadioResults(false);
       if (!isLgUp) {
         setSearchMode('song');
@@ -2004,13 +2301,16 @@ export default function Room() {
       setOverlaySearchMode('song');
       setPlaylistSearchResults([]);
       setPlaylistSearchTotal(0);
+      setAlbumSearchResults([]);
+      setAlbumSearchTotal(0);
       const platformLabel = platform === 'netease' ? '网易' : platform === 'qq' ? 'QQ' : '汽水';
       setSearchedKeyword(`正在解析${platformLabel}歌单…`);
       setResults([]);
     }
 
     try {
-      const result = await importPlaylist(platform, input);
+      const result = await importPlaylist(platform, input, importController.signal);
+      if (playlistImportReqId !== playlistImportRequestRef.current) return;
       if (result.playlistId) {
         rememberPlaylistImportHistory({ platform, playlistId: result.playlistId, name: result.name });
       }
@@ -2021,11 +2321,15 @@ export default function Room() {
         }
         setRecommendDrawerOpen(false);
         setIsPlaylistResults(true);
+        setIsAlbumResults(false);
+        setActiveAlbumDetail(null);
         setIsRadioResults(false);
         setActiveSearchMode('song');
         setOverlaySearchMode('song');
         setPlaylistSearchResults([]);
         setPlaylistSearchTotal(0);
+        setAlbumSearchResults([]);
+        setAlbumSearchTotal(0);
       }
 
       setResults(result.songs);
@@ -2039,18 +2343,20 @@ export default function Room() {
         showToast(`已解析 ${result.songs.length} 首，请在结果中自选点歌`, 'success');
       }
     } catch (err) {
+      if (playlistImportReqId !== playlistImportRequestRef.current || importController.signal.aborted) return;
       setResults([]);
       setSearchedKeyword('');
       setIsPlaylistResults(false);
       setIsRadioResults(false);
       setSearchDetailOrigin(null);
-      showToast(err instanceof Error ? err.message : '歌单解析失败', 'error');
+      const isTimeout = err instanceof DOMException && err.name === 'AbortError';
+      showToast(isTimeout ? '歌单解析超时，请重试' : (err instanceof Error ? err.message : '歌单解析失败'), 'error');
     } finally {
-      if (!deferOverlay) {
+      if (!deferOverlay && playlistImportReqId === playlistImportRequestRef.current) {
         setSearching(false);
       }
     }
-  }, [showToast, activeSearchMode, searchedKeyword, playlistSearchResults, playlistSearchPage, playlistSearchTotal, playlistChannelFilter, playlistSearchPageSize, isLgUp, resetRadioProgramState]);
+  }, [showToast, activeSearchMode, searchedKeyword, playlistSearchResults, playlistSearchPage, playlistSearchTotal, playlistChannelFilter, playlistSearchPageSize, isLgUp, resetRadioProgramState, cancelPendingSearchRequests]);
 
   const handleRecommendPlaylistSelect = useCallback(async (playlist: PlaylistSearchItem) => {
     setSearchDetailOrigin('recommend-playlist');
@@ -2099,11 +2405,15 @@ export default function Room() {
       setRadioProgramTotal(total);
       setIsRadioResults(true);
       setIsPlaylistResults(false);
+      setIsAlbumResults(false);
+      setActiveAlbumDetail(null);
       setSearchDetailOrigin('radio');
       setActiveSearchMode('song');
       setOverlaySearchMode('song');
       setPlaylistSearchResults([]);
       setPlaylistSearchTotal(0);
+      setAlbumSearchResults([]);
+      setAlbumSearchTotal(0);
       setResults(result.songs);
       setSearchedKeyword(`电台：${result.name || radio.name}`);
 
@@ -2134,9 +2444,12 @@ export default function Room() {
   }, [showToast]);
 
   const handleDjRadioSelect = useCallback(async (radio: DjRadioItem) => {
-    songSearchRequestRef.current += 1;
-    songSearchAbortRef.current?.abort();
+    cancelPendingSearchRequests();
     setSearching(false);
+    setPlaylistSearchLoading(false);
+    setAlbumSearchLoading(false);
+    setIsAlbumResults(false);
+    setActiveAlbumDetail(null);
     if (activeSearchMode === 'playlist' && searchedKeyword.trim() && playlistSearchResults.length > 0) {
       setPlaylistSearchBackup({
         keyword: searchedKeyword,
@@ -2156,6 +2469,7 @@ export default function Room() {
     }
     await applyRadioProgramPage(radio, 1, pageSize, true);
   }, [
+    cancelPendingSearchRequests,
     activeSearchMode,
     searchedKeyword,
     playlistSearchResults,
@@ -2200,6 +2514,11 @@ export default function Room() {
     const keyword = (selectedKeyword ?? query).trim();
     const songLink = detectSongLink(keyword);
     if (keyword && !songLink) rememberSearch(searchMode, keyword);
+    const detectedAlbumPlatform = songLink ? null : detectAlbumLink(keyword);
+    if (detectedAlbumPlatform) {
+      void handleAlbumImport(detectedAlbumPlatform, keyword);
+      return;
+    }
     const detectedPlatform = songLink ? null : detectPlaylistLink(keyword);
     if (detectedPlatform) {
       void handlePlaylistImport(detectedPlatform, keyword);
@@ -2210,15 +2529,33 @@ export default function Room() {
     if (!songLink && searchMode === 'playlist') {
       setSearchedKeyword(keyword);
       setIsPlaylistResults(false);
+      setIsAlbumResults(false);
+      setActiveAlbumDetail(null);
+      setAlbumSearchResults([]);
+      setAlbumSearchTotal(0);
       void doPlaylistSearch(keyword, 1);
       return;
     }
+    if (!songLink && searchMode === 'album') {
+      setSearchedKeyword(keyword);
+      setIsPlaylistResults(false);
+      setIsAlbumResults(false);
+      setActiveAlbumDetail(null);
+      setPlaylistSearchResults([]);
+      setPlaylistSearchTotal(0);
+      void doAlbumSearch(keyword, 1);
+      return;
+    }
     setIsPlaylistResults(false);
+    setIsAlbumResults(false);
+    setActiveAlbumDetail(null);
     setPlaylistSearchResults([]);
     setPlaylistSearchTotal(0);
+    setAlbumSearchResults([]);
+    setAlbumSearchTotal(0);
     setSearchedKeyword(keyword);
     void doSearch(keyword, searchFilterMode, suggestion);
-  }, [query, searchMode, searchFilterMode, doPlaylistSearch, doSearch, handlePlaylistImport, rememberSearch]);
+  }, [query, searchMode, searchFilterMode, doPlaylistSearch, doAlbumSearch, doSearch, handlePlaylistImport, handleAlbumImport, rememberSearch]);
 
   const handleSearchModeChange = useCallback((mode: SearchMode) => {
     if (mode === searchMode) return;
@@ -2229,6 +2566,8 @@ export default function Room() {
       const fromSearched = searchedKeyword.trim();
       if (fromSearched.startsWith('歌单：')) {
         keyword = playlistSearchBackup?.keyword.trim() || '';
+      } else if (fromSearched.startsWith('专辑：')) {
+        keyword = albumSearchBackup?.keyword.trim() || '';
       } else if (!fromSearched.startsWith('正在')) {
         keyword = fromSearched;
       }
@@ -2241,24 +2580,43 @@ export default function Room() {
     setSearchMode(mode);
     setActiveSearchMode(mode);
     setIsPlaylistResults(false);
+    setIsAlbumResults(false);
+    setActiveAlbumDetail(null);
 
     if (mode === 'playlist') {
       setResults([]);
+      setAlbumSearchResults([]);
+      setAlbumSearchTotal(0);
       setSearchedKeyword(keyword);
       void doPlaylistSearch(keyword, 1);
+      return;
+    }
+    if (mode === 'album') {
+      setResults([]);
+      setPlaylistSearchResults([]);
+      setPlaylistSearchTotal(0);
+      setSearchedKeyword(keyword);
+      void doAlbumSearch(keyword, 1);
       return;
     }
 
     setPlaylistSearchResults([]);
     setPlaylistSearchTotal(0);
+    setAlbumSearchResults([]);
+    setAlbumSearchTotal(0);
     setSearchedKeyword(keyword);
     void doSearch(keyword);
-  }, [searchMode, query, searchedKeyword, playlistSearchBackup, doPlaylistSearch, doSearch]);
+  }, [searchMode, query, searchedKeyword, playlistSearchBackup, albumSearchBackup, doPlaylistSearch, doAlbumSearch, doSearch]);
 
   const handleOverlaySearch = useCallback((selectedKeyword?: string, suggestion?: SelectedMusicSuggestion) => {
     const keyword = (selectedKeyword ?? overlayQuery).trim();
     const songLink = detectSongLink(keyword);
     if (keyword && !songLink) rememberSearch(overlaySearchMode, keyword);
+    const detectedAlbumPlatform = songLink ? null : detectAlbumLink(keyword);
+    if (detectedAlbumPlatform) {
+      void handleAlbumImport(detectedAlbumPlatform, keyword);
+      return;
+    }
     const detectedPlatform = songLink ? null : detectPlaylistLink(keyword);
     if (detectedPlatform) {
       void handlePlaylistImport(detectedPlatform, keyword);
@@ -2269,15 +2627,33 @@ export default function Room() {
     if (!songLink && overlaySearchMode === 'playlist') {
       setSearchedKeyword(keyword);
       setIsPlaylistResults(false);
+      setIsAlbumResults(false);
+      setActiveAlbumDetail(null);
+      setAlbumSearchResults([]);
+      setAlbumSearchTotal(0);
       void doPlaylistSearch(keyword, 1);
       return;
     }
+    if (!songLink && overlaySearchMode === 'album') {
+      setSearchedKeyword(keyword);
+      setIsPlaylistResults(false);
+      setIsAlbumResults(false);
+      setActiveAlbumDetail(null);
+      setPlaylistSearchResults([]);
+      setPlaylistSearchTotal(0);
+      void doAlbumSearch(keyword, 1);
+      return;
+    }
     setIsPlaylistResults(false);
+    setIsAlbumResults(false);
+    setActiveAlbumDetail(null);
     setPlaylistSearchResults([]);
     setPlaylistSearchTotal(0);
+    setAlbumSearchResults([]);
+    setAlbumSearchTotal(0);
     setSearchedKeyword(keyword);
     void doSearch(keyword, searchFilterMode, suggestion);
-  }, [overlayQuery, overlaySearchMode, searchFilterMode, doPlaylistSearch, doSearch, handlePlaylistImport, rememberSearch]);
+  }, [overlayQuery, overlaySearchMode, searchFilterMode, doPlaylistSearch, doAlbumSearch, doSearch, handlePlaylistImport, handleAlbumImport, rememberSearch]);
 
   const handleOverlaySearchModeChange = useCallback((mode: SearchMode) => {
     if (mode === overlaySearchMode) return;
@@ -2288,6 +2664,8 @@ export default function Room() {
       const fromSearched = searchedKeyword.trim();
       if (fromSearched.startsWith('歌单：')) {
         keyword = playlistSearchBackup?.keyword.trim() || '';
+      } else if (fromSearched.startsWith('专辑：')) {
+        keyword = albumSearchBackup?.keyword.trim() || '';
       } else if (!fromSearched.startsWith('正在')) {
         keyword = fromSearched;
       }
@@ -2301,24 +2679,37 @@ export default function Room() {
     setActiveSearchMode(mode);
     setOverlayQuery(keyword);
     setIsPlaylistResults(false);
+    setIsAlbumResults(false);
+    setActiveAlbumDetail(null);
 
     if (mode === 'playlist') {
       setResults([]);
+      setAlbumSearchResults([]);
+      setAlbumSearchTotal(0);
       setSearchedKeyword(keyword);
       void doPlaylistSearch(keyword, 1);
+      return;
+    }
+    if (mode === 'album') {
+      setResults([]);
+      setPlaylistSearchResults([]);
+      setPlaylistSearchTotal(0);
+      setSearchedKeyword(keyword);
+      void doAlbumSearch(keyword, 1);
       return;
     }
 
     setPlaylistSearchResults([]);
     setPlaylistSearchTotal(0);
+    setAlbumSearchResults([]);
+    setAlbumSearchTotal(0);
     setSearchedKeyword(keyword);
     void doSearch(keyword);
-  }, [overlaySearchMode, overlayQuery, searchedKeyword, playlistSearchBackup, doPlaylistSearch, doSearch]);
+  }, [overlaySearchMode, overlayQuery, searchedKeyword, playlistSearchBackup, albumSearchBackup, doPlaylistSearch, doAlbumSearch, doSearch]);
 
   const clearSearchResults = useCallback(() => {
     songArtistFilterRef.current = undefined;
-    songSearchRequestRef.current += 1;
-    songSearchAbortRef.current?.abort();
+    cancelPendingSearchRequests();
     resetRadioProgramState();
     setQuery('');
     setOverlayQuery('');
@@ -2326,23 +2717,36 @@ export default function Room() {
     setPlaylistSearchResults([]);
     setPlaylistSearchTotal(0);
     setPlaylistSearchLoading(false);
+    setAlbumSearchResults([]);
+    setAlbumSearchTotal(0);
+    setAlbumSearchLoading(false);
     setSearching(false); // 立即停止搜索状态
     setSearchedKeyword('');
     setIsPlaylistResults(false);
+    setIsAlbumResults(false);
+    setActiveAlbumDetail(null);
     setIsRadioResults(false);
     setSearchDetailOrigin(null);
     setListPageSongs([]);
     setPlaylistSearchBackup(null);
+    setAlbumSearchBackup(null);
     setActiveSearchMode('song');
     setOverlaySearchMode('song');
-  }, [resetRadioProgramState]);
+  }, [cancelPendingSearchRequests, resetRadioProgramState]);
 
   const handleBackToPlaylistSearch = useCallback(() => {
+    cancelPendingSearchRequests();
+    resetRadioProgramState();
+    setSearching(false);
+    setPlaylistSearchLoading(false);
+    setAlbumSearchLoading(false);
     if (!playlistSearchBackup) {
       clearSearchResults();
       return;
     }
     setIsPlaylistResults(false);
+    setIsAlbumResults(false);
+    setActiveAlbumDetail(null);
     setIsRadioResults(false);
     setSearchDetailOrigin(null);
     setResults([]);
@@ -2360,9 +2764,42 @@ export default function Room() {
     setPlaylistChannelFilter(playlistSearchBackup.channel);
     setPlaylistSearchPageSize(playlistSearchBackup.pageSize);
     setListPageSongs([]);
-  }, [playlistSearchBackup, clearSearchResults, isLgUp]);
+  }, [cancelPendingSearchRequests, resetRadioProgramState, playlistSearchBackup, clearSearchResults, isLgUp]);
+
+  const handleBackToAlbumSearch = useCallback(() => {
+    cancelPendingSearchRequests();
+    resetRadioProgramState();
+    setSearching(false);
+    setPlaylistSearchLoading(false);
+    setAlbumSearchLoading(false);
+    if (!albumSearchBackup) {
+      clearSearchResults();
+      return;
+    }
+    setIsPlaylistResults(false);
+    setIsAlbumResults(false);
+    setActiveAlbumDetail(null);
+    setIsRadioResults(false);
+    setSearchDetailOrigin(null);
+    setResults([]);
+    setActiveSearchMode('album');
+    setOverlaySearchMode('album');
+    setSearchedKeyword(albumSearchBackup.keyword);
+    setOverlayQuery(albumSearchBackup.keyword);
+    if (!isLgUp) {
+      setSearchMode('album');
+      setQuery(albumSearchBackup.keyword);
+    }
+    setAlbumSearchResults(albumSearchBackup.results);
+    setAlbumSearchPage(albumSearchBackup.page);
+    setAlbumSearchTotal(albumSearchBackup.total);
+    setAlbumChannelFilter(albumSearchBackup.channel);
+    setAlbumSearchPageSize(albumSearchBackup.pageSize);
+    setListPageSongs([]);
+  }, [cancelPendingSearchRequests, resetRadioProgramState, albumSearchBackup, clearSearchResults, isLgUp]);
 
   const handleBackFromDetail = useCallback(() => {
+    cancelPendingSearchRequests();
     if (searchDetailOrigin === 'radio') {
       resetRadioProgramState();
       setIsRadioResults(false);
@@ -2377,6 +2814,7 @@ export default function Room() {
       return;
     }
     if (searchDetailOrigin === 'recommend-playlist') {
+      resetRadioProgramState();
       setIsPlaylistResults(false);
       setResults([]);
       setSearchedKeyword('');
@@ -2388,12 +2826,29 @@ export default function Room() {
       setRecommendDrawerOpen(true);
       return;
     }
-    if (isPlaylistResults && playlistSearchBackup) {
+    if (searchDetailOrigin === 'favorite-albums') {
+      resetRadioProgramState();
+      setIsAlbumResults(false);
+      setActiveAlbumDetail(null);
+      setResults([]);
+      setSearchedKeyword('');
+      setSearching(false);
+      setSearchDetailOrigin(null);
+      setListPageSongs([]);
+      setActiveSearchMode('song');
+      setOverlaySearchMode('song');
+      setFavoritesTab('albums');
+      setFavoritesOpen(true);
+      return;
+    }
+    if (isAlbumResults && albumSearchBackup) {
+      handleBackToAlbumSearch();
+    } else if (isPlaylistResults && playlistSearchBackup) {
       handleBackToPlaylistSearch();
     } else {
       clearSearchResults();
     }
-  }, [searchDetailOrigin, isPlaylistResults, playlistSearchBackup, handleBackToPlaylistSearch, clearSearchResults, resetRadioProgramState]);
+  }, [cancelPendingSearchRequests, searchDetailOrigin, isAlbumResults, albumSearchBackup, isPlaylistResults, playlistSearchBackup, handleBackToAlbumSearch, handleBackToPlaylistSearch, clearSearchResults, resetRadioProgramState]);
 
   const handleAdd = useCallback(async (song: SearchResult, jump = false): Promise<boolean> => {
     const blockReason = getCurrentSongRequestBlockReason();
@@ -3314,50 +3769,83 @@ export default function Room() {
 
   const queueCount = (room.current ? 1 : 0) + queueLength;
   const canClearQueue = isOwner && queueLength > 0;
-  const showDesktopSearchOverlay = Boolean(searchedKeyword || searching || playlistSearchLoading);
-  const isCuratedDetailView = isPlaylistResults || isRadioResults;
+  const showDesktopSearchOverlay = Boolean(searchedKeyword || searching || playlistSearchLoading || albumSearchLoading);
+  const isCuratedDetailView = isPlaylistResults || isAlbumResults || isRadioResults;
   const canBackFromDetail = isRadioResults
     || searchDetailOrigin === 'recommend-playlist'
+    || searchDetailOrigin === 'favorite-albums'
+    || (isAlbumResults && Boolean(albumSearchBackup))
     || (isPlaylistResults && Boolean(playlistSearchBackup));
-  const searchOverlayTitle = isRadioResults ? '电台详情' : isPlaylistResults ? '歌单详情' : '搜索结果';
+  const searchOverlayTitle = isRadioResults
+    ? '电台详情'
+    : isAlbumResults
+      ? '专辑详情'
+      : isPlaylistResults
+        ? '歌单详情'
+        : '搜索结果';
   const searchBackLabel = isRadioResults
     ? '返回电台'
     : searchDetailOrigin === 'recommend-playlist'
       ? '返回热榜'
-      : '返回歌单';
+      : searchDetailOrigin === 'favorite-albums'
+        ? '返回收藏'
+        : isAlbumResults
+          ? '返回专辑'
+          : '返回歌单';
   const showPlaylistSearch = activeSearchMode === 'playlist' && Boolean(searchedKeyword || playlistSearchLoading);
   const hasPlaylistSearchResults = showPlaylistSearch && playlistSearchResults.length > 0;
   const showPlaylistEmpty = showPlaylistSearch && !playlistSearchLoading && playlistSearchResults.length === 0;
   const showPlaylistSkeleton = showPlaylistSearch && playlistSearchLoading && playlistSearchResults.length === 0;
   const playlistSearchTotalPages = Math.max(1, Math.ceil(playlistSearchTotal / playlistSearchPageSize));
+
+  const showAlbumSearch = activeSearchMode === 'album' && Boolean(searchedKeyword || albumSearchLoading);
+  const hasAlbumSearchResults = showAlbumSearch && albumSearchResults.length > 0;
+  const showAlbumEmpty = showAlbumSearch && !albumSearchLoading && albumSearchResults.length === 0;
+  const showAlbumSkeleton = showAlbumSearch && albumSearchLoading && albumSearchResults.length === 0;
+  const albumSearchTotalPages = Math.max(1, Math.ceil(albumSearchTotal / albumSearchPageSize));
+
   const externalSearchButtonLoading = showDesktopSearchOverlay
     ? false
     : searchMode === 'song'
       ? searching
-      : playlistSearchLoading && playlistSearchResults.length === 0;
+      : searchMode === 'playlist'
+        ? playlistSearchLoading && playlistSearchResults.length === 0
+        : albumSearchLoading && albumSearchResults.length === 0;
 
   const overlaySearchButtonLoading = overlaySearchMode === 'song'
     ? searching
-    : playlistSearchLoading && playlistSearchResults.length === 0;
+    : overlaySearchMode === 'playlist'
+      ? playlistSearchLoading && playlistSearchResults.length === 0
+      : albumSearchLoading && albumSearchResults.length === 0;
 
   const renderResultsSummary = () => {
     if (activeSearchMode === 'playlist' && playlistSearchLoading) {
       return `正在搜索歌单「${searchedKeyword}」...`;
     }
+    if (activeSearchMode === 'album' && albumSearchLoading) {
+      return `正在搜索专辑「${searchedKeyword}」...`;
+    }
     if (searching) {
-      if (isRadioResults) return searchedKeyword;
+      if (isRadioResults || isAlbumResults) return searchedKeyword;
       return isPlaylistResults ? searchedKeyword : `正在搜索「${searchedKeyword}」...`;
     }
-    if (hasPlaylistSearchResults) return `找到 ${playlistSearchTotal || playlistSearchResults.length} 个相关歌单`; 
+    if (hasPlaylistSearchResults) return `找到 ${playlistSearchTotal || playlistSearchResults.length} 个相关歌单`;
+    if (hasAlbumSearchResults) return `找到 ${albumSearchTotal || albumSearchResults.length} 张相关专辑`;
     if (results.length === 0) {
       if (showPlaylistSearch) return '没有找到相关歌单';
+      if (showAlbumSearch) return '没有找到相关专辑';
       if (isRadioResults) return '本页暂无可显示的节目';
+      if (isAlbumResults) return '专辑为空或暂不可解析';
       return isPlaylistResults ? '歌单为空或链接无效' : `「${searchedKeyword}」无相关结果`;
     }
     if (isRadioResults) {
       const name = searchedKeyword.replace(/^电台：/, '');
       const count = radioProgramTotal > 0 ? radioProgramTotal : results.length;
       return `「${name}」共 ${count} 首，请翻页自选点歌`;
+    }
+    if (isAlbumResults) {
+      const name = activeAlbumDetail?.name || searchedKeyword.replace(/^专辑：/, '');
+      return `「${name}」共 ${results.length} 首，请自选点歌`;
     }
     if (isPlaylistResults) {
       const name = searchedKeyword.replace(/^歌单：/, '');
@@ -3367,7 +3855,7 @@ export default function Room() {
   };
 
   const showSongListResults = Boolean(
-    !searching && searchedKeyword && !showPlaylistSearch && results.length > 0,
+    !searching && searchedKeyword && !showPlaylistSearch && !showAlbumSearch && results.length > 0,
   );
 
   const renderBulkAddPageButton = (className = '') => {
@@ -3490,18 +3978,22 @@ export default function Room() {
       {!pureMode && (
         <div
           className="om-segmented flex-shrink-0"
-          style={{ ['--seg-index' as string]: searchMode === 'playlist' ? 1 : 0 }}
+          style={{
+            ['--seg-count' as string]: 3,
+            ['--seg-index' as string]: searchMode === 'album' ? 2 : searchMode === 'playlist' ? 1 : 0,
+          }}
         >
           <span aria-hidden="true" className="om-segmented-lens" />
           {([
             ['song', '歌曲'],
             ['playlist', '歌单'],
+            ['album', '专辑'],
           ] as const).map(([mode, label]) => (
             <button
               key={mode}
               type="button"
               onClick={() => handleSearchModeChange(mode)}
-              className={`om-segmented-btn rounded-[10px] px-2.5 py-1.5 text-xs font-medium sm:px-3 sm:py-1.5 sm:text-[13px] ${
+              className={`om-segmented-btn rounded-[10px] px-2 py-1.5 text-xs font-medium sm:px-2.5 sm:py-1.5 sm:text-[13px] ${
                 searchMode === mode
                   ? 'text-white'
                   : 'text-white/55 hover:text-white/90'
@@ -3518,8 +4010,8 @@ export default function Room() {
           value={query}
           onChange={setQuery}
           onSearch={handleSearch}
-          searchHistory={searchMode === 'playlist' ? playlistSearchHistory : songSearchHistory}
-          placeholder={searchMode === 'playlist' ? '搜索歌单...' : '搜索歌曲、歌手，或粘贴分享链接…'}
+          searchHistory={searchMode === 'playlist' ? playlistSearchHistory : searchMode === 'album' ? albumSearchHistory : songSearchHistory}
+          placeholder={searchMode === 'playlist' ? '搜索歌单...' : searchMode === 'album' ? '搜索专辑、歌手，或粘贴专辑链接…' : '搜索歌曲、歌手，或粘贴分享链接…'}
           searching={searching}
           suggestionsEnabled={searchMode === 'song' && !showDesktopSearchOverlay}
           clearable
@@ -3546,6 +4038,7 @@ export default function Room() {
   );
 
   const playlistSearchResetKey = `${searchedKeyword}:${playlistSearchPage}:${playlistSearchPageSize}:${playlistChannelFilter}`;
+  const albumSearchResetKey = `${searchedKeyword}:${albumSearchPage}:${albumSearchPageSize}:${albumChannelFilter}`;
 
   const renderPlaylistSearchList = (fillHeight = false, immersiveGlass = false) => (
     <PlaylistSearchList
@@ -3565,23 +4058,116 @@ export default function Room() {
     />
   );
 
+  const renderAlbumSearchList = (fillHeight = false, immersiveGlass = false) => (
+    <AlbumSearchList
+      albums={albumSearchResults}
+      favoriteAlbumIds={favoriteAlbumIds}
+      loading={albumSearchLoading}
+      searching={searching}
+      page={albumSearchPage}
+      pageSize={albumSearchPageSize}
+      total={albumSearchTotal}
+      totalPages={albumSearchTotalPages}
+      resetKey={albumSearchResetKey}
+      fillHeight={fillHeight}
+      immersiveGlass={immersiveGlass}
+      onSelect={handleSelectAlbumFromSearch}
+      onToggleFavorite={handleToggleFavoriteAlbumItem}
+      onPageChange={handleAlbumPageChange}
+      onPageSizeChange={handleAlbumPageSizeChange}
+    />
+  );
+
+  const renderAlbumDetailBanner = (immersiveGlass = false) => {
+    if (!isAlbumResults || !activeAlbumDetail || searching) return null;
+    const isFav = favoriteAlbumIds.has(albumKey(activeAlbumDetail));
+    const coverSrc = activeAlbumDetail.coverImgUrl || activeAlbumDetail.pic || '';
+    const resizedCover = coverSrc ? resizeCoverUrl(coverSrc, 'thumb') : '';
+    const meta = [
+      activeAlbumDetail.artist,
+      activeAlbumDetail.publishTime?.slice(0, 10),
+      results.length > 0 ? `${results.length} 首` : '',
+    ].filter(Boolean).join(' · ');
+
+    return (
+      <div
+        className={`mb-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 flex-shrink-0 ${
+          immersiveGlass
+            ? 'border border-white/10 bg-white/[0.04]'
+            : 'border border-white/[0.08] bg-white/[0.03]'
+        }`}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="h-11 w-11 flex-shrink-0 overflow-hidden rounded-lg bg-white/[0.06] flex items-center justify-center">
+            {resizedCover ? (
+              <img src={resizedCover} alt="" width={44} height={44} className="h-full w-full object-cover" />
+            ) : (
+              <Disc3 className="h-5 w-5 text-white/35" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <p className="truncate text-sm font-medium text-white">{activeAlbumDetail.name}</p>
+              <SourceBadge source={activeAlbumDetail.source} variant="muted" />
+            </div>
+            {meta && <p className="mt-0.5 truncate text-xs text-netease-muted">{meta}</p>}
+          </div>
+        </div>
+        <div className="flex flex-shrink-0 items-center gap-1.5">
+          <Tooltip content={isFav ? '从我的收藏移除该专辑' : '收藏整张专辑，方便随时查看点歌'}>
+            <button
+              type="button"
+              onClick={() => handleToggleFavoriteAlbumItem(activeAlbumDetail)}
+              aria-pressed={isFav}
+              className={`om-press-sm flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                isFav
+                  ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
+                  : 'bg-white/[0.07] text-white/80 hover:bg-white/[0.12] hover:text-white'
+              }`}
+            >
+              <Heart className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`} />
+              <span>{isFav ? '已收藏专辑' : '收藏专辑'}</span>
+            </button>
+          </Tooltip>
+          {results.length > 0 && (
+            <Tooltip content="将本专辑全部歌曲批量加入「我的收藏」">
+              <button
+                type="button"
+                onClick={() => void handleFavoriteAllAlbumTracks()}
+                disabled={savingAlbumTracks}
+                className="om-press-sm flex items-center gap-1 rounded-lg bg-white/[0.07] px-2.5 py-1.5 text-xs font-medium text-white/80 transition-colors hover:bg-white/[0.12] hover:text-white disabled:opacity-50"
+              >
+                {savingAlbumTracks ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                <span>收藏全部歌曲</span>
+              </button>
+            </Tooltip>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const overlaySearchBar = (
     <div className="om-command-bar group flex flex-shrink-0 items-center gap-1.5 rounded-2xl p-1.5">
       {!pureMode && (
         <div
           className="om-segmented flex-shrink-0"
-          style={{ ['--seg-index' as string]: overlaySearchMode === 'playlist' ? 1 : 0 }}
+          style={{
+            ['--seg-count' as string]: 3,
+            ['--seg-index' as string]: overlaySearchMode === 'album' ? 2 : overlaySearchMode === 'playlist' ? 1 : 0,
+          }}
         >
           <span aria-hidden="true" className="om-segmented-lens" />
           {([
             ['song', '歌曲'],
             ['playlist', '歌单'],
+            ['album', '专辑'],
           ] as const).map(([mode, label]) => (
             <button
               key={mode}
               type="button"
               onClick={() => handleOverlaySearchModeChange(mode)}
-              className={`om-segmented-btn rounded-[10px] px-2.5 py-1.5 text-xs font-medium ${
+              className={`om-segmented-btn rounded-[10px] px-2 py-1.5 text-xs font-medium sm:px-2.5 ${
                 overlaySearchMode === mode
                   ? 'text-white'
                   : 'text-white/55 hover:text-white/90'
@@ -3598,8 +4184,8 @@ export default function Room() {
           value={overlayQuery}
           onChange={setOverlayQuery}
           onSearch={handleOverlaySearch}
-          searchHistory={overlaySearchMode === 'playlist' ? playlistSearchHistory : songSearchHistory}
-          placeholder={overlaySearchMode === 'playlist' ? '搜索歌单...' : '搜索歌曲、歌手，或粘贴分享链接…'}
+          searchHistory={overlaySearchMode === 'playlist' ? playlistSearchHistory : overlaySearchMode === 'album' ? albumSearchHistory : songSearchHistory}
+          placeholder={overlaySearchMode === 'playlist' ? '搜索歌单...' : overlaySearchMode === 'album' ? '搜索专辑、歌手，或粘贴专辑链接…' : '搜索歌曲、歌手，或粘贴分享链接…'}
           searching={overlaySearchMode === 'song' && searching}
           suggestionsEnabled={overlaySearchMode === 'song'}
           clearable
@@ -3630,8 +4216,8 @@ export default function Room() {
           value={query}
           onChange={setQuery}
           onSearch={handleSearch}
-          searchHistory={searchMode === 'playlist' ? playlistSearchHistory : songSearchHistory}
-          placeholder={searchMode === 'playlist' ? '搜索歌单...' : '搜索歌曲、歌手，或粘贴分享链接…'}
+          searchHistory={searchMode === 'playlist' ? playlistSearchHistory : searchMode === 'album' ? albumSearchHistory : songSearchHistory}
+          placeholder={searchMode === 'playlist' ? '搜索歌单...' : searchMode === 'album' ? '搜索专辑、歌手，或粘贴专辑链接…' : '搜索歌曲、歌手，或粘贴分享链接…'}
           searching={searchMode === 'song' && searching}
           suggestionsEnabled={searchMode === 'song' && !showDesktopSearchOverlay}
           className="min-w-0 flex-1 border-none bg-transparent text-[13.5px] tracking-wide text-white outline-none placeholder:text-white/22"
@@ -3653,6 +4239,7 @@ export default function Room() {
         {([
           ['song', '歌曲'],
           ['playlist', '歌单'],
+          ['album', '专辑'],
         ] as const).map(([mode, label]) => (
           <button
             key={mode}
@@ -3760,6 +4347,9 @@ export default function Room() {
           {showPlaylistSearch && (
             <PlaylistChannelFilter value={playlistChannelFilter} onChange={handlePlaylistChannelChange} />
           )}
+          {showAlbumSearch && (
+            <PlaylistChannelFilter value={albumChannelFilter} onChange={handleAlbumChannelChange} ariaLabel="专辑渠道筛选" />
+          )}
           {!searching && searchableCount > 0 && !isCuratedDetailView && activeSearchMode === 'song' && (
             <SearchFilterSelect
               value={searchFilterMode}
@@ -3778,17 +4368,22 @@ export default function Room() {
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {searching && searchedKeyword && !showPlaylistSearch && <SearchSkeleton fillHeight />}
+        {searching && searchedKeyword && !showPlaylistSearch && !showAlbumSearch && <SearchSkeleton fillHeight />}
         {showPlaylistSkeleton && (
           <SearchSkeleton fillHeight count={playlistSearchPageSize} showPaginationFooter={false} />
         )}
-        {!searching && !playlistSearchLoading && searchedKeyword && !isRadioResults && !hasPlaylistSearchResults && results.length === 0 && (
+        {showAlbumSkeleton && (
+          <SearchSkeleton fillHeight count={albumSearchPageSize} showPaginationFooter={false} />
+        )}
+        {!searching && !playlistSearchLoading && !albumSearchLoading && searchedKeyword && !isRadioResults && !hasPlaylistSearchResults && !hasAlbumSearchResults && results.length === 0 && (
           <div className="flex flex-1 items-center justify-center py-10 text-center text-sm text-white/45 animate-fade-in">
-            <p>{showPlaylistEmpty ? '没有找到相关歌单' : isPlaylistResults ? '歌单为空或链接无效' : '换个关键词试试'}</p>
+            <p>{showPlaylistEmpty ? '没有找到相关歌单' : showAlbumEmpty ? '没有找到相关专辑' : isAlbumResults ? '专辑为空或暂不可解析' : isPlaylistResults ? '歌单为空或链接无效' : '换个关键词试试'}</p>
           </div>
         )}
         {hasPlaylistSearchResults && renderPlaylistSearchList(true, immersiveGlass)}
-        {!searching && searchedKeyword && !showPlaylistSearch && (
+        {hasAlbumSearchResults && renderAlbumSearchList(true, immersiveGlass)}
+        {renderAlbumDetailBanner(immersiveGlass)}
+        {!searching && searchedKeyword && !showPlaylistSearch && !showAlbumSearch && (
           <SongResultList
             results={results}
             addingId={addingId}
@@ -3839,7 +4434,8 @@ export default function Room() {
       <RoomAmbientBackground
         song={room.current}
         visualMode={displayVisualMode}
-        isPlaying={Boolean(room.isPlaying)}
+        isPlaying={Boolean(room.isPlaying) && !showPlayer}
+        occluded={Boolean(showPlayer && room.current)}
         immersivePanelFocus={immersiveMode ? immersivePanelFocus : null}
       />
 
@@ -4136,6 +4732,12 @@ export default function Room() {
       ) : null}
 
       <div
+        aria-hidden={Boolean((showPlayer && room.current) || (immersiveMode && !immersiveTransition)) || undefined}
+        style={
+          (showPlayer && room.current) || (immersiveMode && !immersiveTransition)
+            ? { contentVisibility: 'hidden' }
+            : undefined
+        }
         className={`room-page-chrome relative z-10 flex min-h-0 flex-1 flex-col transition-opacity duration-200 ${
           immersiveMode || visualFxDragging ? 'pointer-events-none opacity-0' : ''
         }`}
@@ -4382,7 +4984,7 @@ export default function Room() {
                         每人最多 {room.songRequestMaxPerUser} 首待播
                       </span>
                     )}
-                    {(room.queueMaxLength ?? 200) < 200 && (
+                    {(room.queueMaxLength ?? 500) < 500 && (
                       <span className="inline-flex items-center whitespace-nowrap rounded-full bg-white/[0.05] px-2 py-0.5 text-[10px] text-white/55">
                         队列上限 {room.queueMaxLength} 首
                       </span>
@@ -4802,6 +5404,9 @@ export default function Room() {
                 {showPlaylistSearch && (
                   <PlaylistChannelFilter value={playlistChannelFilter} onChange={handlePlaylistChannelChange} />
                 )}
+                {showAlbumSearch && (
+                  <PlaylistChannelFilter value={albumChannelFilter} onChange={handleAlbumChannelChange} ariaLabel="专辑渠道筛选" />
+                )}
                 {!searching && searchableCount > 0 && !isCuratedDetailView && (
                   activeSearchMode === 'song' && (
                     <SearchFilterSelect
@@ -4828,18 +5433,23 @@ export default function Room() {
             </div>
             )}
             <div className={`flex min-h-0 flex-1 flex-col overflow-hidden p-3 ${isCuratedDetailView ? 'pt-3' : 'pt-2'}`}>
-              {searching && searchedKeyword && !showPlaylistSearch && <SearchSkeleton fillHeight />}
+              {searching && searchedKeyword && !showPlaylistSearch && !showAlbumSearch && <SearchSkeleton fillHeight />}
               {showPlaylistSkeleton && (
                 <SearchSkeleton fillHeight count={playlistSearchPageSize} showPaginationFooter={false} />
               )}
-              {!searching && !playlistSearchLoading && searchedKeyword && !isRadioResults && !hasPlaylistSearchResults && results.length === 0 && (
+              {showAlbumSkeleton && (
+                <SearchSkeleton fillHeight count={albumSearchPageSize} showPaginationFooter={false} />
+              )}
+              {!searching && !playlistSearchLoading && !albumSearchLoading && searchedKeyword && !isRadioResults && !hasPlaylistSearchResults && !hasAlbumSearchResults && results.length === 0 && (
                 <div className="flex flex-1 items-center justify-center py-10 text-center text-sm text-netease-muted animate-fade-in">
-                  <p>{showPlaylistEmpty ? '没有找到相关歌单' : isPlaylistResults ? '歌单为空或链接无效' : '换个关键词试试'}</p>
+                  <p>{showPlaylistEmpty ? '没有找到相关歌单' : showAlbumEmpty ? '没有找到相关专辑' : isAlbumResults ? '专辑为空或暂不可解析' : isPlaylistResults ? '歌单为空或链接无效' : '换个关键词试试'}</p>
                 </div>
               )}
               {hasPlaylistSearchResults && renderPlaylistSearchList(true)}
+              {hasAlbumSearchResults && renderAlbumSearchList(true)}
+              {renderAlbumDetailBanner(false)}
               {!searching && searchedKeyword && (
-                !showPlaylistSearch && (
+                !showPlaylistSearch && !showAlbumSearch && (
                 <SongResultList
                   results={results}
                   addingId={addingId}
@@ -5022,17 +5632,39 @@ export default function Room() {
             }`}
           >
             <div
-              className={`relative flex flex-shrink-0 flex-col gap-1.5 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-4 sm:py-3 ${
+              className={`relative flex flex-shrink-0 flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-4 sm:py-3 ${
                 immersiveMode ? immersiveGlassSheetHeader : 'border-b border-netease-border/50'
               }`}
             >
-              <div className="pr-9 sm:pr-0">
-                <h2 className="text-sm font-medium text-white">我的收藏</h2>
-                <p className="mt-0.5 text-xs text-netease-muted">
-                  共 {favorites.length} 首{favoriteQuery.trim() || favoriteDuplicateMode !== 'none' ? `，筛选 ${filteredFavorites.length} 首` : ''}
-                </p>
+              <div className="flex items-center gap-3 pr-9 sm:pr-0">
+                <div
+                  className="om-segmented flex-shrink-0"
+                  style={{ ['--seg-index' as string]: favoritesTab === 'albums' ? 1 : 0 }}
+                >
+                  <span aria-hidden="true" className="om-segmented-lens" />
+                  <button
+                    type="button"
+                    onClick={() => setFavoritesTab('songs')}
+                    className={`om-segmented-btn rounded-[10px] px-2.5 py-1 text-xs font-medium ${
+                      favoritesTab === 'songs' ? 'text-white' : 'text-white/55 hover:text-white/90'
+                    }`}
+                  >
+                    收藏歌曲 ({favorites.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFavoritesTab('albums')}
+                    className={`om-segmented-btn rounded-[10px] px-2.5 py-1 text-xs font-medium ${
+                      favoritesTab === 'albums' ? 'text-white' : 'text-white/55 hover:text-white/90'
+                    }`}
+                  >
+                    收藏专辑 ({favoriteAlbums.length})
+                  </button>
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
+                {favoritesTab === 'songs' && (
+                  <>
                 <Tooltip content="分享收藏">
                   <button type="button" onClick={() => { setFavoriteShareMode('create'); setFavoriteShareOpen(true); setFavoriteShareSongs([]); }} className="flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs text-netease-muted hover:bg-white/10 hover:text-white sm:gap-1.5 sm:px-2 sm:py-1.5">
                     <Share2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> 分享收藏
@@ -5073,9 +5705,101 @@ export default function Room() {
                     </button>
                   </Tooltip>
                 )}
+                  </>
+                )}
                 <button type="button" onClick={() => setFavoritesOpen(false)} aria-label="关闭" className="om-modal-close absolute right-3 top-2.5 rounded-lg p-1.5 text-netease-muted hover:bg-white/10 hover:text-white sm:static"><X className="h-5 w-5" /></button>
               </div>
             </div>
+            {favoritesTab === 'albums' ? (
+              <>
+                <div className="flex-shrink-0 border-b border-netease-border/50 px-3 py-2 sm:px-4 sm:py-2.5">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-netease-muted" />
+                    <input
+                      type="text"
+                      value={favoriteAlbumQuery}
+                      onChange={(event) => setFavoriteAlbumQuery(event.target.value)}
+                      placeholder="搜索收藏专辑名、歌手..."
+                      className="w-full rounded-xl border border-netease-border bg-netease-dark py-1.5 pl-9 pr-3 text-sm text-white placeholder:text-netease-muted/50 focus:border-netease-red/50 focus:outline-none sm:py-2"
+                    />
+                  </div>
+                </div>
+                <div ref={favoriteAlbumsScrollRef} className="room-modal-scroll min-h-0 min-w-0 flex-1 overflow-y-auto p-2 sm:p-3">
+                  {favoritesLoading ? (
+                    <MusicLoading label="正在加载收藏专辑" compact />
+                  ) : filteredFavoriteAlbums.length === 0 ? (
+                    <div className="py-16 text-center text-sm text-netease-muted">
+                      <Disc3 className="mx-auto mb-2 h-8 w-8 opacity-40" />
+                      {favoriteAlbums.length === 0
+                        ? '暂无收藏专辑，可在搜索栏切换「专辑」搜索并收藏'
+                        : '没有匹配的收藏专辑'}
+                    </div>
+                  ) : (
+                    <div
+                      className="space-y-1.5 sm:space-y-2"
+                      style={favoriteAlbumsVirtual.topSpacerPx > 0 || favoriteAlbumsVirtual.bottomSpacerPx > 0
+                        ? { paddingTop: favoriteAlbumsVirtual.topSpacerPx, paddingBottom: favoriteAlbumsVirtual.bottomSpacerPx }
+                        : undefined}
+                    >
+                      {visibleFavoriteAlbums.map((album) => {
+                        const cover = album.pic ? resizeCoverUrl(album.pic, 'thumb') : '';
+                        const meta = [
+                          album.artist,
+                          album.publishTime?.slice(0, 10),
+                          album.trackCount ? `${album.trackCount} 首` : '',
+                        ].filter(Boolean).join(' · ');
+                        return (
+                          <div
+                            key={albumKey(album)}
+                            data-tip="双击查看专辑曲目"
+                            data-tip-side="bottom"
+                            className="om-result-row group flex h-[68px] cursor-pointer items-center gap-2.5 rounded-xl px-2.5 transition-colors hover:bg-white/[0.06] [contain:layout_style_paint] sm:h-[72px] sm:gap-3 sm:px-3"
+                            onDoubleClick={() => handleOpenFavoriteAlbum(album)}
+                          >
+                            <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/[0.06]">
+                              {cover ? (
+                                <img src={cover} alt="" width={48} height={48} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                              ) : (
+                                <Disc3 className="h-5 w-5 text-white/35" />
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <p className="truncate text-sm font-medium text-white">{album.name}</p>
+                              <p className="truncate text-xs text-netease-muted">{meta || '未知歌手'}</p>
+                            </div>
+                            <SourceBadge source={album.source} variant="muted" />
+                            <button
+                              type="button"
+                              data-tip="取消收藏专辑"
+                              aria-label={`取消收藏专辑 ${album.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleFavoriteAlbumItem(album);
+                              }}
+                              className="om-press-sm flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-rose-500/15 text-rose-400 transition-colors hover:bg-rose-500/25"
+                            >
+                              <Heart className="h-4 w-4 fill-current" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenFavoriteAlbum(album);
+                              }}
+                              className="om-press-sm flex flex-shrink-0 items-center gap-1 rounded-full bg-netease-red/10 px-2.5 py-1 text-xs font-medium text-netease-red transition-colors hover:bg-netease-red hover:text-white"
+                            >
+                              <Disc3 className="h-4 w-4" />
+                              查看
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+            <>
             <div className="flex-shrink-0 border-b border-netease-border/50 px-3 py-2 sm:px-4 sm:py-2.5">
               <div className="mb-1.5 flex items-center gap-2 overflow-x-auto pb-0.5 sm:mb-2">
                 {['全部收藏', '未分类', ...favoriteCategories].map((category) => (
@@ -5211,6 +5935,8 @@ export default function Room() {
                   />
                 </div>
               </div>
+            )}
+            </>
             )}
           </div>
         </div>,

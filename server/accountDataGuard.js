@@ -2,6 +2,7 @@
 export const FAVORITE_OWNER_ACTIVE_LUA = `
 local uid = string.match(KEYS[1], '^openmusic:favorites:(.+)$')
   or string.match(KEYS[1], '^openmusic:favorite%-categories:(.+)$')
+  or string.match(KEYS[1], '^openmusic:favorite%-albums:(.+)$')
 if uid then
   local owner = redis.call('GET', 'openmusic:account:room-identity:' .. uid)
   if owner then

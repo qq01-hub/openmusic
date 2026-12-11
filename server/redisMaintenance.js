@@ -19,6 +19,7 @@ const USER_DEVICES_PREFIX = 'openmusic:user_devices:';
 const CLIENT_NETWORK_BINDING_PREFIX = 'openmusic:client_network_binding:';
 const ACCOUNT_ROOM_IDENTITY_PREFIX = 'openmusic:account:room-identity:';
 const FAVORITES_PREFIX = 'openmusic:favorites:';
+const FAVORITE_ALBUMS_PREFIX = 'openmusic:favorite-albums:';
 const log = createLogger('redis-maintenance');
 
 const PRUNE_REPORTS = `
@@ -89,6 +90,7 @@ local accountTtl = tonumber(ARGV[2])
 local userDevicesPrefix = ARGV[3]
 local accountIdentityPrefix = ARGV[4]
 local favoritesPrefix = ARGV[5]
+local favoriteAlbumsPrefix = ARGV[6]
 for index = 1, #KEYS do
   local key = KEYS[index]
   if redis.call('TTL', key) == -1 and redis.call('TYPE', key).ok == 'string' then
@@ -96,6 +98,7 @@ for index = 1, #KEYS do
     if owner and owner ~= '' then
       local hasDurableOwner = redis.call('EXISTS', accountIdentityPrefix .. owner) == 1
         or redis.call('EXISTS', favoritesPrefix .. owner) == 1
+        or (favoriteAlbumsPrefix and favoriteAlbumsPrefix ~= '' and redis.call('EXISTS', favoriteAlbumsPrefix .. owner) == 1)
       local targetTtl = hasDurableOwner and accountTtl or guestTtl
       redis.call('EXPIRE', key, targetTtl)
       local setKey = userDevicesPrefix .. owner
@@ -120,6 +123,7 @@ local devicePrefix = ARGV[3]
 local userDevicesPrefix = ARGV[4]
 local accountIdentityPrefix = ARGV[5]
 local favoritesPrefix = ARGV[6]
+local favoriteAlbumsPrefix = ARGV[7]
 local prefixLen = string.len(userDevicesPrefix)
 for index = 1, #KEYS do
   local key = KEYS[index]
@@ -140,6 +144,7 @@ for index = 1, #KEYS do
       if redis.call('TTL', key) == -1 then
         local hasDurableOwner = redis.call('EXISTS', accountIdentityPrefix .. uid) == 1
           or redis.call('EXISTS', favoritesPrefix .. uid) == 1
+          or (favoriteAlbumsPrefix and favoriteAlbumsPrefix ~= '' and redis.call('EXISTS', favoriteAlbumsPrefix .. uid) == 1)
         redis.call('EXPIRE', key, hasDurableOwner and accountTtl or guestTtl)
         affected = affected + 1
       end
@@ -274,6 +279,7 @@ export function createRedisMaintenance({ getClient, isRoomKnown = () => false, n
           USER_DEVICES_PREFIX,
           ACCOUNT_ROOM_IDENTITY_PREFIX,
           FAVORITES_PREFIX,
+          FAVORITE_ALBUMS_PREFIX,
         ],
       }));
     }
@@ -291,6 +297,7 @@ export function createRedisMaintenance({ getClient, isRoomKnown = () => false, n
           USER_DEVICES_PREFIX,
           ACCOUNT_ROOM_IDENTITY_PREFIX,
           FAVORITES_PREFIX,
+          FAVORITE_ALBUMS_PREFIX,
         ],
       }));
     }

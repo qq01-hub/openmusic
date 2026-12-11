@@ -1,8 +1,8 @@
-import { memo } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import type { QueueItem, Song } from '../../types';
-import { useSmoothPlaybackTime } from '../../hooks/useSmoothPlaybackTime';
+import { readLocalPlaybackTime, useSmoothPlaybackTimeEffect } from '../../hooks/useSmoothPlaybackTime';
 import { useTrackDuration, clampPlaybackTime } from '../../hooks/useTrackDuration';
-import ProgressBar from '../ProgressBar';
+import ProgressBar, { type ProgressBarHandle } from '../ProgressBar';
 
 type TrackLike = Pick<QueueItem, 'duration' | 'id' | 'source' | 'queueId'> | Pick<Song, 'duration' | 'id' | 'source'> | null;
 
@@ -29,14 +29,26 @@ function PlaybackProgressBar({
   showThumb,
   variant = 'default',
 }: Props) {
-  const currentTime = useSmoothPlaybackTime();
   const duration = useTrackDuration(song);
-  const displayTime = clampPlaybackTime(currentTime, duration);
-  const progress = duration > 0 ? Math.min(100, (displayTime / duration) * 100) : 0;
+  const barHandleRef = useRef<ProgressBarHandle>(null);
+
+  const syncProgress = (currentTime: number) => {
+    const displayTime = clampPlaybackTime(currentTime, duration);
+    const progress = duration > 0 ? Math.min(100, (displayTime / duration) * 100) : 0;
+    barHandleRef.current?.setLiveProgress(progress);
+  };
+
+  useSmoothPlaybackTimeEffect(syncProgress);
+
+  // 暂停状态下时长若后补到位（歌词/媒体元数据），立即以当前播放位置重算进度
+  useEffect(() => {
+    syncProgress(readLocalPlaybackTime(song));
+  }, [duration, song?.id, song?.source]);
 
   return (
     <ProgressBar
-      progress={progress}
+      ref={barHandleRef}
+      progress={0}
       duration={duration}
       onSeek={onSeek}
       disabled={disabled}

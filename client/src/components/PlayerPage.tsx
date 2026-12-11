@@ -432,7 +432,7 @@ export default memo(function PlayerPage({ onClose }: Props) {
       </div>
 
       <footer className="relative z-10 mx-auto w-full max-w-3xl flex-shrink-0 px-3 pt-1.5 pb-[max(0.85rem,env(safe-area-inset-bottom,0px))] sm:px-6 sm:pt-2 sm:pb-[max(1.35rem,env(safe-area-inset-bottom,0px))] 2xl:max-w-4xl 2xl:px-10 2xl:pt-4 2xl:pb-[max(2.25rem,env(safe-area-inset-bottom,0px))]">
-        <div className="rounded-[26px] border border-white/[0.11] bg-black/[0.28] px-4 py-3 shadow-[0_18px_48px_rgba(0,0,0,0.34),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-md sm:rounded-[30px] sm:px-7 sm:py-4">
+        <div className="om-player-footer-glass rounded-[26px] border border-white/[0.11] bg-black/[0.28] px-4 py-3 shadow-[0_18px_48px_rgba(0,0,0,0.34),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-md sm:rounded-[30px] sm:px-7 sm:py-4">
         <div className="mb-1.5 flex justify-between text-xs tabular-nums text-white/55 sm:mb-2 sm:text-sm 2xl:text-lg">
           <PlaybackTimeLabel song={current} mode="elapsed" />
           <PlaybackTimeLabel song={current} mode="duration" />

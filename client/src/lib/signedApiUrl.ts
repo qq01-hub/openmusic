@@ -77,14 +77,8 @@ export function useSignedApiUrl(url: string | null | undefined): string | null {
     url: canonical, signed: syncReady ? canonical : null,
   }));
   useEffect(() => {
-    if (!canonical || canResolveSignedSynchronously(canonical)) {
-      setState((prev) => (
-        prev.url === canonical && prev.signed === canonical
-          ? prev
-          : { url: canonical, signed: canonical }
-      ));
-      return;
-    }
+    // 可同步解析的直链/公开封面无需 setState，避免虚拟列表槽位复用时多触发一次双帧重渲染与占位图闪烁
+    if (!canonical || syncReady) return;
     let cancelled = false;
     void signApiUrl(canonical).then((next) => {
       if (!cancelled) {
@@ -104,6 +98,7 @@ export function useSignedApiUrl(url: string | null | undefined): string | null {
       }
     });
     return () => { cancelled = true; };
-  }, [canonical]);
+  }, [canonical, syncReady]);
+  if (syncReady) return canonical;
   return state.url === canonical ? state.signed : null;
 }

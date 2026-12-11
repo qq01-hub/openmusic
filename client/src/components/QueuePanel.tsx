@@ -1,7 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, memo, type KeyboardEvent } from 'react';
 import { Music, Search, X } from 'lucide-react';
 import { songKey } from '../api/music';
-import { FixedSizeList, type ListChildComponentProps } from 'react-window';
 import QueueRow, { QUEUE_ITEM_SIZE, QUEUE_ROW_GAP, QUEUE_ROW_HEIGHT, areQueueRowPropsEqual } from './queue/QueueRow';
 import QueueCurrentHeroCard from './queue/QueueCurrentHeroCard';
 import QueueTip from './queue/QueueTip';
@@ -16,14 +15,17 @@ import {
   type VirtualScrollJellyController,
 } from '../lib/scrollJelly';
 import { markListScrollActive } from '../lib/coverBorderTrim';
+import { isPerfLiteActive } from '../lib/perfGuard';
 import { useProgressiveRenderCount } from '../hooks/useVirtualListWindow';
 import { useScrollJelly } from '../hooks/useScrollJelly';
 
 const VISIBLE_ROWS = 3;
 const LIST_HEIGHT = VISIBLE_ROWS * QUEUE_ROW_HEIGHT + (VISIBLE_ROWS - 1) * QUEUE_ROW_GAP;
-/** 常规队列（<=250 首）采用渐进挂载 + 原生 GPU 滚动，杜绝快速滚屏时 react-window 频繁卸载重建导致的掉帧；超长队列自动切回虚拟列表 */
-const QUEUE_NATIVE_MAX_COUNT = 250;
-const VIRTUAL_OVERSCAN_COUNT = 6;
+/** 超过 32 首即启用 rAF 步进虚拟列表，避免 50~500 首队列全量挂载上万 DOM 节点导致低配设备严重掉帧 */
+const QUEUE_NATIVE_MAX_COUNT = 32;
+/** 步进窗口粒度（每滚 4 行 / 280px 才更新一次可见窗，中间滚动 100% 走合成线程零 React 重渲染） */
+const VIRTUAL_STEP_ROWS = 4;
+const VIRTUAL_OVERSCAN_ROWS = 6;
 const QUEUE_FLOW_ANIM_ID = 'om-queue-flow';
 const QUEUE_HERO_ANIM_ID = 'om-queue-hero-flow';
 const QUEUE_ENTER_FLASH_MS = 700;
@@ -71,6 +73,7 @@ type RowData = {
   onDragEnd: () => void;
   onToggleFavorite: (song: Song) => Promise<{ success: boolean; error?: string }>;
   onSelectFavoriteCategory: (song: QueueRowSong, category: string) => Promise<void>;
+  onResetSlotEffects: (slotEl: HTMLElement) => void;
 };
 
 function getQueueRowProps(data: RowData, index: number) {
@@ -118,12 +121,54 @@ function getQueueRowProps(data: RowData, index: number) {
   };
 }
 
-const VirtualQueueRow = memo(function VirtualQueueRow({ index, style, data }: ListChildComponentProps<RowData>) {
+const VirtualQueueRow = memo(function VirtualQueueRow({
+  index,
+  topPx,
+  data,
+}: {
+  index: number;
+  topPx: number;
+  data: RowData;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const slotRef = useRef<HTMLDivElement>(null);
   const rowProps = getQueueRowProps(data, index);
+  const queueId = rowProps?.song.queueId ?? null;
+  const prevQueueIdRef = useRef<string | null>(queueId);
+
+  // 槽位切换到另一首歌时立即清理旧焦点与入场/重排残留动画，防止键盘误操作与动画串行
+  useLayoutEffect(() => {
+    if (prevQueueIdRef.current && prevQueueIdRef.current !== queueId) {
+      const host = hostRef.current;
+      const active = document.activeElement;
+      if (host && active instanceof HTMLElement && host.contains(active)) {
+        active.blur();
+      }
+      if (slotRef.current) {
+        data.onResetSlotEffects(slotRef.current);
+      }
+    }
+    prevQueueIdRef.current = queueId;
+  }, [queueId, data.onResetSlotEffects]);
+
   if (!rowProps) return null;
   return (
-    <div style={style} data-queue-row={rowProps.song.queueId} data-queue-visual-index={index}>
+    <div
+      ref={hostRef}
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        height: QUEUE_ITEM_SIZE,
+        transform: `translate3d(0, ${topPx}px, 0)`,
+      }}
+      className="[contain:layout_style_paint]"
+      data-queue-row={rowProps.song.queueId}
+      data-queue-visual-index={index}
+    >
       <div
+        ref={slotRef}
         data-queue-row-slot
         className="om-queue-row-slot"
         style={{ height: QUEUE_ITEM_SIZE, paddingBottom: QUEUE_ROW_GAP, paddingInline: 6 }}
@@ -133,7 +178,7 @@ const VirtualQueueRow = memo(function VirtualQueueRow({ index, style, data }: Li
     </div>
   );
 }, (prev, next) => {
-  if (prev.index !== next.index || prev.style !== next.style) return false;
+  if (prev.index !== next.index || prev.topPx !== next.topPx) return false;
   if (prev.data === next.data) return true;
   const prevRow = getQueueRowProps(prev.data, prev.index);
   const nextRow = getQueueRowProps(next.data, next.index);
@@ -184,13 +229,17 @@ export default memo(function QueuePanel({
   const [dragOverQueueId, setDragOverQueueId] = useState<string | null>(null);
   const pureMode = usePureModeStore((s) => s.enabled);
   const roomId = useRoomStore((s) => s.room?.id ?? '');
-  const listRef = useRef<FixedSizeList>(null);
   const scrollRootRef = useRef<HTMLDivElement>(null);
   const scrollJellyRef = useRef<VirtualScrollJellyController | null>(null);
   const listContainerRef = useRef<HTMLDivElement>(null);
   const heroInnerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [virtualListHeight, setVirtualListHeight] = useState(LIST_HEIGHT);
+  const virtualScrollRafRef = useRef(0);
+  const virtualRangeRef = useRef({ start: 0, end: 18 });
+  const [virtualRange, setVirtualRange] = useState(() => ({ start: 0, end: 18 }));
+  const [domAnchorMod, setDomAnchorMod] = useState(0);
+  const domOrderTimerRef = useRef<number | null>(null);
   const dragFromIdRef = useRef<string | null>(null);
   const [searchKeyword, setSearchKeyword] = useState('');
   const [outgoingHero, setOutgoingHero] = useState<{ song: QueueRowSong; seq: number } | null>(null);
@@ -256,14 +305,47 @@ export default memo(function QueuePanel({
     return () => window.clearTimeout(timer);
   }, [searchOpen]);
 
+  const effectiveVirtualHeight = fillHeight ? virtualListHeight : inlineWaitingHeight;
+  const virtualVisibleRows = Math.max(1, Math.ceil(effectiveVirtualHeight / QUEUE_ITEM_SIZE));
+  // 固定顺序真环形 DOM 槽位池：永远按 slot 0..slotCount-1 同序挂载，滚屏 500 首时 0 createElement / 0 removeChild / 0 appendChild
+  const virtualSlotCount = Math.min(
+    waitingMatches.length,
+    virtualVisibleRows + VIRTUAL_STEP_ROWS + VIRTUAL_OVERSCAN_ROWS * 2,
+  );
+
+  const computeVirtualRange = useCallback((scrollTop: number, totalCount: number, viewportHeight: number) => {
+    if (totalCount <= 0) return { start: 0, end: -1 };
+    const visRows = Math.max(1, Math.ceil(viewportHeight / QUEUE_ITEM_SIZE));
+    const slotCap = Math.min(totalCount, visRows + VIRTUAL_STEP_ROWS + VIRTUAL_OVERSCAN_ROWS * 2);
+    const visStart = Math.max(0, Math.floor(scrollTop / QUEUE_ITEM_SIZE));
+    const snapped = Math.floor(visStart / VIRTUAL_STEP_ROWS) * VIRTUAL_STEP_ROWS;
+    const maxStart = Math.max(0, totalCount - slotCap);
+    const start = Math.max(0, Math.min(maxStart, snapped - VIRTUAL_OVERSCAN_ROWS));
+    const end = Math.min(totalCount - 1, start + slotCap - 1);
+    return { start, end };
+  }, []);
+
   useEffect(() => {
-    if (useVirtualizedQueue) {
-      listRef.current?.scrollTo(0);
-      scrollJellyRef.current?.reset();
-    } else if (scrollRootRef.current) {
+    if (scrollRootRef.current) {
       scrollRootRef.current.scrollTop = 0;
     }
+    scrollJellyRef.current?.reset();
+    if (useVirtualizedQueue) {
+      const next = computeVirtualRange(0, waitingMatches.length, effectiveVirtualHeight);
+      virtualRangeRef.current = next;
+      setVirtualRange(next);
+    }
   }, [trimmedKeyword, roomId, useVirtualizedQueue]);
+
+  useLayoutEffect(() => {
+    if (!useVirtualizedQueue) return;
+    const top = scrollRootRef.current?.scrollTop ?? 0;
+    const next = computeVirtualRange(top, waitingMatches.length, effectiveVirtualHeight);
+    if (next.start !== virtualRangeRef.current.start || next.end !== virtualRangeRef.current.end) {
+      virtualRangeRef.current = next;
+      setVirtualRange(next);
+    }
+  }, [useVirtualizedQueue, waitingMatches.length, effectiveVirtualHeight, computeVirtualRange]);
 
   useScrollJelly(scrollRootRef, {
     enabled: hasWaitingSongs && !useVirtualizedQueue,
@@ -280,7 +362,7 @@ export default memo(function QueuePanel({
     const scrollEl = scrollRootRef.current;
     if (!scrollEl) return;
     const controller = createVirtualIndexScrollJellyController(scrollEl, {
-      disabled: () => usePureModeStore.getState().enabled,
+      disabled: () => usePureModeStore.getState().enabled || isPerfLiteActive(),
       resolveSlot: (root, visualIndex) => root.querySelector<HTMLElement>(
         `[data-queue-visual-index="${visualIndex}"] [data-queue-row-slot]`,
       ),
@@ -294,16 +376,67 @@ export default memo(function QueuePanel({
     };
   }, [hasWaitingSongs, pureMode, useVirtualizedQueue]);
 
+  // 原生 passive 滚动监听 + rAF 合并步进窗口：280px 连续滚屏内零 React setState / 零重排，彻底解放低配主线程
+  useEffect(() => {
+    if (!useVirtualizedQueue || !hasWaitingSongs) return;
+    const scrollEl = scrollRootRef.current;
+    if (!scrollEl) return;
+    const totalCount = waitingMatches.length;
+    const viewportHeight = effectiveVirtualHeight;
+
+    const flush = () => {
+      virtualScrollRafRef.current = 0;
+      const top = scrollEl.scrollTop;
+      if (!isPerfLiteActive() && scrollJellyRef.current) {
+        const visStart = Math.max(0, Math.floor(top / QUEUE_ITEM_SIZE));
+        const visStop = Math.min(totalCount - 1, Math.ceil((top + viewportHeight) / QUEUE_ITEM_SIZE));
+        scrollJellyRef.current.onScrollOffset(top);
+        scrollJellyRef.current.onVisibleWindowChange(visStart, visStop);
+      }
+      const next = computeVirtualRange(top, totalCount, viewportHeight);
+      if (next.start !== virtualRangeRef.current.start || next.end !== virtualRangeRef.current.end) {
+        virtualRangeRef.current = next;
+        setVirtualRange(next);
+      }
+    };
+
+    const syncVisualDomOrder = () => {
+      const slotCap = Math.min(totalCount, Math.max(1, Math.ceil(viewportHeight / QUEUE_ITEM_SIZE)) + VIRTUAL_STEP_ROWS + VIRTUAL_OVERSCAN_ROWS * 2);
+      if (slotCap <= 0) return;
+      const maxStart = Math.max(0, totalCount - slotCap);
+      const clamped = Math.max(0, Math.min(virtualRangeRef.current.start, maxStart));
+      setDomAnchorMod(clamped % slotCap);
+    };
+
+    const onScroll = () => {
+      markListScrollActive(320);
+      if (!virtualScrollRafRef.current) {
+        virtualScrollRafRef.current = requestAnimationFrame(flush);
+      }
+      if (domOrderTimerRef.current !== null) window.clearTimeout(domOrderTimerRef.current);
+      domOrderTimerRef.current = window.setTimeout(() => {
+        domOrderTimerRef.current = null;
+        syncVisualDomOrder();
+      }, 220);
+    };
+
+    scrollEl.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      scrollEl.removeEventListener('scroll', onScroll);
+      if (virtualScrollRafRef.current) {
+        cancelAnimationFrame(virtualScrollRafRef.current);
+        virtualScrollRafRef.current = 0;
+      }
+      if (domOrderTimerRef.current !== null) {
+        window.clearTimeout(domOrderTimerRef.current);
+        domOrderTimerRef.current = null;
+      }
+    };
+  }, [useVirtualizedQueue, hasWaitingSongs, waitingMatches.length, effectiveVirtualHeight, computeVirtualRange]);
+
   const handleQueueScrollActive = useCallback(() => {
     markListScrollActive(320);
   }, []);
-
-  const handleItemsRendered = useCallback(
-    ({ visibleStartIndex, visibleStopIndex }: { visibleStartIndex: number; visibleStopIndex: number }) => {
-      scrollJellyRef.current?.onVisibleWindowChange(visibleStartIndex, visibleStopIndex);
-    },
-    [],
-  );
 
   useLayoutEffect(() => {
     if (!fillHeight || !hasRoom || !hasWaitingSongs || !useVirtualizedQueue) return;
@@ -598,6 +731,16 @@ export default memo(function QueuePanel({
     }
   }, [canControlPlayback, reorderQueue, showQueueMessage]);
 
+  const handleResetSlotEffects = useCallback((slotEl: HTMLElement) => {
+    cancelElementAnimById(slotEl, QUEUE_FLOW_ANIM_ID);
+    const prevTimer = flashTimersRef.current.get(slotEl);
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer);
+      flashTimersRef.current.delete(slotEl);
+    }
+    slotEl.classList.remove('om-queue-row-slot--entering', 'om-queue-row-slot--jumped');
+  }, []);
+
   const rowData = useMemo<RowData>(() => ({
     matches: waitingMatches,
     memberTiers,
@@ -628,6 +771,7 @@ export default memo(function QueuePanel({
     onDragEnd: handleDragEnd,
     onToggleFavorite: toggleFavorite,
     onSelectFavoriteCategory: handleSelectFavoriteCategory,
+    onResetSlotEffects: handleResetSlotEffects,
   }), [
     waitingMatches,
     memberTiers,
@@ -658,6 +802,7 @@ export default memo(function QueuePanel({
     handleDragEnd,
     toggleFavorite,
     handleSelectFavoriteCategory,
+    handleResetSlotEffects,
   ]);
 
   if (!hasRoom) return null;
@@ -812,22 +957,45 @@ export default memo(function QueuePanel({
               onDragOver={handleContainerDragOver}
             >
               {useVirtualizedQueue ? (
-                <FixedSizeList
-                  className="queue-scroll-viewport"
-                  ref={listRef}
-                  outerRef={scrollRootRef}
-                  height={fillHeight ? virtualListHeight : inlineWaitingHeight}
-                  width="100%"
-                  itemCount={waitingMatches.length}
-                  itemSize={QUEUE_ITEM_SIZE}
-                  itemData={rowData}
-                  itemKey={(index, data) => data.matches[index]?.song.queueId ?? index}
-                  overscanCount={VIRTUAL_OVERSCAN_COUNT}
-                  onScroll={handleQueueScrollActive}
-                  onItemsRendered={handleItemsRendered}
+                <div
+                  ref={scrollRootRef}
+                  className="queue-scroll-viewport overflow-y-auto"
+                  style={{ height: effectiveVirtualHeight, width: '100%', overflowAnchor: 'none' }}
+                  onKeyDownCapture={(event) => {
+                    if (event.key !== 'Tab' || virtualSlotCount <= 0) return;
+                    const maxStart = Math.max(0, waitingMatches.length - virtualSlotCount);
+                    const clamped = Math.max(0, Math.min(virtualRangeRef.current.start, maxStart));
+                    setDomAnchorMod(clamped % virtualSlotCount);
+                  }}
                 >
-                  {VirtualQueueRow}
-                </FixedSizeList>
+                  <div style={{ position: 'relative', height: waitingMatches.length * QUEUE_ITEM_SIZE, width: '100%' }}>
+                    {(() => {
+                      const nodes: React.ReactNode[] = [];
+                      const slotCount = virtualSlotCount;
+                      if (slotCount <= 0) return nodes;
+                      const maxStart = Math.max(0, waitingMatches.length - slotCount);
+                      const clampedStart = Math.max(0, Math.min(virtualRange.start, maxStart));
+                      const baseMod = clampedStart % slotCount;
+                      const anchorMod = ((domAnchorMod % slotCount) + slotCount) % slotCount;
+                      // 滚动期间按 anchorMod 保持恒定 DOM 顺序（0 appendChild/insertBefore）；停滚空闲或按 Tab 后对齐视觉顺序
+                      for (let pos = 0; pos < slotCount; pos += 1) {
+                        const slot = (anchorMod + pos) % slotCount;
+                        const offset = (slot - baseMod + slotCount) % slotCount;
+                        const idx = clampedStart + offset;
+                        if (idx >= waitingMatches.length) continue;
+                        nodes.push(
+                          <VirtualQueueRow
+                            key={`qslot-${slot}`}
+                            index={idx}
+                            topPx={idx * QUEUE_ITEM_SIZE}
+                            data={rowData}
+                          />,
+                        );
+                      }
+                      return nodes;
+                    })()}
+                  </div>
+                </div>
               ) : (
                 <div
                   ref={scrollRootRef}

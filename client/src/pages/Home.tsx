@@ -132,7 +132,7 @@ const COVER_GLOW_RGB = [
   '132, 204, 22',
 ];
 
-const HOME_ROOM_PAGE_SIZE = 60;
+const HOME_ROOM_PAGE_SIZE = 24;
 
 function colorIndexForId(id: string) {
   let hash = 0;
@@ -195,7 +195,7 @@ const RoomCard = memo(function RoomCard({
     setCoverFailed(false);
   }, [coverUrl]);
 
-  const cardClassName = `group relative w-full text-left rounded-[24px] border overflow-hidden [contain:layout_style]
+  const cardClassName = `group relative w-full text-left rounded-[24px] border overflow-hidden [contain:layout_style_paint]
     ${hardLocked
       ? 'border-white/5 bg-black/40 opacity-60 cursor-not-allowed'
       : 'border-white/10 bg-gradient-to-br from-white/[0.09] to-white/[0.02] shadow-[0_12px_28px_rgba(0,0,0,0.42)] hover:border-white/25 hover:from-white/[0.14] hover:to-white/[0.04]'
@@ -1078,17 +1078,11 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
               <span className="relative inline-block sm:ml-4 align-baseline home-hero-gradient-enter">
                 <span
                   aria-hidden
-                  className="home-gradient-glow pointer-events-none absolute inset-0 select-none blur-xl"
-                >
-                  <GradientText
-                    className="text-4xl sm:text-5xl lg:text-[68px] font-black tracking-tight leading-[1.1]"
-                    colors={['#ff4d55', '#fb7185', '#e17ce8', '#fb7185', '#ff4d55']}
-                    animationSpeed={8}
-                    direction="diagonal"
-                  >
-                    {siteSeo.heroSubline}
-                  </GradientText>
-                </span>
+                  className="pointer-events-none absolute -inset-x-4 -inset-y-2 select-none opacity-45"
+                  style={{
+                    background: 'radial-gradient(60% 60% at 50% 55%, rgba(255, 77, 85, 0.34), rgba(225, 124, 232, 0.16) 55%, transparent 78%)',
+                  }}
+                />
                 <GradientText
                   className="relative text-4xl sm:text-5xl lg:text-[68px] font-black tracking-tight leading-[1.1]"
                   colors={['#ff4d55', '#fb7185', '#e17ce8', '#fb7185', '#ff4d55']}

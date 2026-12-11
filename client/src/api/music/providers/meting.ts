@@ -9,6 +9,7 @@ import { parseFiniteLoudnessNumber } from '../../../lib/trackLoudness';
 const API_BASE = '/api/meting';
 
 function parseMetingMediaQuery(url: string): { server: MusicSource; id: string; type: 'url' | 'lrc' | 'pic' } | null {
+  if (!url || !url.includes('type=')) return null;
   try {
     const parsed = new URL(url, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
     const type = parsed.searchParams.get('type');

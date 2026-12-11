@@ -1,5 +1,10 @@
-import { memo, useRef, useCallback, useState, useEffect } from 'react';
+import { forwardRef, memo, useRef, useCallback, useState, useEffect, useImperativeHandle } from 'react';
 import { formatDuration } from '../api/music';
+
+export interface ProgressBarHandle {
+  /** 零 React 重渲染直接更新进度条填充与滑块（拖拽释放期内自动让位于用户拖拽位置） */
+  setLiveProgress: (pct: number) => void;
+}
 
 interface Props {
   progress: number;
@@ -14,7 +19,7 @@ interface Props {
   variant?: 'default' | 'mineradio';
 }
 
-function ProgressBar({
+const ProgressBar = forwardRef<ProgressBarHandle, Props>(function ProgressBar({
   progress,
   duration,
   onSeek,
@@ -25,16 +30,64 @@ function ProgressBar({
   thumbClassName = 'w-3 h-3',
   showThumb = false,
   variant = 'default',
-}: Props) {
+}: Props, ref) {
   const barRef = useRef<HTMLDivElement>(null);
+  const fillRef = useRef<HTMLDivElement>(null);
+  const thumbWrapRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const previewTextRef = useRef<HTMLSpanElement>(null);
   const hoverPctRef = useRef<number | null>(null);
+  const liveProgressRef = useRef(progress);
+  const durationRef = useRef(duration);
+  const lastAriaNowRef = useRef(-1);
+  durationRef.current = duration;
   const dragging = useRef(false);
+  const dragProgressRef = useRef<number | null>(null);
   const releaseTimer = useRef<number | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [dragProgress, setDragProgress] = useState<number | null>(null);
   const [hoverVisible, setHoverVisible] = useState(false);
+  dragProgressRef.current = dragProgress;
+
+  const applyVisualProgressDom = useCallback((pct: number) => {
+    const clamped = Math.max(0, Math.min(100, pct));
+    const scale = clamped / 100;
+    if (fillRef.current) {
+      fillRef.current.style.transform = `scaleX(${scale.toFixed(4)})`;
+    }
+    if (thumbWrapRef.current) {
+      thumbWrapRef.current.style.transform = `translate3d(${clamped.toFixed(3)}%, 0, 0)`;
+    }
+    if (variant === 'mineradio' && barRef.current) {
+      const safeDur = Math.max(0, Math.round(durationRef.current));
+      const nextSec = Math.round((clamped / 100) * safeDur);
+      if (nextSec !== lastAriaNowRef.current) {
+        lastAriaNowRef.current = nextSec;
+        barRef.current.setAttribute('aria-valuenow', String(nextSec));
+      }
+    }
+  }, [variant]);
+
+  useImperativeHandle(ref, () => ({
+    setLiveProgress(pct: number) {
+      const clamped = Math.max(0, Math.min(100, pct));
+      liveProgressRef.current = clamped;
+      if (dragging.current) return;
+      if (dragProgressRef.current !== null) {
+        if (Math.abs(clamped - dragProgressRef.current) <= 0.75) {
+          if (releaseTimer.current != null) {
+            window.clearTimeout(releaseTimer.current);
+            releaseTimer.current = null;
+          }
+          dragProgressRef.current = null;
+          setDragProgress(null);
+          applyVisualProgressDom(clamped);
+        }
+        return;
+      }
+      applyVisualProgressDom(clamped);
+    },
+  }), [applyVisualProgressDom]);
 
   const calcRatio = useCallback((clientX: number) => {
     const bar = barRef.current;
@@ -141,7 +194,8 @@ function ProgressBar({
 
   useEffect(() => () => clearReleaseTimer(), [clearReleaseTimer]);
 
-  const displayProgress = Math.max(0, Math.min(100, dragProgress ?? progress));
+  const effectiveProgress = dragProgress ?? (progress > 0 ? progress : liveProgressRef.current);
+  const displayProgress = Math.max(0, Math.min(100, effectiveProgress));
   const draggingActive = dragProgress !== null;
   const scale = displayProgress / 100;
   const showPreview = !disabled && showThumb && duration > 0 && (isDragging || hoverVisible);
@@ -162,8 +216,21 @@ function ProgressBar({
         aria-valuemax={safeDuration}
         aria-valuenow={currentSeconds}
       >
-        <div className="mineradio-progress-fill" style={{ width: `${displayProgress}%` }} />
-        <div className="mineradio-progress-thumb" style={{ left: `${displayProgress}%` }} aria-hidden />
+        <div className="h-full w-full overflow-hidden rounded-full">
+          <div
+            ref={fillRef}
+            className="mineradio-progress-fill"
+            style={{ width: '100%', transformOrigin: 'left center', transition: 'none', transform: `scaleX(${scale.toFixed(4)})` }}
+          />
+        </div>
+        <div
+          ref={thumbWrapRef}
+          className="pointer-events-none absolute inset-0"
+          style={{ transform: `translate3d(${displayProgress.toFixed(3)}%, 0, 0)` }}
+          aria-hidden
+        >
+          <div className="mineradio-progress-thumb" style={{ left: 0 }} />
+        </div>
       </div>
     );
   }
@@ -186,16 +253,18 @@ function ProgressBar({
           <span ref={previewTextRef}>{formatDuration((initialPreviewPct / 100) * duration)}</span>
         </div>
       )}
-      <div className="h-full w-full overflow-hidden rounded-full">
+      <div className="h-full w-full overflow-hidden rounded-full [contain:strict]">
         <div
-          className={`h-full w-full origin-left rounded-full relative ${fillClassName}`}
-          style={{ transform: `scaleX(${scale})` }}
+          ref={fillRef}
+          className={`h-full w-full origin-left rounded-full relative will-change-transform ${fillClassName}`}
+          style={{ transform: `scaleX(${scale.toFixed(4)})` }}
         />
       </div>
       {showThumb && (
         <div
-          className="pointer-events-none absolute inset-0"
-          style={{ transform: `translate3d(${displayProgress}%, 0, 0)` }}
+          ref={thumbWrapRef}
+          className="pointer-events-none absolute inset-0 will-change-transform"
+          style={{ transform: `translate3d(${displayProgress.toFixed(3)}%, 0, 0)` }}
         >
           <div
             className={`absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow transition-transform duration-150 ${thumbClassName} ${
@@ -206,6 +275,6 @@ function ProgressBar({
       )}
     </div>
   );
-}
+});
 
 export default memo(ProgressBar);

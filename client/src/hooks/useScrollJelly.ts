@@ -1,5 +1,6 @@
 import { useEffect, type RefObject } from 'react';
 import { createBottomScrollJellyObserver } from '../lib/scrollJelly';
+import { isPerfLiteActive } from '../lib/perfGuard';
 import { usePureModeStore } from '../stores/pureModeStore';
 
 interface UseScrollJellyOptions {
@@ -23,7 +24,7 @@ export function useScrollJelly(
     if (!el || !enabled || pureMode) return;
     const observer = createBottomScrollJellyObserver(el, {
       itemSelector,
-      disabled: () => usePureModeStore.getState().enabled,
+      disabled: () => usePureModeStore.getState().enabled || isPerfLiteActive(),
     });
     return () => {
       observer.destroy();

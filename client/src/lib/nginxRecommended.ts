@@ -108,6 +108,7 @@ location ^~ /cgi-bin/ {
 }
 
 location = /robots.txt {
+    proxy_cache off;
     proxy_pass http://127.0.0.1:4000;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
@@ -121,6 +122,7 @@ location = /robots.txt {
 }
 
 location = /sitemap.xml {
+    proxy_cache off;
     proxy_pass http://127.0.0.1:4000;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
@@ -133,8 +135,51 @@ location = /sitemap.xml {
     proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
 }
 
-# 首页 HTML 走 Node，保证百度验证 meta 出现在源码里（格式与平台一致）
+location = /llms.txt {
+    proxy_cache off;
+    proxy_pass http://127.0.0.1:4000;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header EO-Connecting-IP $http_eo_connecting_ip;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header iqp $http_iqp;
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+}
+
+location = /llms-full.txt {
+    proxy_cache off;
+    proxy_pass http://127.0.0.1:4000;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header EO-Connecting-IP $http_eo_connecting_ip;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header iqp $http_iqp;
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+}
+
+location ~ ^/(?:together|compare|guide|download|changelog)/?$ {
+    proxy_cache off;
+    proxy_pass http://127.0.0.1:4000;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header EO-Connecting-IP $http_eo_connecting_ip;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header iqp $http_iqp;
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+}
+
+# 首页 HTML 走 Node，保证多引擎站长验证与 SSR 元数据写入源码
 location = / {
+    proxy_cache off;
     proxy_pass http://127.0.0.1:4000;
     proxy_http_version 1.1;
     proxy_set_header Connection "";

@@ -7,6 +7,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   applySeoToHtml,
+  buildLlmsFullTxt,
   buildLlmsTxt,
   buildPublicSiteSeo,
   buildRobotsTxt,
@@ -34,7 +35,7 @@ function seoDevMiddleware() {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const pathname = req.url?.split('?')[0];
-        if (pathname !== '/sitemap.xml' && pathname !== '/robots.txt' && pathname !== '/llms.txt') {
+        if (pathname !== '/sitemap.xml' && pathname !== '/robots.txt' && pathname !== '/llms.txt' && pathname !== '/llms-full.txt') {
           next();
           return;
         }
@@ -43,8 +44,14 @@ function seoDevMiddleware() {
         const body = pathname === '/robots.txt'
           ? buildRobotsTxt(origin)
           : pathname === '/llms.txt'
-            ? buildLlmsTxt(origin, buildPublicSiteSeo({}), { appVersion: appVersionMeta.version })
-            : buildSitemapXml(origin, { lastmod: appVersionMeta.builtAt.slice(0, 10) });
+            ? buildLlmsTxt(origin, buildPublicSiteSeo({}), { appVersion: appVersionMeta.version, builtAt: appVersionMeta.builtAt })
+            : pathname === '/llms-full.txt'
+              ? buildLlmsFullTxt(origin, buildPublicSiteSeo({}), {
+                  appVersion: appVersionMeta.version,
+                  builtAt: appVersionMeta.builtAt,
+                  releaseNotes: appVersionMeta.notes,
+                })
+              : buildSitemapXml(origin, { lastmod: appVersionMeta.builtAt.slice(0, 10) });
         res.setHeader('Content-Type', pathname === '/sitemap.xml' ? 'application/xml; charset=utf-8' : 'text/plain; charset=utf-8');
         res.end(body);
       });
@@ -109,10 +116,22 @@ function seoBuildPlugin(): Plugin {
       );
       fs.writeFileSync(
         path.join(outDir, 'llms.txt'),
-        buildLlmsTxt(BUILD_SITE_ORIGIN, buildPublicSiteSeo({}), { appVersion: appVersionMeta.version }),
+        buildLlmsTxt(BUILD_SITE_ORIGIN, buildPublicSiteSeo({}), {
+          appVersion: appVersionMeta.version,
+          builtAt: appVersionMeta.builtAt,
+        }),
         'utf8',
       );
-      console.log(`[seo] wrote robots.txt, sitemap.xml & llms.txt → ${BUILD_SITE_ORIGIN}`);
+      fs.writeFileSync(
+        path.join(outDir, 'llms-full.txt'),
+        buildLlmsFullTxt(BUILD_SITE_ORIGIN, buildPublicSiteSeo({}), {
+          appVersion: appVersionMeta.version,
+          builtAt: appVersionMeta.builtAt,
+          releaseNotes: appVersionMeta.notes,
+        }),
+        'utf8',
+      );
+      console.log(`[seo] wrote robots.txt, sitemap.xml, llms.txt & llms-full.txt → ${BUILD_SITE_ORIGIN}`);
     },
   };
 }

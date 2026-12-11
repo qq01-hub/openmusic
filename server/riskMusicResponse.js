@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 const SOURCES = new Set(['netease', 'tencent', 'qq', 'kugou', 'kuwo', 'migu', 'bilibili', 'qishui']);
-const OPERATIONS = new Set(['url', 'lrc', 'song', 'search', 'playlist', 'search_playlist', 'fm', 'source', 'media']);
+const OPERATIONS = new Set(['url', 'lrc', 'song', 'search', 'playlist', 'search_playlist', 'album', 'search_album', 'fm', 'source', 'media']);
 const OUTCOMES = new Set(['ok', 'empty', 'failed', 'substituted', 'aborted']);
 const sourceName = value => SOURCES.has(value) ? value : '';
 const songId = value => (typeof value === 'string' || Number.isSafeInteger(value)) && /^[A-Za-z0-9_-]{1,128}$/u.test(String(value)) ? String(value) : '';
@@ -27,6 +27,8 @@ export function musicRequestContext(path, query = {}) {
   if (path === '/api/music/song-link') operation = 'song';
   if (path === '/api/music/netease/playlists/search') { operation = 'search_playlist'; source = 'netease'; }
   if (path === '/api/music/playlist/import') operation = 'playlist';
+  if (path === '/api/music/albums/search') { operation = 'search_album'; source = sourceName(query.channel === 'qq' ? 'tencent' : query.channel); }
+  if (path === '/api/music/album/import') operation = 'album';
   if (path === '/api/qishui-source') { operation = 'source'; source = 'qishui'; }
   if (path === '/api/media-proxy') operation = 'media';
   if (!OPERATIONS.has(operation)) return null;
@@ -48,16 +50,20 @@ export function summarizeMusicResponse(context, body, { status = 0, durationMs =
   // 仅展开已知容器两层，不递归遍历歌词、URL、任意响应字段或整个歌单
   for (let depth = 0; depth < 2 && object(payload); depth++) {
     const nested = payload.songs ?? payload.tracks ?? payload.data
-      ?? (context.operation === 'search_playlist' ? payload.playlists : context.operation === 'search' ? payload.suggestions : undefined);
+      ?? (context.operation === 'search_playlist'
+        ? payload.playlists
+        : context.operation === 'search_album'
+          ? payload.albums
+          : context.operation === 'search' ? payload.suggestions : undefined);
     if (!Array.isArray(nested) && !object(nested)) break;
     payload = nested;
   }
   let songs = [];
   let resultCount;
-  if (['search', 'playlist', 'search_playlist', 'song', 'fm', 'url', 'lrc', 'source'].includes(context.operation)) {
+  if (['search', 'playlist', 'search_playlist', 'album', 'search_album', 'song', 'fm', 'url', 'lrc', 'source'].includes(context.operation)) {
     const list = Array.isArray(payload) ? payload : object(payload) ? [payload] : [];
-    if (['search', 'playlist', 'search_playlist', 'song', 'fm'].includes(context.operation)) resultCount = list.length;
-    if (context.operation !== 'search_playlist') songs = list.slice(0, 3).map(value => songSummary(value, context.source)).filter(Boolean);
+    if (['search', 'playlist', 'search_playlist', 'album', 'search_album', 'song', 'fm'].includes(context.operation)) resultCount = list.length;
+    if (context.operation !== 'search_playlist' && context.operation !== 'search_album') songs = list.slice(0, 3).map(value => songSummary(value, context.source)).filter(Boolean);
   }
   const empty = Array.isArray(payload) && payload.length === 0 || typeof payload === 'string' && !payload.trim()
     || object(payload) && (context.operation === 'url' && Object.hasOwn(payload, 'url') && !payload.url

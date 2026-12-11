@@ -23,6 +23,7 @@ import VisualFrameScheduler from '../visual/VisualFrameScheduler';
 interface Props {
   song: Pick<QueueItem, 'id' | 'source' | 'name' | 'artist' | 'pic' | 'duration'> | null | undefined;
   isPlaying: boolean;
+  paused?: boolean;
 }
 
 const THEME_COLORS = {
@@ -153,12 +154,12 @@ function fillAudioSamples(
   return target;
 }
 
-export default function SonicWorkshopBackground({ song, isPlaying }: Props) {
+export default function SonicWorkshopBackground({ song, isPlaying, paused: occluded = false }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const audioSamplesRef = useRef<Float32Array>(new Float32Array(512));
   const [ready, setReady] = useState(false);
   const [revision, setRevision] = useState(0);
-  const renderPolicy = useVisualRenderPolicy(isPlaying);
+  const renderPolicy = useVisualRenderPolicy(isPlaying, occluded);
   const paused = !renderPolicy.mounted || renderPolicy.frameloop === 'never';
 
   useEffect(() => subscribeRoomVisualFx(() => setRevision((value) => value + 1)), []);

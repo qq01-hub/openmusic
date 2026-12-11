@@ -89,11 +89,11 @@ const generateId = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 12);
 const PROTECTED_ROOMS_REDIS_KEY = "openmusic:admin:protected_rooms";
 /** 管理后台设置的保活房间；Redis 可用时跨重启持久化 */
 const protectedRoomIds = new Set();
-const DEFAULT_QUEUE_MAX_LENGTH = 200;
+const DEFAULT_QUEUE_MAX_LENGTH = 500;
 export const MIN_PLAYBACK_RATE = 0.1;
 export const MAX_PLAYBACK_RATE = 3;
 export const DEFAULT_PLAYBACK_RATE = 1;
-const ALLOWED_QUEUE_MAX_LENGTHS = [50, 100, 200];
+const ALLOWED_QUEUE_MAX_LENGTHS = [50, 100, 200, 300, 500];
 const ALLOWED_SONG_REQUEST_COOLDOWNS_SEC = [0, 10, 30, 60, 120];
 const DEFAULT_DISLIKE_SKIP_THRESHOLD = 5;
 const DEFAULT_DISLIKE_SKIP_MODE = "count";
@@ -2435,8 +2435,8 @@ function freezePlayback(room) {
 function getSongDurationSeconds(song) {
   const duration = Number(song?.duration || 0);
   if (Number.isFinite(duration) && duration > 0) {
-    // Meting/汽水漫游有时返回秒，房间内部统一按毫秒处理。
-    const durationMs = duration < 10_000 ? duration * 1000 : duration;
+    // 房间内部统一按毫秒处理；仅兼容遗留秒级数值（< 1000 视为秒），避免 5000ms 等短曲被误放大 1000 倍。
+    const durationMs = duration < 1_000 ? duration * 1000 : duration;
     return durationMs / 1000;
   }
   return 0;
@@ -2445,7 +2445,7 @@ function getSongDurationSeconds(song) {
 function normalizeSongDurationMs(value) {
   const duration = Number(value);
   if (!Number.isFinite(duration) || duration <= 0) return undefined;
-  return Math.round(duration < 10_000 ? duration * 1000 : duration);
+  return Math.round(duration < 1_000 ? duration * 1000 : duration);
 }
 
 export async function createRoom({ name, password, creatorId, creatorDeviceId, creatorIp, ownerAccountId } = {}) {

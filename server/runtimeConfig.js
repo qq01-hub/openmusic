@@ -8,6 +8,7 @@ import { normalizeMusicApis } from './customMusicApi.js';
 import {
   buildPublicSiteSeo,
   normalizeSeoLocaleRole,
+  normalizeSeoSameAsText,
   sanitizeBaiduPushToken,
   sanitizeBaiduVerificationCode,
   sanitizeIndexNowKey,
@@ -213,6 +214,7 @@ function envDefaults() {
     seoIndexNowKey: '',
     seoBaiduPushToken: '',
     seoOgImage: '',
+    seoSameAs: '',
     seoHeroHeadline: '',
     seoHeroSubline: '',
     seoAboutTitle: '',
@@ -547,6 +549,7 @@ function normalize(config) {
     seoIndexNowKey: sanitizeIndexNowKey(config.seoIndexNowKey),
     seoBaiduPushToken: sanitizeBaiduPushToken(config.seoBaiduPushToken),
     seoOgImage: String(config.seoOgImage || '').trim().slice(0, 500),
+    seoSameAs: normalizeSeoSameAsText(config.seoSameAs),
     seoHeroHeadline: String(config.seoHeroHeadline || '').trim().slice(0, 40),
     seoHeroSubline: String(config.seoHeroSubline || '').trim().slice(0, 80),
     seoAboutTitle: String(config.seoAboutTitle || '').trim().slice(0, 80),
@@ -885,6 +888,31 @@ function validateHttpUrl(value, label, { allowEmpty = false, allowList = false, 
   return '';
 }
 
+function validateSeoSameAs(raw) {
+  const lines = Array.isArray(raw)
+    ? raw
+    : String(raw || '').split(/[\r\n,]+/);
+  let count = 0;
+  for (const item of lines) {
+    const text = String(item || '').trim();
+    if (!text) continue;
+    count += 1;
+    if (count > 12) return '外部权威主页链接（sameAs）最多填写 12 条';
+    try {
+      const parsed = new URL(text);
+      if (parsed.protocol !== 'https:') {
+        return '外部权威主页链接（sameAs）必须是 https:// 链接';
+      }
+      if (isBlockedMediaHostname(parsed.hostname)) {
+        return '外部权威主页链接（sameAs）不允许指向内网、本机或云元数据地址';
+      }
+    } catch {
+      return '外部权威主页链接（sameAs）格式无效，请每行填写一个完整 https:// 链接';
+    }
+  }
+  return '';
+}
+
 export function getRuntimeConfigForAdmin() {
   const config = getRuntimeConfig();
   const result = { ...config, configuredSecrets: {} };
@@ -1047,6 +1075,8 @@ export function setRuntimeConfig(raw = {}) {
   if (normalized.riskChallengeEnabled && !normalized.turnstileEnabled) return { success: false, error: '异常访问验证需要先启用并配置 Cloudflare Turnstile' };
   const challengeError = validateTurnstileConfig(normalized);
   if (challengeError) return { success: false, error: challengeError };
+  const sameAsError = validateSeoSameAs(next.seoSameAs);
+  if (sameAsError) return { success: false, error: sameAsError };
   const urlChecks = [
     validateHttpUrl(normalized.metingApiUrl, 'Meting API 地址', {
       allowEmpty: true,

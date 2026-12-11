@@ -1,10 +1,11 @@
 export const SEARCH_HISTORY_LIMIT = 5;
 
-export type SearchHistoryMode = 'song' | 'playlist';
+export type SearchHistoryMode = 'song' | 'playlist' | 'album';
 
 const SEARCH_HISTORY_KEYS: Record<SearchHistoryMode, string> = {
   song: 'openmusic_search_history:song',
   playlist: 'openmusic_search_history:playlist',
+  album: 'openmusic_search_history:album',
 };
 
 export function addSearchHistory(history: string[], keyword: string): string[] {

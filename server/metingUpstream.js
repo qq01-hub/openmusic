@@ -97,6 +97,8 @@ const METING_CACHE_TTLS = {
   song: 10 * 60_000,
   playlist: 3 * 60_000,
   search_playlist: 3 * 60_000,
+  album: 10 * 60_000,
+  search_album: 3 * 60_000,
   dj_hot: 30 * 60_000,
   dj_detail: 30 * 60_000,
   dj: 5 * 60_000,
@@ -541,7 +543,7 @@ function isCacheableMetingSnapshot(snapshot, type) {
     const candidate = extractUrlCandidateFromPayload(snapshot.body);
     if (isNoUrlPayload(candidate) || isNeteaseFakeOuterUrl(candidate)) return false;
   }
-  if ((type === 'search' || type === 'search_playlist' || type === 'search_dj') && snapshot.status === 200) {
+  if ((type === 'search' || type === 'search_playlist' || type === 'search_album' || type === 'search_dj') && snapshot.status === 200) {
     try {
       const parsed = JSON.parse(snapshot.body);
       if (Array.isArray(parsed) && parsed.length === 0) return false;

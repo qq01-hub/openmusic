@@ -84,6 +84,7 @@ type RuntimeTextField = Exclude<
   | 'seoIndexNowKey'
   | 'seoBaiduPushToken'
   | 'seoOgImage'
+  | 'seoSameAs'
   | 'seoHeroHeadline'
   | 'seoHeroSubline'
   | 'seoAboutTitle'
@@ -431,6 +432,7 @@ export default function RuntimeConfigPanel({
       seoIndexNowKey: config.seoIndexNowKey || '',
       seoBaiduPushToken: config.seoBaiduPushToken || '',
       seoOgImage: config.seoOgImage || '',
+      seoSameAs: config.seoSameAs || '',
       seoHeroHeadline: config.seoHeroHeadline || '',
       seoHeroSubline: config.seoHeroSubline || '',
       seoAboutTitle: config.seoAboutTitle || '',
@@ -1937,6 +1939,29 @@ export default function RuntimeConfigPanel({
               推送百度收录
             </Button>
           </Space.Compact>
+        </Col>
+        <Col span={24}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            外部权威主页链接（Schema.org sameAs / llms.txt，每行一个 https:// 链接，最多 12 条，如知乎、B站、AlternativeTo、Gitee、少数派主页）
+          </Typography.Text>
+          <Input.TextArea
+            value={draft.seoSameAs}
+            maxLength={2000}
+            rows={3}
+            placeholder={'https://alternativeto.net/software/openmusic/\nhttps://www.zhihu.com/...\nhttps://space.bilibili.com/...'}
+            onChange={(e) => setDraft({ ...draft, seoSameAs: e.target.value })}
+          />
+        </Col>
+        <Col span={24}>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            AI 索引与爬虫端点（自动启用）：<Typography.Text code>/robots.txt</Typography.Text>{' '}
+            <Typography.Text code>/sitemap.xml</Typography.Text>{' '}
+            <Typography.Text code>/llms.txt</Typography.Text>{' '}
+            <Typography.Text code>/llms-full.txt</Typography.Text>；一键推送将自动覆盖{' '}
+            <Typography.Text code>/</Typography.Text>、<Typography.Text code>/together</Typography.Text>、
+            <Typography.Text code>/compare</Typography.Text>、<Typography.Text code>/guide</Typography.Text>、
+            <Typography.Text code>/download</Typography.Text>、<Typography.Text code>/changelog</Typography.Text>。
+          </Typography.Text>
         </Col>
         <Col span={24}>
           <Divider style={{ margin: '4px 0' }} />
