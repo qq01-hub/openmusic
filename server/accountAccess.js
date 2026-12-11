@@ -3,7 +3,7 @@ import { DeviceProofError } from './deviceProof.js';
 import { musicRequestContext, shouldRecordMusicResponse, summarizeMusicResponse } from './riskMusicResponse.js';
 
 const PUBLIC_GET = new Set([
-  '/api/health', '/api/app-version', '/api/site-seo', '/api/auth/session', '/api/auth/providers',
+  '/api/health', '/api/app-version', '/api/site-seo', '/api/changelog', '/api/auth/session', '/api/auth/providers',
   '/api/auth/linuxdo/start', '/api/auth/linuxdo/callback', '/api/auth/github/start', '/api/auth/github/callback',
   '/api/auth/wechat/qr', '/api/auth/human-challenge',
   '/api/site-announcement', '/api/donations', '/api/rooms',

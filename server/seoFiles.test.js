@@ -17,6 +17,7 @@ import {
   sanitizeVerificationCode,
 } from './seoFiles.js';
 import { getSnapshotChangelogReleases, parseGithubReleaseBody } from './changelogService.js';
+import { isAccountPublicPath } from './accountAccess.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TEMPLATE_HTML = fs.readFileSync(path.join(__dirname, '..', 'client', 'index.html'), 'utf8');
@@ -262,4 +263,6 @@ test('GitHub Release 更新日志解析与内置历史快照完整有效', () =>
   const snapshot = getSnapshotChangelogReleases();
   assert.ok(snapshot.length >= 20);
   assert.ok(snapshot.every((entry) => entry.version && entry.url && entry.items.length > 0));
+  assert.equal(isAccountPublicPath('/api/changelog', 'GET'), true);
+  assert.equal(isAccountPublicPath('/api/changelog', 'POST'), false);
 });
