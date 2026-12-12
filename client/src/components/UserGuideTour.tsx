@@ -375,7 +375,7 @@ export default function UserGuideTour({ scope, paused = false, delayMs = 700 }: 
       <div
         ref={popoverRef}
         style={tipPlacement.style}
-        className="om-glass-popover pointer-events-auto z-[321] flex max-h-[calc(100dvh-24px)] max-w-[min(352px,calc(100vw-24px))] animate-fade-in flex-col overflow-hidden rounded-2xl border"
+        className="om-glass-popover pointer-events-auto z-[321] flex max-h-[calc(100dvh-24px)] max-w-[min(352px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border"
         onClick={stopBubble}
         onMouseDown={stopBubble}
       >

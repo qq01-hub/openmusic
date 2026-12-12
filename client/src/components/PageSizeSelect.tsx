@@ -58,7 +58,7 @@ export default function PageSizeSelect<T extends number>({
       ref={menuRef}
       role="listbox"
       aria-label="每页条数"
-      className="om-glass-popover fixed z-[100] rounded-xl border py-1 animate-fade-in"
+      className="om-glass-popover fixed z-[100] rounded-xl border py-1"
       style={{
         left: menuStyle.left,
         bottom: menuStyle.bottom,

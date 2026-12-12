@@ -287,12 +287,13 @@ export default function PlayModeButton({
           role={artistEditorOpen ? 'dialog' : 'menu'}
           aria-label={artistEditorOpen ? '歌手随机设置' : '播放顺序选项'}
           tabIndex={-1}
-          className={`om-glass-popover fixed z-[230] max-h-[calc(100vh-16px)] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border p-1.5 text-white animate-fade-in ${
+          className={`om-glass-popover fixed z-[230] max-w-[calc(100vw-16px)] overflow-hidden rounded-xl border text-white ${
             artistEditorOpen ? 'w-[280px]' : 'w-[216px]'
           }`}
           style={{ left: menuPosition.left, top: menuPosition.top }}
           onContextMenu={(event) => event.preventDefault()}
         >
+          <div className="max-h-[calc(100vh-16px)] overflow-y-auto p-1.5">
           {artistEditorOpen ? (
             <form className="space-y-3 p-2.5" onSubmit={(event) => { event.preventDefault(); void submitArtist(); }}>
               <div className="flex items-center gap-2">
@@ -342,7 +343,7 @@ export default function PlayModeButton({
                   role="menuitemradio"
                   aria-checked={active}
                   disabled={!canControl || busy}
-                  className={`flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                  className={`flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] transition-colors duration-100 disabled:cursor-not-allowed disabled:opacity-45 ${
                     active
                       ? 'bg-netease-red/15 text-white'
                       : 'text-white/75 hover:bg-white/10 hover:text-white'
@@ -358,6 +359,7 @@ export default function PlayModeButton({
             })}
           </div>
           </>}
+          </div>
         </div>,
         document.body,
       )}

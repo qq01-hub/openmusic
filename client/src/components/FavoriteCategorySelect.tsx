@@ -275,9 +275,10 @@ function FavoriteCategorySelect({
       id={listboxId}
       role="listbox"
       aria-label={`为 ${songName} 选择收藏分类`}
-      className="om-glass-popover fixed z-[130] max-h-[280px] space-y-0.5 overflow-y-auto rounded-2xl border p-1.5"
+      className="om-glass-popover fixed z-[130] overflow-hidden rounded-2xl border"
       style={{ left: menuStyle.left, top: menuStyle.top, minWidth: menuStyle.minWidth }}
     >
+      <div className="max-h-[280px] space-y-0.5 overflow-y-auto p-1.5">
       {options.map((option) => (
         <button
           key={option.value || 'uncategorized'}
@@ -288,7 +289,7 @@ function FavoriteCategorySelect({
             onChange(option.value);
             setOpen(false);
           }}
-          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors ${
+          className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors duration-100 ${
             value === option.value
               ? 'bg-netease-red/18 font-medium text-rose-200'
               : 'text-white/85 hover:bg-white/[0.11] hover:text-white'
@@ -298,6 +299,7 @@ function FavoriteCategorySelect({
           <span className="truncate">{option.label}</span>
         </button>
       ))}
+      </div>
     </div>,
     document.body,
   );

@@ -141,7 +141,7 @@ export default function VolumeControl({
           <div
             role="status"
             aria-live="polite"
-            className="om-volume-hud om-glass-popover z-[60] whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium tabular-nums text-white/95 shadow-xl"
+            className="om-volume-hud om-glass-popover absolute z-[60] whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium tabular-nums text-white/95 shadow-xl"
           >
             {pct}
           </div>

@@ -527,10 +527,18 @@ export interface RoomCheckResult {
   name?: string;
 }
 
+export interface LyricWord {
+  text: string;
+  start: number;
+  end: number;
+}
+
 export interface LyricLine {
   time: number;
   text: string;
   translation?: string;
+  endTime?: number;
+  words?: LyricWord[];
 }
 
 export interface SearchResult extends Song {

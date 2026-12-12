@@ -55,7 +55,7 @@ export default function PlaylistChannelFilter({ value, onChange, ariaLabel = 'æ­
         <div
           role="listbox"
           aria-label={ariaLabel}
-          className="om-glass-popover absolute right-0 top-full z-50 mt-1 min-w-[8rem] rounded-xl border py-1 animate-fade-in"
+          className="om-glass-popover absolute right-0 top-full z-50 mt-1 min-w-[8rem] rounded-xl border py-1"
         >
           {OPTIONS.map((opt, i) => (
             <div key={opt.value}>

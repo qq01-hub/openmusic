@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { getCoverUrl, getLyrics, getTrackKey, getTranslatedLyricLines, parseLrc } from '../../api/music';
+import { getCoverUrl, getTrackKey, getTranslatedLyricLines, parseLrc } from '../../api/music';
 import { serializeLyricTranslations } from '../../lib/immersiveLyricLines';
-import { fetchWithTimeout } from '../../api/http';
+import { fetchStructuredLyrics } from '../../lib/wordLyrics';
 import { readLocalPlaybackTime } from '../../hooks/useSmoothPlaybackTime';
 import { useRoomLyricOffset } from '../../hooks/useRoomLyricOffset';
 import { useAudioStore } from '../../stores/audioStore';
@@ -18,38 +18,8 @@ import { isHostPageHidden, subscribeHostVisibility } from '../../hooks/useVisual
 export { preloadFoliaStage } from '../../lib/foliaStageLoader';
 
 type Track = Pick<QueueItem, 'queueId' | 'id' | 'source' | 'name' | 'artist' | 'pic' | 'url' | 'duration' | 'lrc'>;
-type StructuredLyricsCacheEntry = {
-  lyrics: Record<string, unknown>;
-  expiresAt: number;
-};
-const STRUCTURED_LYRICS_CACHE_MAX = 40;
-const STRUCTURED_LYRICS_CACHE_TTL_MS = 10 * 60_000;
-const structuredLyricsCache = new Map<string, StructuredLyricsCacheEntry>();
 const SILENT_SPECTRUM = new Uint8Array(512);
 const SILENT_AUDIO_BANDS = { bass: 0, lowMid: 0, mid: 0, vocal: 0, treble: 0, beat: 0, energy: 0, power: 0 };
-
-function readStructuredLyricsCache(cacheKey: string): Record<string, unknown> | null {
-  const entry = structuredLyricsCache.get(cacheKey);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) {
-    structuredLyricsCache.delete(cacheKey);
-    return null;
-  }
-  structuredLyricsCache.delete(cacheKey);
-  structuredLyricsCache.set(cacheKey, entry);
-  return entry.lyrics;
-}
-
-function writeStructuredLyricsCache(cacheKey: string, lyrics: Record<string, unknown>): void {
-  if (![lyrics.lyric, lyrics.wordLyric].some((value) => typeof value === 'string' && value.trim())) return;
-  structuredLyricsCache.delete(cacheKey);
-  structuredLyricsCache.set(cacheKey, { lyrics, expiresAt: Date.now() + STRUCTURED_LYRICS_CACHE_TTL_MS });
-  while (structuredLyricsCache.size > STRUCTURED_LYRICS_CACHE_MAX) {
-    const oldestKey = structuredLyricsCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    structuredLyricsCache.delete(oldestKey);
-  }
-}
 
 export default function FoliaBackground({ song, isPlaying, paused = false }: { song: Track | null | undefined; isPlaying: boolean; paused?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
@@ -195,29 +165,9 @@ export default function FoliaBackground({ song, isPlaying, paused = false }: { s
       if (!cancelled) send('openmusic:folia-cover', { key, cover: cover || '' });
     }).catch(() => {});
     if (track) void (async () => {
-      const lyricsCacheKey = `${track.source || 'netease'}:${track.id}`;
-      const cachedLyrics = readStructuredLyricsCache(lyricsCacheKey);
-      if (cachedLyrics) {
-        if (!cancelled) send('openmusic:folia-lyrics', { key, lyrics: cachedLyrics });
-        return;
-      }
-      let lyrics: Record<string, unknown> = {};
-      try {
-        const query = new URLSearchParams({ server: track.source || 'netease', type: 'lrc', id: track.id, format: 'json' });
-        const response = await fetchWithTimeout(`/api/meting?${query}`, { signal: controller.signal }, 30000);
-        if (!response.ok) throw new Error('lyrics unavailable');
-        const payload: unknown = await response.json();
-        if (payload && typeof payload === 'object' && !Array.isArray(payload)) lyrics = payload as Record<string, unknown>;
-      } catch {
-        if (cancelled) return;
-      }
-      if (cancelled) return;
-      if (![lyrics.lyric, lyrics.wordLyric].some(value => typeof value === 'string' && value.trim())) {
-        lyrics = { ...lyrics, lyric: await getLyrics(track).catch(() => '') };
-      }
-      writeStructuredLyricsCache(lyricsCacheKey, lyrics);
-      if (!cancelled) send('openmusic:folia-lyrics', { key, lyrics });
-      if (cancelled) return;
+      const lyrics = await fetchStructuredLyrics(track, controller.signal).catch(() => null);
+      if (cancelled || !lyrics) return;
+      send('openmusic:folia-lyrics', { key, lyrics });
       const original = parseLrc(typeof lyrics.lyric === 'string' ? lyrics.lyric : '');
       const existing = parseLrc(typeof lyrics.translation === 'string' ? lyrics.translation : '');
       const lines = original.map(line => ({
@@ -227,7 +177,6 @@ export default function FoliaBackground({ song, isPlaying, paused = false }: { s
       const translated = await getTranslatedLyricLines(track, lines);
       if (!cancelled && translated !== lines) {
         const mergedLyrics = { ...lyrics, translation: serializeLyricTranslations(translated) };
-        writeStructuredLyricsCache(lyricsCacheKey, mergedLyrics);
         send('openmusic:folia-lyrics', { key, lyrics: mergedLyrics });
       }
     })();

@@ -6,6 +6,7 @@ import { useTrackDuration } from '../../hooks/useTrackDuration';
 import { useTrackLyrics } from '../../hooks/useTrackLyrics';
 import { useRoomStore } from '../../stores/roomStore';
 import Tooltip from '../Tooltip';
+import KaraokeLyricText from './KaraokeLyricText';
 
 interface Props {
   song: QueueItem;
@@ -15,6 +16,9 @@ type LyricRowRole = 'past' | 'current' | 'next';
 
 interface LyricRowProps {
   text: string;
+  line?: LyricLine;
+  nextLineTime?: number;
+  trackDuration?: number;
   role: LyricRowRole;
   animateVertical: boolean;
   lineDurationSec: number;
@@ -24,6 +28,9 @@ interface LyricRowProps {
 
 function MiniLyricRow({
   text,
+  line,
+  nextLineTime,
+  trackDuration,
   role,
   animateVertical,
   lineDurationSec,
@@ -126,7 +133,17 @@ function MiniLyricRow({
           style={{ transformOrigin: overflowPx > 0 ? 'left center' : 'center center' }}
         >
           <span ref={textRef} className={innerScrollClass} style={innerStyle}>
-            {text || '\u00A0'}
+            {role === 'current' && line ? (
+              <KaraokeLyricText
+                line={line}
+                nextLineTime={nextLineTime}
+                trackDuration={trackDuration}
+                isPlaying={isPlaying}
+                variant="mini"
+              />
+            ) : (
+              text || '\u00A0'
+            )}
           </span>
         </span>
       </div>
@@ -216,6 +233,8 @@ function MiniPlayerLyricTickerContent({
     key: string;
     sortOrder: number;
     text: string;
+    line?: LyricLine;
+    nextLineTime?: number;
     role: LyricRowRole;
     animateVertical: boolean;
     lineDurationSec: number;
@@ -238,6 +257,8 @@ function MiniPlayerLyricTickerContent({
         key: `line-${currentIdx}`,
         sortOrder: currentIdx,
         text: displayLines[currentIdx].text,
+        line: displayLines[currentIdx],
+        nextLineTime: displayLines[currentIdx + 1]?.time,
         role: 'current',
         animateVertical: animated,
         lineDurationSec: resolveLineDuration(currentIdx),
@@ -286,6 +307,9 @@ function MiniPlayerLyricTickerContent({
             <MiniLyricRow
               key={row.key}
               text={row.text}
+              line={row.line}
+              nextLineTime={row.nextLineTime}
+              trackDuration={duration}
               role={row.role}
               animateVertical={row.animateVertical}
               lineDurationSec={row.lineDurationSec}

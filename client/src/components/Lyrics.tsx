@@ -4,6 +4,7 @@ import { filterDisplayLyrics, formatDuration, LYRIC_SYNC_LEAD_SEC } from '../api
 import { findActiveLyricIndex } from '../lib/lyricActiveIndex';
 import { roomVisualFxLive, subscribeRoomVisualFx } from '../lib/roomVisualFxLive';
 import { markListScrollActive } from '../lib/coverBorderTrim';
+import KaraokeLyricText from './playback/KaraokeLyricText';
 import type { LyricLine } from '../types';
 
 interface Props {
@@ -11,6 +12,8 @@ interface Props {
   currentTime?: number;
   /** 由外部直接传入已二分算好的行号时跳过重复计算与 22Hz 重渲染 */
   activeIndexOverride?: number;
+  trackDuration?: number;
+  isPlaying?: boolean;
   /** 侧边布局：左对齐，当前句居中 */
   onSeek?: (time: number) => void;
   variant?: 'center' | 'side';
@@ -39,21 +42,34 @@ function prefersReducedMotion(): boolean {
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-function Lyrics({ lines, currentTime = 0, activeIndexOverride, ...props }: Props) {
+function Lyrics({ lines, currentTime, activeIndexOverride, ...props }: Props) {
   const displayLines = useMemo(() => filterDisplayLyrics(lines), [lines]);
   const activeIndex = activeIndexOverride !== undefined
     ? activeIndexOverride
-    : findActiveLyricIndex(displayLines, currentTime + LYRIC_SYNC_LEAD_SEC);
-  return <MemoLyricsContent {...props} displayLines={displayLines} activeIndex={activeIndex} />;
+    : findActiveLyricIndex(displayLines, (currentTime ?? 0) + LYRIC_SYNC_LEAD_SEC);
+  const controlledTime = activeIndexOverride === undefined ? currentTime : undefined;
+  return (
+    <MemoLyricsContent
+      {...props}
+      displayLines={displayLines}
+      activeIndex={activeIndex}
+      controlledTime={controlledTime}
+    />
+  );
 }
 
 type ContentProps = Omit<Props, 'lines' | 'currentTime' | 'activeIndexOverride'> & {
   displayLines: LyricLine[];
   activeIndex: number;
+  controlledTime?: number;
 };
 
 interface LyricRowProps {
   line: LyricLine;
+  nextLineTime?: number;
+  trackDuration?: number;
+  controlledTime?: number;
+  isPlaying?: boolean;
   isActive: boolean;
   isPast: boolean;
   distance: number;
@@ -68,6 +84,10 @@ interface LyricRowProps {
 
 const LyricRow = memo(function LyricRow({
   line,
+  nextLineTime,
+  trackDuration,
+  controlledTime,
+  isPlaying,
   isActive,
   isPast,
   distance,
@@ -118,7 +138,6 @@ const LyricRow = memo(function LyricRow({
           ? 'cursor-pointer px-3.5 py-2 -mx-3.5 hover:bg-white/[0.06] active:bg-white/[0.09]'
           : 'px-2 py-1.5 -mx-2'
       } ${isActive ? 'scale-[1.045] font-semibold text-white' : 'scale-100 font-medium text-white'}`}
-      style={isActive ? { textShadow: '0 2px 26px rgba(255, 255, 255, 0.24)' } : undefined}
     >
       {/* 桌面侧栏当前句微光定位竖条：零重排纯透明切换 */}
       {isSide && (
@@ -131,7 +150,20 @@ const LyricRow = memo(function LyricRow({
       )}
       <div className={canSeek && isSide ? 'flex items-center gap-3' : undefined}>
         <div className={canSeek && isSide ? 'min-w-0 flex-1' : undefined}>
-          <p className={baseTextCls}>{line.text}</p>
+          <p className={baseTextCls}>
+            {isActive ? (
+              <KaraokeLyricText
+                line={line}
+                nextLineTime={nextLineTime}
+                trackDuration={trackDuration}
+                currentTime={controlledTime}
+                isPlaying={isPlaying}
+                variant="player"
+              />
+            ) : (
+              line.text
+            )}
+          </p>
           {showTranslation && line.translation && (
             <p
               className={`mt-1 leading-relaxed ${translationSizeCls} ${
@@ -159,6 +191,9 @@ const LyricRow = memo(function LyricRow({
 function LyricsContent({
   displayLines,
   activeIndex,
+  controlledTime,
+  trackDuration,
+  isPlaying,
   onSeek,
   variant = 'center',
   size = 'default',
@@ -388,6 +423,10 @@ function LyricsContent({
                 <LyricRow
                   key={`${line.time}-${realIndex}`}
                   line={line}
+                  nextLineTime={isActive ? displayLines[realIndex + 1]?.time : undefined}
+                  trackDuration={isActive ? trackDuration : undefined}
+                  controlledTime={isActive ? controlledTime : undefined}
+                  isPlaying={isActive ? isPlaying : undefined}
                   isActive={isActive}
                   isPast={isPast}
                   distance={distance}

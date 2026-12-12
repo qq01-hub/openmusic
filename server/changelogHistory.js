@@ -4,6 +4,16 @@
  */
 export const CHANGELOG_HISTORY = [
   {
+    version: 'v3.7.64',
+    date: '2026-12-12',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.64',
+    items: [
+      '底栏歌词栏、全屏歌词页与电视大屏歌词新增逐字亮度扫光效果：优先解析网易云、QQ 音乐、酷狗、汽水与 AMLL 五类真实逐字歌词，无逐字时间轴时自动按自然词块估时平滑点亮，支持房间歌词偏移同步与零 React 重渲染刷新',
+      '普通歌词页与沉浸 Folia 歌词复用统一结构化歌词请求与缓存，减少切歌重复拉取',
+      '修复播放顺序、收藏分类等毛玻璃悬浮菜单慢速划过选项时背景闪动或闪变白的问题，将非自滚动弹层磨砂剥离到独立 GPU 合成层并拆分滚动容器',
+    ],
+  },
+  {
     version: 'v3.7.63',
     date: '2026-12-12',
     url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.63',
