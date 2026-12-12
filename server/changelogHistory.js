@@ -4,6 +4,14 @@
  */
 export const CHANGELOG_HISTORY = [
   {
+    version: 'v3.7.65',
+    date: '2026-12-12',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.65',
+    items: [
+      '重构逐字歌词扫光为三态同管线 5 阶余弦 S 曲线柔光渐变并加入帧间时钟平滑插值，彻底消除左侧已唱字光晕溢亮相邻未唱字及扫满后二次变亮跳变',
+    ],
+  },
+  {
     version: 'v3.7.64',
     date: '2026-12-12',
     url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.64',
