@@ -431,59 +431,62 @@ export default memo(function PlayerPage({ onClose }: Props) {
         </div>
       </div>
 
-      <footer className="relative z-10 mx-auto w-full max-w-3xl flex-shrink-0 px-3 pt-1.5 pb-[max(0.85rem,env(safe-area-inset-bottom,0px))] sm:px-6 sm:pt-2 sm:pb-[max(1.35rem,env(safe-area-inset-bottom,0px))] 2xl:max-w-4xl 2xl:px-10 2xl:pt-4 2xl:pb-[max(2.25rem,env(safe-area-inset-bottom,0px))]">
-        <div className="om-player-footer-glass rounded-[26px] border border-white/[0.11] bg-black/[0.28] px-4 py-3 shadow-[0_18px_48px_rgba(0,0,0,0.34),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-md sm:rounded-[30px] sm:px-7 sm:py-4">
-        <div className="mb-1.5 flex justify-between text-xs tabular-nums text-white/55 sm:mb-2 sm:text-sm 2xl:text-lg">
-          <PlaybackTimeLabel song={current} mode="elapsed" />
-          <PlaybackTimeLabel song={current} mode="duration" />
+      <footer className="relative z-10 mx-auto w-full max-w-[540px] flex-shrink-0 px-3 pt-1 pb-[max(0.65rem,env(safe-area-inset-bottom,0px))] sm:px-4 sm:pb-[max(1rem,env(safe-area-inset-bottom,0px))] 2xl:max-w-[600px] 2xl:pb-[max(1.4rem,env(safe-area-inset-bottom,0px))]">
+        <div className="om-player-footer-glass rounded-[20px] border border-white/[0.11] bg-black/[0.26] px-3.5 py-2 shadow-[0_14px_38px_rgba(0,0,0,0.32),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-md sm:rounded-[22px] sm:px-5 sm:py-2.5">
+        <div className="mb-2 flex items-center gap-2.5 sm:mb-2.5 sm:gap-3">
+          <span className="w-9 flex-shrink-0 text-right text-[11px] tabular-nums text-white/55 sm:w-10 sm:text-xs">
+            <PlaybackTimeLabel song={current} mode="elapsed" />
+          </span>
+          <div className="min-w-0 flex-1 py-1">
+            <PlaybackProgressBar
+              song={current}
+              onSeek={handleSeek}
+              disabled={!canSeek}
+              className="h-1 2xl:h-1.5"
+              trackClassName="bg-white/20"
+              fillClassName="bg-white"
+              thumbClassName="h-2.5 w-2.5 2xl:h-3 2xl:w-3"
+              showThumb
+            />
+          </div>
+          <span className="w-9 flex-shrink-0 text-left text-[11px] tabular-nums text-white/55 sm:w-10 sm:text-xs">
+            <PlaybackTimeLabel song={current} mode="duration" />
+          </span>
         </div>
 
-        <div className="-my-1 mb-2.5 py-1 sm:-my-2 sm:mb-4 sm:py-2 2xl:mb-7">
-          <PlaybackProgressBar
-            song={current}
-            onSeek={handleSeek}
-            disabled={!canSeek}
-            className="h-1.5 2xl:h-2"
-            trackClassName="bg-white/20"
-            fillClassName="bg-white"
-            thumbClassName="h-3 w-3 2xl:h-4 2xl:w-4"
-            showThumb
-          />
-        </div>
-
-        <div className="relative flex items-center justify-center gap-3 sm:gap-9 2xl:gap-14">
+        <div className="relative flex items-center justify-center gap-3 sm:gap-6 2xl:gap-8">
           <VolumeControl
             compact
-            iconClassName="w-4 h-4 sm:w-5 sm:h-5 2xl:w-6 2xl:h-6"
-            sliderClassName="h-20 sm:h-24 2xl:h-32"
-            buttonClassName="w-10 h-10 sm:w-11 sm:h-11 2xl:w-16 2xl:h-16 text-white/75 hover:text-white"
+            iconClassName="w-4 h-4 sm:w-[18px] sm:h-[18px] 2xl:w-5 2xl:h-5"
+            sliderClassName="h-20 sm:h-24 2xl:h-28"
+            buttonClassName="w-9 h-9 sm:w-9 sm:h-9 2xl:w-11 2xl:h-11 text-white/75 hover:text-white"
           />
 
           <FavoriteButton
             song={current}
-            className="h-10 w-10 text-white/75 hover:text-rose-300 sm:h-11 sm:w-11 2xl:h-16 2xl:w-16"
-            iconClassName="w-5 h-5 sm:w-6 sm:h-6 2xl:w-7 2xl:h-7"
+            className="h-9 w-9 text-white/75 hover:text-rose-300 sm:h-9 sm:w-9 2xl:h-11 2xl:w-11"
+            iconClassName="w-4 h-4 sm:w-[18px] sm:h-[18px] 2xl:w-5 2xl:h-5"
           />
 
           <Tooltip content={canPause ? '暂停/播放' : (isPlaying ? '房主正在播放' : '房主已暂停')}>
             <button
               onClick={canPause ? handlePlayPause : undefined}
               disabled={trackLoading || !canPause}
-              className={`om-liquid-play-btn flex h-14 w-14 items-center justify-center rounded-full disabled:opacity-80 sm:h-16 sm:w-16 2xl:h-20 2xl:w-20 ${
+              className={`om-liquid-play-btn flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-80 2xl:h-12 2xl:w-12 ${
                 canPause
-                  ? 'bg-white text-black shadow-[0_6px_26px_rgba(255,255,255,0.24)]'
+                  ? 'bg-white text-black shadow-[0_6px_22px_rgba(255,255,255,0.22)]'
                   : 'cursor-not-allowed bg-white/10 text-white/70'
               }`}
               aria-label="播放控制"
             >
               {trackLoading ? (
-                <Loader2 className="h-6 w-6 animate-spin sm:h-7 sm:w-7 2xl:h-9 2xl:w-9" />
+                <Loader2 className="h-5 w-5 animate-spin" />
               ) : (
                 <span key={playIconSeq} className={playIconSeq > 0 ? 'om-play-icon-pop' : 'inline-flex items-center justify-center'}>
                   {isPlaying ? (
-                    <Pause className="h-6 w-6 fill-current stroke-none sm:h-7 sm:w-7 2xl:h-9 2xl:w-9" />
+                    <Pause className="h-5 w-5 fill-current stroke-none" />
                   ) : (
-                    <Play className="ml-0.5 h-6 w-6 fill-current sm:h-7 sm:w-7 2xl:ml-1 2xl:h-9 2xl:w-9" strokeWidth={1.5} />
+                    <Play className="ml-0.5 h-5 w-5 fill-current" strokeWidth={1.5} />
                   )}
                 </span>
               )}
@@ -495,14 +498,14 @@ export default memo(function PlayerPage({ onClose }: Props) {
               <button
                 onClick={handleSkip}
                 disabled={trackLoading}
-                className="om-press flex h-10 w-10 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50 sm:h-11 sm:w-11 2xl:h-16 2xl:w-16"
+                className="om-press flex h-9 w-9 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50 2xl:h-11 2xl:w-11"
                 aria-label="切歌"
               >
                 {trackLoading ? (
-                  <Loader2 className="h-5 w-5 animate-spin sm:h-6 sm:w-6 2xl:h-7 2xl:w-7" />
+                  <Loader2 className="h-4 w-4 animate-spin sm:h-[18px] sm:w-[18px] 2xl:h-5 2xl:w-5" />
                 ) : (
                   <span key={skipNudgeSeq} className={skipNudgeSeq > 0 ? 'om-skip-nudge' : 'inline-flex items-center justify-center'}>
-                    <SkipForward className="h-5 w-5 sm:h-6 sm:w-6 2xl:h-7 2xl:w-7" />
+                    <SkipForward className="h-4 w-4 sm:h-[18px] sm:w-[18px] 2xl:h-5 2xl:w-5" />
                   </span>
                 )}
               </button>
@@ -512,26 +515,26 @@ export default memo(function PlayerPage({ onClose }: Props) {
               <button
                 onClick={handleRequestSkip}
                 disabled={hasPendingSkip}
-                className="om-press flex h-10 w-10 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40 sm:h-11 sm:w-11 2xl:h-16 2xl:w-16"
+                className="om-press flex h-9 w-9 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40 2xl:h-11 2xl:w-11"
                 aria-label="申请切歌"
               >
                 <span key={skipNudgeSeq} className={skipNudgeSeq > 0 ? 'om-skip-nudge' : 'inline-flex items-center justify-center'}>
-                  <SkipForward className="h-5 w-5 sm:h-6 sm:w-6 2xl:h-7 2xl:w-7" />
+                  <SkipForward className="h-4 w-4 sm:h-[18px] sm:w-[18px] 2xl:h-5 2xl:w-5" />
                 </span>
               </button>
             </Tooltip>
           )}
 
           <PlayModeButton
-            className="h-10 w-10 sm:h-11 sm:w-11 2xl:h-16 2xl:w-16"
-            iconClassName="h-5 w-5 sm:h-6 sm:w-6 2xl:h-7 2xl:w-7"
+            className="h-9 w-9 2xl:h-11 2xl:w-11"
+            iconClassName="h-4 w-4 sm:h-[18px] sm:w-[18px] 2xl:h-5 2xl:w-5"
           />
         </div>
 
         {canAdjustLyrics && lyricError && <p role="alert" className="mt-1.5 text-center text-xs text-red-300">{lyricError}</p>}
 
         {(skipError || skipMsg) && (
-          <p className={`mt-2 text-center text-xs 2xl:mt-3 2xl:text-sm ${skipMsg ? 'text-amber-300' : 'text-red-300'}`}>
+          <p className={`mt-1.5 text-center text-xs 2xl:mt-2 ${skipMsg ? 'text-amber-300' : 'text-red-300'}`}>
             {skipMsg || skipError}
           </p>
         )}

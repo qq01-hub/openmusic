@@ -131,11 +131,24 @@ test('移动端预解锁后仅在后台且已解锁时接棒，释放时立即�
   assert.equal(released, 1);
 });
 
-test('桌面端不会启用移动端后台静音桥接', () => {
+test('桌面端在已解锁且页签位于后台时同样支持空窗静音桥接，前台不触发', async () => {
   mockNavigator.userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0.0.0';
   mockNavigator.maxTouchPoints = 0;
-  audioUnlock.markAudioSessionUnlocked();
   bridge.primeBackgroundAudioBridge();
-  assert.equal(lastAudio, null);
-  assert.equal(bridge.engageBackgroundAudioBridge('desktop'), false);
+  await Promise.resolve();
+  assert.ok(lastAudio);
+  assert.equal(lastAudio.paused, true);
+
+  audioUnlock.markAudioSessionUnlocked();
+  mockDocument.hidden = false;
+  assert.equal(bridge.engageBackgroundAudioBridge('desktop_foreground'), false);
+
+  mockDocument.hidden = true;
+  assert.equal(bridge.engageBackgroundAudioBridge('desktop_track_switch'), true);
+  assert.equal(bridge.isBackgroundAudioBridgeEngaged(), true);
+  assert.equal(lastAudio.paused, false);
+
+  bridge.releaseBackgroundAudioBridge();
+  assert.equal(bridge.isBackgroundAudioBridgeEngaged(), false);
+  assert.equal(lastAudio.paused, true);
 });

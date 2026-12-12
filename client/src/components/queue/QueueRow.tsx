@@ -6,7 +6,7 @@ import type { RoomMemberTier, QueueItem, MusicSource, Song } from '../../types';
 import { useQueuePulseStore } from '../../stores/queuePulseStore';
 import SongCover from '../SongCover';
 import FavoriteButton from '../FavoriteButton';
-import FavoriteCategorySelect from '../FavoriteCategorySelect';
+import { FavoriteCategoryPopover } from '../FavoriteCategorySelect';
 import QueueText from './QueueText';
 import QueueTip from './QueueTip';
 import MemberQueueFrame from '../MemberQueueFrame';
@@ -338,7 +338,6 @@ function QueueRow({
 
   const [categoryPickerForId, setCategoryPickerForId] = useState<string | null>(null);
   const categoryPickerOpen = categoryPickerForId === song.queueId;
-  const categoryPickerRootRef = useRef<HTMLDivElement>(null);
   const [categorySavingForId, setCategorySavingForId] = useState<string | null>(null);
   const categorySaving = categorySavingForId === song.queueId;
   const [dislikeNod, setDislikeNod] = useState<{ id: string; seq: number }>({ id: '', seq: 0 });
@@ -352,18 +351,12 @@ function QueueRow({
     setCategoryPickerForId((cur) => (cur && cur !== song.queueId ? null : cur));
   }, [song.queueId]);
 
-  useEffect(() => {
-    if (!categoryPickerOpen) return;
-    const closeOnOutsidePointer = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!categoryPickerRootRef.current?.contains(target) && !(target instanceof Element && target.closest('[role="listbox"]'))) setCategoryPickerForId(null);
-    };
-    document.addEventListener('pointerdown', closeOnOutsidePointer, true);
-    return () => document.removeEventListener('pointerdown', closeOnOutsidePointer, true);
-  }, [categoryPickerOpen]);
+  const closeCategoryPicker = useCallback(() => {
+    setCategoryPickerForId(null);
+  }, []);
 
   const handleFavoriteDoubleClick = useCallback(() => {
-    setCategoryPickerForId(song.queueId);
+    setCategoryPickerForId((cur) => (cur === song.queueId ? null : song.queueId));
   }, [song.queueId]);
 
   const handleCategoryChange = useCallback(async (category: string) => {
@@ -486,31 +479,30 @@ function QueueRow({
               className="om-queue-admin-pill flex-shrink-0 max-w-[5rem] rounded-full px-1.5 py-0 text-[9px] font-medium leading-4 truncate"
             />
           )}
-          <div ref={categoryPickerRootRef} className="relative flex flex-shrink-0 items-center">
-            <FavoriteButton
-              song={song}
-              favorited={isFavorited}
-              onToggle={onToggleFavorite}
-              buttonRef={favoriteAnchorRef}
-              pulseSeq={isLikePulse ? undefined : pulseSeq}
-              className="h-7 w-7 text-white/55 hover:bg-rose-400/12 hover:text-rose-300"
-              iconClassName="w-3.5 h-3.5"
-              useQueueTip
-              onDoubleClick={handleFavoriteDoubleClick}
-            />
-            {categoryPickerOpen && (
-              <div className="absolute right-0 top-full z-40 mt-1 w-32">
-                <FavoriteCategorySelect
-                  value={favoriteCategory}
-                  categories={favoriteCategories}
-                  songName={song.name}
-                  disabled={categorySaving}
-                  openOnMount
-                  onChange={(category) => { void handleCategoryChange(category); }}
-                />
-              </div>
-            )}
-          </div>
+          <FavoriteButton
+            song={song}
+            favorited={isFavorited}
+            onToggle={onToggleFavorite}
+            buttonRef={favoriteAnchorRef}
+            pulseSeq={isLikePulse ? undefined : pulseSeq}
+            className="h-7 w-7 text-white/55 hover:bg-rose-400/12 hover:text-rose-300"
+            iconClassName="w-3.5 h-3.5"
+            useQueueTip
+            suppressTip={categoryPickerOpen}
+            onDoubleClick={handleFavoriteDoubleClick}
+            onToggleResult={closeCategoryPicker}
+          />
+          <FavoriteCategoryPopover
+            open={categoryPickerOpen}
+            anchorRef={favoriteAnchorRef}
+            value={favoriteCategory}
+            categories={favoriteCategories}
+            songName={song.name}
+            isFavorited={isFavorited}
+            disabled={categorySaving}
+            onSelect={(category) => { void handleCategoryChange(category); }}
+            onClose={closeCategoryPicker}
+          />
           {onShare && (
             <QueueTip content="分享">
               <button

@@ -11,12 +11,13 @@ async function exists(file) {
     throw error;
   }
 }
-const managed = name => name.endsWith('.js') || ['package.json', 'package-lock.json', 'node_modules'].includes(name);
+const managed = name => name.endsWith('.js') || ['package.json', 'package-lock.json', 'node_modules', 'scripts'].includes(name);
+const hashedManaged = name => name.endsWith('.js') || ['package.json', 'package-lock.json'].includes(name);
 
 async function managedHashes(root) {
   const hashes = {};
   for (const name of (await fs.readdir(path.join(root, 'server'))).sort()) {
-    if (managed(name) && name !== 'node_modules') {
+    if (hashedManaged(name)) {
       hashes[name] = createHash('sha256').update(await fs.readFile(path.join(root, 'server', name))).digest('hex');
     }
   }

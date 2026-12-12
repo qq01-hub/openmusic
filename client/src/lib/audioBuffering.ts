@@ -10,10 +10,15 @@ function onBufferStart(): void {
   markBufferingStart();
 }
 
-function onBufferEnd(audio: HTMLAudioElement): void {
+function onBufferEnd(audio: HTMLAudioElement, notifyHandler = true): void {
+  const wasWaiting = waitingFlag;
   waitingFlag = false;
-  markBufferingEnd();
-  bufferEndHandler?.(audio);
+  if (wasWaiting) {
+    markBufferingEnd();
+  }
+  if (notifyHandler) {
+    bufferEndHandler?.(audio);
+  }
 }
 
 export function setAudioBufferEndHandler(handler: ((audio: HTMLAudioElement) => void) | null): void {
@@ -21,11 +26,17 @@ export function setAudioBufferEndHandler(handler: ((audio: HTMLAudioElement) => 
 }
 
 export function isAudioBuffering(audio: HTMLAudioElement): boolean {
-  const activelyBuffering = !audio.paused
-    && !audio.ended
-    && audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
+  // 暂停或已播完的音频不处于活动缓冲态，必须清掉陈旧 waitingFlag，避免切歌/后台续播被永久拦截
+  if (audio.paused || audio.ended) {
+    if (waitingFlag) {
+      waitingFlag = false;
+      markBufferingEnd();
+    }
+    return false;
+  }
+  const activelyBuffering = audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
   if (waitingFlag) {
-    if (!audio.paused && !audio.ended && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+    if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
       waitingFlag = false;
       markBufferingEnd();
       return false;
@@ -52,9 +63,16 @@ export function attachAudioBufferingListeners(audio: HTMLAudioElement): void {
       onBufferStart();
     }
   });
-  audio.addEventListener('playing', () => onBufferEnd(audio));
+  audio.addEventListener('playing', () => onBufferEnd(audio, true));
   audio.addEventListener('canplay', () => {
-    if (!audio.paused) onBufferEnd(audio);
+    onBufferEnd(audio, !audio.paused);
+  });
+  audio.addEventListener('canplaythrough', () => {
+    onBufferEnd(audio, !audio.paused);
+  });
+  audio.addEventListener('emptied', () => {
+    waitingFlag = false;
+    markBufferingEnd();
   });
 }
 

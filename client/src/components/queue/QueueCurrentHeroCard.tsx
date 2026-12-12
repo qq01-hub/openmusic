@@ -10,7 +10,7 @@ import { useQueuePulseStore } from '../../stores/queuePulseStore';
 import { useRoomStore } from '../../stores/roomStore';
 import type { MusicSource, QueueItem, RoomMemberTier, Song } from '../../types';
 import FavoriteButton from '../FavoriteButton';
-import FavoriteCategorySelect from '../FavoriteCategorySelect';
+import { FavoriteCategoryPopover } from '../FavoriteCategorySelect';
 import MemberQueueFrame from '../MemberQueueFrame';
 import MemberTierBadge from '../MemberTierBadge';
 import RoleBadge from '../RoleBadge';
@@ -201,25 +201,20 @@ function QueueCurrentHeroCard({
   }, [pulseSeq, isLikePulse, likeCount]);
 
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
-  const categoryPickerRootRef = useRef<HTMLDivElement>(null);
   const [categorySaving, setCategorySaving] = useState(false);
   const [dislikeNodSeq, setDislikeNodSeq] = useState(0);
   const nearDislikeThreshold = !pureMode && dislikeSkipThreshold > 1 && dislikeCount > 0 && dislikeCount >= dislikeSkipThreshold - 1;
 
   useEffect(() => {
-    if (!categoryPickerOpen) return;
-    const closeOnOutsidePointer = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!categoryPickerRootRef.current?.contains(target) && !(target instanceof Element && target.closest('[role="listbox"]'))) {
-        setCategoryPickerOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', closeOnOutsidePointer, true);
-    return () => document.removeEventListener('pointerdown', closeOnOutsidePointer, true);
-  }, [categoryPickerOpen]);
+    setCategoryPickerOpen(false);
+  }, [song.queueId]);
+
+  const closeCategoryPicker = useCallback(() => {
+    setCategoryPickerOpen(false);
+  }, []);
 
   const handleFavoriteDoubleClick = useCallback(() => {
-    setCategoryPickerOpen(true);
+    setCategoryPickerOpen((open) => !open);
   }, []);
 
   const handleCategoryChange = useCallback(async (category: string) => {
@@ -323,31 +318,30 @@ function QueueCurrentHeroCard({
             />
           )}
 
-          <div ref={categoryPickerRootRef} className="relative flex flex-shrink-0 items-center">
-            <FavoriteButton
-              song={song}
-              favorited={isFavorited}
-              onToggle={onToggleFavorite}
-              buttonRef={favoriteAnchorRef}
-              pulseSeq={isLikePulse ? undefined : pulseSeq}
-              className="h-7 w-7 text-white/65 hover:bg-rose-400/14 hover:text-rose-300"
-              iconClassName="h-3.5 w-3.5"
-              useQueueTip
-              onDoubleClick={handleFavoriteDoubleClick}
-            />
-            {categoryPickerOpen && (
-              <div className="absolute right-0 top-full z-40 mt-1 w-32">
-                <FavoriteCategorySelect
-                  value={favoriteCategory}
-                  categories={favoriteCategories}
-                  songName={song.name}
-                  disabled={categorySaving}
-                  openOnMount
-                  onChange={(category) => { void handleCategoryChange(category); }}
-                />
-              </div>
-            )}
-          </div>
+          <FavoriteButton
+            song={song}
+            favorited={isFavorited}
+            onToggle={onToggleFavorite}
+            buttonRef={favoriteAnchorRef}
+            pulseSeq={isLikePulse ? undefined : pulseSeq}
+            className="h-7 w-7 text-white/65 hover:bg-rose-400/14 hover:text-rose-300"
+            iconClassName="h-3.5 w-3.5"
+            useQueueTip
+            suppressTip={categoryPickerOpen}
+            onDoubleClick={handleFavoriteDoubleClick}
+            onToggleResult={closeCategoryPicker}
+          />
+          <FavoriteCategoryPopover
+            open={categoryPickerOpen}
+            anchorRef={favoriteAnchorRef}
+            value={favoriteCategory}
+            categories={favoriteCategories}
+            songName={song.name}
+            isFavorited={isFavorited}
+            disabled={categorySaving}
+            onSelect={(category) => { void handleCategoryChange(category); }}
+            onClose={closeCategoryPicker}
+          />
 
           {onShare && (
             <QueueTip content="分享">

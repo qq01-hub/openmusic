@@ -54,7 +54,8 @@ import {
   consumePendingRoomConfigApply,
   readCachedOwnerRoomConfig,
 } from '../lib/roomConfigCache';
-import { createWorkerInterval } from '../lib/workerTimer';
+import { createWorkerInterval, createWorkerTimeout } from '../lib/workerTimer';
+import { engageBackgroundAudioBridge } from '../lib/backgroundAudioBridge';
 import {
   decideSocketHealthAction,
   doesPingIndicateRoomDesync,
@@ -91,7 +92,7 @@ let lastTvJoinSession: JoinSession | null = null;
 let activeJoinMode: 'normal' | 'tv' | null = null;
 let rejoinInFlight = false;
 let joinGeneration = 0;
-let reconnectTimer: number | null = null;
+let reconnectTimer: (() => void) | null = null;
 let reconnectAttempt = 0;
 /** 断线后短暂保留旧成员列表，避免服务重启时「全员消失再逐个回来」 */
 let usersStabilizeUntil = 0;
@@ -107,6 +108,7 @@ let socketRefreshQueued = false;
 let lastTokenRefreshSocketAt = 0;
 const TOKEN_REFRESH_SOCKET_COOLDOWN_MS = 5_000;
 let lastSocketInboundAt = 0;
+let lastRoomEventAt = 0;
 let lastSocketProbeAt = 0;
 let socketHealthProbeInFlight: Promise<boolean> | null = null;
 let socketLifecycleListenersBound = false;
@@ -115,6 +117,12 @@ let enginePacketDetach: (() => void) | null = null;
 
 function markSocketInbound(): void {
   lastSocketInboundAt = Date.now();
+}
+
+function markRoomEventInbound(): void {
+  const now = Date.now();
+  lastSocketInboundAt = now;
+  lastRoomEventAt = now;
 }
 
 function attachEnginePacketTracker(s: Socket): void {
@@ -177,6 +185,7 @@ export async function ensureRoomSocketAlive(trigger: SocketHealthTrigger): Promi
     lastProbeAt: lastSocketProbeAt,
     now,
     trigger,
+    lastRoomEventAt,
   });
 
   if (action === 'none') return true;
@@ -227,7 +236,7 @@ export async function ensureRoomSocketAlive(trigger: SocketHealthTrigger): Promi
           return;
         }
 
-        markSocketInbound();
+        markRoomEventInbound();
         const latestRoom = useRoomStore.getState().room;
         if (!latestRoom || latestRoom.id !== roomAtProbe.id) {
           finish(true);
@@ -364,8 +373,10 @@ function waitForSocketConnect(s: Socket, timeoutMs = SOCKET_CONNECT_TIMEOUT_MS):
   }
   return new Promise((resolve, reject) => {
     let settled = false;
+    let cancelTimer: (() => void) | null = null;
     const cleanup = () => {
-      window.clearTimeout(timer);
+      cancelTimer?.();
+      cancelTimer = null;
       s.off('connect', onConnect);
       s.off('connect_error', onConnectError);
     };
@@ -376,7 +387,7 @@ function waitForSocketConnect(s: Socket, timeoutMs = SOCKET_CONNECT_TIMEOUT_MS):
       if (error) reject(error);
       else resolve();
     };
-    const timer = window.setTimeout(() => {
+    cancelTimer = createWorkerTimeout(() => {
       finish(new Error('连接超时，请检查网络'));
     }, timeoutMs);
     const onConnect = () => {
@@ -706,7 +717,7 @@ function applyJoinResponse(session: JoinSession, res: JoinAckResponse) {
   clearReconnectSchedule();
   reconnectAttempt = 0;
   useRoomStore.getState().setReconnecting(false);
-  markSocketInbound();
+  markRoomEventInbound();
   setSocketWatchdogActive(true);
   if (!isCrossRoom && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('openmusic:room-rejoined', { detail: { roomId: room.id } }));
@@ -817,7 +828,7 @@ function shouldMaintainRoomSession(): boolean {
 
 function clearReconnectSchedule() {
   if (reconnectTimer != null) {
-    window.clearTimeout(reconnectTimer);
+    reconnectTimer();
     reconnectTimer = null;
   }
 }
@@ -844,7 +855,7 @@ function scheduleRoomRejoin(trigger: string) {
   useRoomStore.getState().setReconnecting(true);
   debugLog('room_rejoin_scheduled', debugLine({ trigger, delay, attempt: reconnectAttempt }));
 
-  reconnectTimer = window.setTimeout(() => {
+  reconnectTimer = createWorkerTimeout(() => {
     reconnectTimer = null;
     void attemptRoomRejoin(trigger);
   }, delay);
@@ -974,8 +985,15 @@ async function runRefreshSocketSession(): Promise<void> {
     } else {
       await requireSessionBootstrap(true);
     }
-  } catch {
-    // 账户登录本身已完成，Socket 可在下一次进入房间时重试
+  } catch (err) {
+    if (isExplicitAccountDenial(err) || isSessionBootstrapLoginRequired()) {
+      handleAccountAuthInvalidated(true);
+      return;
+    }
+    // 后台会话续期偶发网络/握手超时时，若仍在房间内必须安排重连，避免永久断联停播
+    if (plan.rejoinRoom && shouldMaintainRoomSession()) {
+      scheduleRoomRejoin('session_refresh_reconnect_failed');
+    }
     return;
   }
   if (plan.rejoinRoom) await attemptRoomRejoin('account_session_changed');
@@ -1076,6 +1094,7 @@ export function useSocket() {
     let prefetchDebounceTimer = 0;
 
     const onRoomUpdate = (room: RoomState) => {
+      markRoomEventInbound();
       debugLog('room_update', debugLine({
         roomId: room.id,
         current: room.current?.queueId || null,
@@ -1133,6 +1152,7 @@ export function useSocket() {
     };
 
     const onPlaybackState = (state: PlaybackState) => {
+      markRoomEventInbound();
       const live = useRoomStore.getState().room;
       if (live) applySharedPlaybackMediaFromState(live, state);
       schedulePlaybackState(state);
@@ -1332,6 +1352,9 @@ export function useSocket() {
     const onAccountSessionInvalidated = ({ stopReconnect = false }: { stopReconnect?: boolean } = {}) => {
       if (!stopReconnect) {
         if (accountSessionRecovery) return;
+        if (typeof document !== 'undefined' && document.hidden && useRoomStore.getState().room?.isPlaying) {
+          engageBackgroundAudioBridge('socket_session_refresh');
+        }
         accountSessionNeedsRecovery = true;
         accountSessionRecovery = Promise.resolve().then(async () => {
           try {

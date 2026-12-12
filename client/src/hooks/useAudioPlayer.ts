@@ -57,7 +57,7 @@ import {
   primeBackgroundAudioBridge,
   releaseBackgroundAudioBridge,
 } from '../lib/backgroundAudioBridge';
-import { createWorkerInterval } from '../lib/workerTimer';
+import { createWorkerInterval, createWorkerTimeout } from '../lib/workerTimer';
 import { ensureGalaxyAudioOutputIfLoaded } from '../lib/galaxyAudioBridge';
 import { canSeekInRoom } from '../lib/roomPermissions';
 import {
@@ -118,7 +118,7 @@ import {
 import { applyFollowerSync, applyVisibilityResume, applyPostBufferSync, isEndedWhileServerPlaying } from '../lib/playbackSync';
 import { resetDriftController } from '../lib/driftController';
 import { getClientPlaybackState, getPlaybackTime, optimisticSeekPosition, optimisticSetPlaying, wasLastPlaybackCommitASeek } from '../lib/playbackState';
-import { attachAudioBufferingListeners, isAudioBuffering, setAudioBufferEndHandler } from '../lib/audioBuffering';
+import { attachAudioBufferingListeners, isAudioBuffering, resetAudioBufferingState, setAudioBufferEndHandler } from '../lib/audioBuffering';
 import { alignPlaybackSnapshotForTrack, flushPendingPlaybackSnapshot } from '../lib/playbackSchedule';
 import { stopSongPreview } from '../lib/songPreviewPlayer';
 import {
@@ -157,7 +157,7 @@ const QISHUI_LEADER_LOAD_STUCK_SKIP_MS = 100000;
 const QISHUI_LEADER_BIND_MISMATCH_SKIP_MS = 105000;
 /** 源异常切歌提示节流，避免 watchdog 反复弹 toast */
 const SOURCE_ERROR_SKIP_TOAST_COOLDOWN_MS = 20000;
-let localRecoveryTimer: number | null = null;
+let localRecoveryTimer: (() => void) | null = null;
 let localRecoveryQueueId: string | null = null;
 let lastLocalRecoveryToastAt = 0;
 let lastSourceErrorSkipToastAt = 0;
@@ -166,7 +166,7 @@ const localRecoveryTracker = createTrackRecoveryTracker();
 function clearLocalRecoveryTimer(queueId?: string): void {
   if (!localRecoveryTimer) return;
   if (queueId && localRecoveryQueueId !== queueId) return;
-  window.clearTimeout(localRecoveryTimer);
+  localRecoveryTimer();
   localRecoveryTimer = null;
   localRecoveryQueueId = null;
 }
@@ -323,9 +323,11 @@ interface AudioRuntime {
   tempRetries: MutableRefObject<number>;
   lowestFallbackAttempted: MutableRefObject<boolean>;
   successRecordedTrackKey: MutableRefObject<string | null>;
-  stallRetryTimer: MutableRefObject<number | null>;
+  stallRetryTimer: MutableRefObject<(() => void) | null>;
   /** 首次解密较慢时，metadata 到达后补一次播放和进度对齐 */
-  readyRecoveryTimer: MutableRefObject<number | null>;
+  readyRecoveryTimer: MutableRefObject<(() => void) | null>;
+  /** 曲末播完后兜底核对房间是否推进，避免静默脱节停播 */
+  endedAuditTimer: MutableRefObject<(() => void) | null>;
   loadGeneration: MutableRefObject<number>;
   /** 主控本机失败：仅本地重试，不触发全屋切歌 */
   scheduleLocalRecovery: (song: QueueItem, reason: string) => void;
@@ -451,8 +453,10 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
   const tempRetries = useRef(0);
   const lowestFallbackAttempted = useRef(false);
   const successRecordedTrackKey = useRef<string | null>(null);
-  const stallRetryTimer = useRef<number | null>(null);
-  const readyRecoveryTimer = useRef<number | null>(null);
+  const stallRetryTimer = useRef<(() => void) | null>(null);
+  const readyRecoveryTimer = useRef<(() => void) | null>(null);
+  const endedAuditTimer = useRef<(() => void) | null>(null);
+  const stuckUnreadySinceRef = useRef<{ queueId: string; since: number } | null>(null);
   const lastSkipAt = useRef(0);
   const wasLeaderRef = useRef(isPlaybackLeader);
   const resolveFailCountRef = useRef<{ queueId: string; count: number } | null>(null);
@@ -473,9 +477,13 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
   }, []);
 
   const handleBeyondDuration = useCallback((song: QueueItem) => {
-    if (!useRoomStore.getState().isPlaybackLeader) return;
-    if (document.hidden && isMobileDevice() && useRoomStore.getState().room?.isPlaying) {
+    const live = useRoomStore.getState();
+    if (document.hidden && live.room?.isPlaying) {
       engageBackgroundAudioBridge('beyond_duration');
+    }
+    if (!live.isPlaybackLeader) {
+      void ensureRoomSocketAlive('track_ended');
+      return;
     }
     void finishSong(song.queueId).then((res) => {
       if (!res.success) {
@@ -528,9 +536,9 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       }
 
       if (isAudioSessionUnlocked()) {
-        // 移动端后台单次播放受阻/缓冲超时，不可重置已解锁标记，否则后续自动切歌与看门狗会全部锁死在 waitingForAudioUnlock
+        // 后台单次播放受阻/缓冲超时，不可重置已解锁标记，否则后续自动切歌与看门狗会全部锁死在 waitingForAudioUnlock
         if (document.hidden) {
-          if (latestRoom.isPlaying && isMobileDevice()) {
+          if (latestRoom.isPlaying) {
             engageBackgroundAudioBridge('background_play_retry');
           }
           scheduleLocalRecoveryRef.current?.(latestRoom.current, 'playback_stalled');
@@ -813,7 +821,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     }));
 
     localRecoveryQueueId = queueId;
-    localRecoveryTimer = window.setTimeout(() => {
+    localRecoveryTimer = createWorkerTimeout(() => {
       localRecoveryTimer = null;
       localRecoveryQueueId = null;
 
@@ -1105,6 +1113,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       successRecordedTrackKey,
       stallRetryTimer,
       readyRecoveryTimer,
+      endedAuditTimer,
       loadGeneration,
       scheduleLocalRecovery,
       recoverStalledPlayback,
@@ -1122,10 +1131,13 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       audio.addEventListener('ended', () => {
         const runtime = activeAudioRuntime;
         if (!runtime) return;
-        // 息屏时部分 WebView 会误触发 ended（未真正播完），不可据此切歌/停房
-        if (document.hidden || isLikelySystemMediaSuspend()) {
+        // 息屏时部分移动端 WebView 会误触发 ended（未真正播完），不可据此切歌/停房；
+        // 桌面端真实 EOF 不做此拦截，且对无有效 duration 的流式音频也允许正常结束。
+        if (isMobileDevice() && (document.hidden || isLikelySystemMediaSuspend())) {
           const dur = audio.duration;
-          const nearEnd = Number.isFinite(dur) && dur > 0 && audio.currentTime >= dur - 1.5;
+          const nearEnd = (Number.isFinite(dur) && dur > 0)
+            ? audio.currentTime >= dur - 3
+            : audio.currentTime >= 10;
           if (!nearEnd) {
             if (runtime.suppressAutoResumeRef.current) return;
             const live = useRoomStore.getState();
@@ -1156,18 +1168,37 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           runtime.endedTrackKey.current = trackKeyOf(current);
         }
 
-        if (document.hidden && isMobileDevice() && live.room?.isPlaying) {
-          // 曲末到服务端切歌与下一首出声之间存在数秒网络空窗，先用静音保活轨托住系统 AudioSession
+        if (document.hidden && live.room?.isPlaying) {
+          // 曲末到服务端切歌与下一首出声之间存在数秒网络空窗，桌面与移动端均用静音保活轨托住会话，
+          // 防止 Chrome/Edge 将后台页签降级为无声页签进入 60s 定时器深度节流。
           engageBackgroundAudioBridge('track_ended');
         }
         audio.pause();
+        const endedQueueId = current.queueId;
         if (useRoomStore.getState().isPlaybackLeader) {
-          void runtime.finishSong(current.queueId).then((res) => {
+          void runtime.finishSong(endedQueueId).then((res) => {
             if (!res.success) {
               void ensureRoomSocketAlive('track_ended');
             }
           });
         }
+        runtime.endedAuditTimer.current?.();
+        runtime.endedAuditTimer.current = createWorkerTimeout(() => {
+          runtime.endedAuditTimer.current = null;
+          const latest = useRoomStore.getState();
+          if (
+            !latest.room?.isPlaying
+            || latest.room.current?.queueId !== endedQueueId
+            || controller.audio !== audio
+            || !audio.ended
+          ) {
+            return;
+          }
+          if (latest.isPlaybackLeader) {
+            void runtime.finishSong(endedQueueId);
+          }
+          void ensureRoomSocketAlive('track_ended');
+        }, 4000);
       });
 
       audio.addEventListener('pause', () => {
@@ -1406,7 +1437,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         }));
 
         const targetQueueId = live.room.current.queueId;
-        runtime.stallRetryTimer.current = window.setTimeout(() => {
+        runtime.stallRetryTimer.current = createWorkerTimeout(() => {
           runtime.stallRetryTimer.current = null;
           if (controller.audio !== audio || !isAudioBoundToQueue(audio, targetQueueId)) return;
           if (audio.paused || audio.ended) return;
@@ -1431,8 +1462,12 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         if (runtime) {
           runtime.tempRetries.current = 0;
           if (runtime.stallRetryTimer.current) {
-            window.clearTimeout(runtime.stallRetryTimer.current);
+            runtime.stallRetryTimer.current();
             runtime.stallRetryTimer.current = null;
+          }
+          if (runtime.endedAuditTimer.current) {
+            runtime.endedAuditTimer.current();
+            runtime.endedAuditTimer.current = null;
           }
 
           const live = liveRoom?.current;
@@ -1476,7 +1511,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         syncMediaDuration(audio, live, trackKeyOf(live));
         tryFlushPendingSnapshot();
         if (runtime?.readyRecoveryTimer.current == null) {
-          runtime.readyRecoveryTimer.current = window.setTimeout(() => {
+          runtime.readyRecoveryTimer.current = createWorkerTimeout(() => {
             runtime.readyRecoveryTimer.current = null;
             runtime.recoverReadyAudio(audio);
           }, 0);
@@ -1491,7 +1526,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         syncMediaDuration(audio, live, trackKeyOf(live));
         tryFlushPendingSnapshot();
         if (runtime?.readyRecoveryTimer.current == null) {
-          runtime.readyRecoveryTimer.current = window.setTimeout(() => {
+          runtime.readyRecoveryTimer.current = createWorkerTimeout(() => {
             runtime.readyRecoveryTimer.current = null;
             runtime.recoverReadyAudio(audio);
           }, 0);
@@ -1578,6 +1613,10 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
 
     if (!current) {
       releaseBackgroundAudioBridge();
+      resetAudioBufferingState();
+      endedAuditTimer.current?.();
+      endedAuditTimer.current = null;
+      stuckUnreadySinceRef.current = null;
       audioCacheAbortRef.current?.abort();
       loadWaitAbortRef.current?.abort();
       loadWaitAbortRef.current = null;
@@ -1611,6 +1650,10 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     if (trackReloadNonce !== lastTrackReloadNonceRef.current) {
       lastTrackReloadNonceRef.current = trackReloadNonce;
       suppressAutoResumeRef.current = true;
+      resetAudioBufferingState();
+      endedAuditTimer.current?.();
+      endedAuditTimer.current = null;
+      stuckUnreadySinceRef.current = null;
       clearAudioQueueBinding(controller.audio);
       loadLockRef.current = EMPTY_LOAD_LOCK;
       loadWaitAbortRef.current?.abort();
@@ -1625,6 +1668,10 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       audioCacheAbortRef.current?.abort();
       loadWaitAbortRef.current?.abort();
       loadWaitAbortRef.current = null;
+      endedAuditTimer.current?.();
+      endedAuditTimer.current = null;
+      stuckUnreadySinceRef.current = null;
+      resetAudioBufferingState();
       loadGeneration.current += 1;
       loadLockRef.current = EMPTY_LOAD_LOCK;
       justSkippedRef.current = true;
@@ -1636,13 +1683,12 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       stallRecoveryInFlightRef.current = null;
       const keepAudioSessionAlive = Boolean(
         document.hidden
-        && isMobileDevice()
         && useRoomStore.getState().room?.isPlaying
         && isAudioSessionUnlocked(),
       );
       if (keepAudioSessionAlive) {
-        // 移动端后台切歌：先用静音保活轨接棒，且切链前不 removeAttribute('src') + load()，
-        // 避免 iOS AVAudioSession / Android MediaService 被立刻回收导致灵动岛消失或后台停播。
+        // 后台切歌（桌面与移动端统一）：先用静音保活轨接棒，且切链前不 removeAttribute('src') + load()，
+        // 避免移动端收回 AudioSession 或桌面 Chrome/Edge 进入无声页签 60s 深度节流。
         engageBackgroundAudioBridge('track_switch');
       }
       enqueuePause();
@@ -1741,16 +1787,17 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         let audioCacheKey = '';
         try {
           if (isHumanCheckPending() || isSessionBootstrapLoginRequired()) return;
-          let timeoutId = 0;
+          let cancelResolveTimeout: (() => void) | null = null;
           const resolved = await Promise.race([
             resolveSongUrl(current),
             new Promise<never>((_, reject) => {
-              timeoutId = window.setTimeout(() => {
+              cancelResolveTimeout = createWorkerTimeout(() => {
                 reject(new TypeError('取链超时，请稍后重试'));
               }, RESOLVE_URL_TIMEOUT_MS);
             }),
           ]).finally(() => {
-            if (timeoutId) window.clearTimeout(timeoutId);
+            cancelResolveTimeout?.();
+            cancelResolveTimeout = null;
           });
           if (gen !== loadGeneration.current) return;
           url = (await resolveSignedApiUrl(resolved.url)) || resolved.url;
@@ -2168,13 +2215,29 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
             live?.current
             && live.current.queueId === queueId
             && trackKeyOf(live.current) === trackKey
-            && (
+          ) {
+            if (
               canSyncAudioForQueue(controller.audio, live.current.queueId)
               || (isAudioBoundToQueue(controller.audio, live.current.queueId) && !controller.audio.paused)
-            )
-          ) {
-            justSkippedRef.current = false;
-            applySync({ afterTrackLoad: true });
+            ) {
+              justSkippedRef.current = false;
+              applySync({ afterTrackLoad: true });
+            } else if (
+              live.isPlaying
+              && isAudioBoundToQueue(controller.audio, live.current.queueId)
+              && controller.audio.paused
+              && controller.audio.readyState < HTMLMediaElement.HAVE_METADATA
+              && !shouldPauseForAudioUnlock({
+                restrictedAutoplay: isRestrictedAutoplayEnv(),
+                needsAudioUnlock: useAudioStore.getState().needsAudioUnlock,
+                audioPaused: controller.audio.paused,
+                hasAudioError: Boolean(controller.audio.error),
+              })
+            ) {
+              // 后台 load 结束时既未达到 HAVE_METADATA 又已处于暂停态，不可留作永久已绑定死锁
+              clearAudioQueueBinding(controller.audio);
+              scheduleLocalRecovery(live.current, 'load_track_failed');
+            }
           }
         }
       }
@@ -2214,7 +2277,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     const timeoutMs = room?.current?.source === 'qishui'
       ? QISHUI_LEADER_LOAD_STUCK_SKIP_MS
       : LEADER_LOAD_STUCK_SKIP_MS;
-    const timer = window.setTimeout(() => {
+    const cancelTimer = createWorkerTimeout(() => {
       const live = useRoomStore.getState();
       if (!live.isPlaybackLeader || skippingRef.current) return;
       if (!useAudioStore.getState().trackLoading) return;
@@ -2229,7 +2292,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       requestSkip({ reason: 'source_error', bypassThrottle: true });
     }, timeoutMs);
 
-    return () => window.clearTimeout(timer);
+    return cancelTimer;
   }, [trackLoading, isPlaybackLeader, room?.current?.queueId, requestSkip]);
 
   // 主控：房间在播但 audio 长时间绑不上当前曲（后台切歌/源异常/无 duration）→ 强制推进
@@ -2242,7 +2305,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     const timeoutMs = room.current?.source === 'qishui'
       ? QISHUI_LEADER_BIND_MISMATCH_SKIP_MS
       : LEADER_BIND_MISMATCH_SKIP_MS;
-    const timer = window.setTimeout(() => {
+    const cancelTimer = createWorkerTimeout(() => {
       const live = useRoomStore.getState();
       if (!live.isPlaybackLeader || skippingRef.current) return;
       const current = live.room?.current;
@@ -2270,7 +2333,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       requestSkip({ reason: 'source_error', bypassThrottle: true });
     }, timeoutMs);
 
-    return () => window.clearTimeout(timer);
+    return cancelTimer;
   }, [
     isPlaybackLeader,
     room?.isPlaying,
@@ -2279,7 +2342,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     controller,
   ]);
 
-  // 在房期间开启 Web Lock + Worker，并在移动端首次手势时静默预解锁后台保活音轨
+  // 在房期间开启 Web Lock + Worker，并在首次用户手势时静默预解锁后台保活音轨（桌面与移动端均生效）
   useEffect(() => {
     const inRoom = Boolean(room?.id);
     setBackgroundKeepaliveActive(inRoom);
@@ -2287,20 +2350,27 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       releaseBackgroundAudioBridge();
       return () => setBackgroundKeepaliveActive(false);
     }
-    const onFirstMobileGesture = () => {
-      primeBackgroundAudioBridge();
+    const detachGestureListeners = () => {
+      if (typeof document === 'undefined') return;
+      document.removeEventListener('pointerdown', onFirstGesture, { capture: true });
+      document.removeEventListener('touchstart', onFirstGesture, { capture: true });
+      document.removeEventListener('click', onFirstGesture, { capture: true });
+      document.removeEventListener('keydown', onFirstGesture, { capture: true });
     };
-    if (isMobileDevice() && typeof document !== 'undefined') {
-      document.addEventListener('touchstart', onFirstMobileGesture, { capture: true, passive: true });
-      document.addEventListener('click', onFirstMobileGesture, { capture: true, passive: true });
+    const onFirstGesture = () => {
+      primeBackgroundAudioBridge();
+      detachGestureListeners();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
+      document.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
+      document.addEventListener('click', onFirstGesture, { capture: true, passive: true });
+      document.addEventListener('keydown', onFirstGesture, { capture: true, passive: true });
     }
     return () => {
       setBackgroundKeepaliveActive(false);
       releaseBackgroundAudioBridge();
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('touchstart', onFirstMobileGesture, { capture: true });
-        document.removeEventListener('click', onFirstMobileGesture, { capture: true });
-      }
+      detachGestureListeners();
     };
   }, [room?.id]);
 
@@ -2353,6 +2423,40 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           setLoadRetryNonce((count) => count + 1);
           return;
         }
+      }
+
+      // 兜底：已绑定当前 queueId 却长期停在 readyState < HAVE_METADATA（如后台静默暂停导致拉流挂起）
+      if (
+        liveRoom.isPlaying
+        && isAudioBoundToQueue(audio, current.queueId)
+        && !canSyncAudioForQueue(audio, current.queueId)
+        && !useAudioStore.getState().trackLoading
+        && !loadLockRef.current.queueId
+        && !skippingRef.current
+        && !isRoomAudioTakenOver()
+        && !pendingRecovery
+        && !recoveryExhausted
+        && !waitingForAudioUnlock
+      ) {
+        const tracker = stuckUnreadySinceRef.current;
+        if (!tracker || tracker.queueId !== current.queueId) {
+          stuckUnreadySinceRef.current = { queueId: current.queueId, since: now };
+          if (audio.paused && !audio.error && (!isRestrictedAutoplayEnv() || isAudioSessionUnlocked())) {
+            void audio.play().catch(() => {});
+          }
+          return;
+        }
+        if (audio.error || now - tracker.since >= 10_000) {
+          stuckUnreadySinceRef.current = null;
+          clearAudioQueueBinding(audio);
+          loadLockRef.current = EMPTY_LOAD_LOCK;
+          scheduleLocalRecoveryRef.current?.(current, 'load_track_failed');
+          return;
+        }
+        return;
+      }
+      if (stuckUnreadySinceRef.current?.queueId === current.queueId) {
+        stuckUnreadySinceRef.current = null;
       }
 
       if (!shouldWatchdogTriggerReload({
@@ -2794,13 +2898,18 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       // 共享 audio 跨房间页和电视页复用，Blob 在换源或清空曲目时释放
       loadLockRef.current = EMPTY_LOAD_LOCK;
       if (readyRecoveryTimer.current) {
-        window.clearTimeout(readyRecoveryTimer.current);
+        readyRecoveryTimer.current();
         readyRecoveryTimer.current = null;
       }
       if (stallRetryTimer.current) {
-        window.clearTimeout(stallRetryTimer.current);
+        stallRetryTimer.current();
         stallRetryTimer.current = null;
       }
+      if (endedAuditTimer.current) {
+        endedAuditTimer.current();
+        endedAuditTimer.current = null;
+      }
+      stuckUnreadySinceRef.current = null;
       if (intentionalLocalPauseTimerRef.current != null) {
         window.clearTimeout(intentionalLocalPauseTimerRef.current);
         intentionalLocalPauseTimerRef.current = null;

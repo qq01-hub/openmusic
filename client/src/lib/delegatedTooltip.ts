@@ -1,9 +1,9 @@
 import { claimActiveTooltip, releaseActiveTooltip, type TooltipSide } from '../components/Tooltip';
 
 const TIP_CLASS =
-  'om-glass-popover pointer-events-none fixed z-[220] max-w-[min(260px,calc(100vw-24px))] rounded-md border px-2 py-1 text-[11px] leading-4 text-white/90 break-words';
+  'om-glass-popover pointer-events-none fixed z-[220] max-w-[min(260px,calc(100vw-24px))] rounded-lg border px-2.5 py-1 text-[11px] leading-4 text-white/92 break-words';
 const VIEWPORT_PAD = 12;
-const TOOLTIP_GAP = 6;
+const TOOLTIP_GAP = 8;
 
 let installed = false;
 let hostEl: HTMLDivElement | null = null;
@@ -12,8 +12,6 @@ let activeMode: 'qtip' | 'trunc' | 'tip' | null = null;
 let showTimer: ReturnType<typeof setTimeout> | null = null;
 let targetObserver: MutationObserver | null = null;
 let connectCheckTimer: ReturnType<typeof setInterval> | null = null;
-let pointerX = 0;
-let pointerY = 0;
 
 function ensureHost(): HTMLDivElement {
   if (hostEl && hostEl.isConnected) return hostEl;
@@ -57,24 +55,16 @@ function isTruncated(el: HTMLElement): boolean {
   return el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight;
 }
 
-function positionByCursor(el: HTMLDivElement, x: number, y: number): void {
-  const vw = window.innerWidth || 1200;
-  const clampedX = Math.min(Math.max(x, 76), Math.max(76, vw - 76));
-  const clampedY = Math.max(12, y - 30);
-  el.style.left = `${clampedX}px`;
-  el.style.top = `${clampedY}px`;
-  el.style.transform = 'translateX(-50%)';
-}
-
 let activeSide: TooltipSide | null = null;
 let lastAnchorRect: { left: number; top: number; width: number; height: number } | null = null;
 
-function resolveAnchorSide(target: HTMLElement, mode: 'trunc' | 'tip'): TooltipSide {
-  const rawSide = target.getAttribute(mode === 'tip' ? 'data-tip-side' : 'data-trunc-side');
+function resolveAnchorSide(target: HTMLElement, mode: 'qtip' | 'trunc' | 'tip'): TooltipSide {
+  const attr = mode === 'qtip' ? 'data-qtip-side' : mode === 'tip' ? 'data-tip-side' : 'data-trunc-side';
+  const rawSide = target.getAttribute(attr);
   if (rawSide === 'top' || rawSide === 'left' || rawSide === 'right' || rawSide === 'bottom') {
     return rawSide;
   }
-  return mode === 'tip' ? 'top' : 'bottom';
+  return mode === 'trunc' ? 'bottom' : 'top';
 }
 
 function positionByAnchor(el: HTMLDivElement, anchor: HTMLElement, side: TooltipSide): boolean {
@@ -141,10 +131,6 @@ function syncVisibleTip(): void {
   if (textChanged) {
     hostEl.textContent = text;
   }
-  if (activeMode === 'qtip') {
-    if (textChanged) positionByCursor(hostEl, pointerX, pointerY);
-    return;
-  }
   const nextSide = resolveAnchorSide(activeTarget, activeMode);
   const rect = activeTarget.getBoundingClientRect();
   if (rect.width === 0 && rect.height === 0) {
@@ -169,7 +155,7 @@ function startTargetWatch(target: HTMLElement): void {
     });
     targetObserver.observe(target, {
       attributes: true,
-      attributeFilter: ['data-qtip', 'data-trunc-tip', 'data-trunc-side', 'data-tip', 'data-tip-side'],
+      attributeFilter: ['data-qtip', 'data-qtip-side', 'data-trunc-tip', 'data-trunc-side', 'data-tip', 'data-tip-side'],
     });
   }
   // 仅在单个提示实际展开期间轻量巡检目标是否被卸载、移动或方向变更，闲置零开销
@@ -191,15 +177,10 @@ function showForTarget(target: HTMLElement, mode: 'qtip' | 'trunc' | 'tip'): voi
   lastAnchorRect = null;
   const el = ensureHost();
   el.textContent = text;
-  if (mode === 'qtip') {
-    el.style.display = 'block';
-    positionByCursor(el, pointerX, pointerY);
-  } else {
-    const side = resolveAnchorSide(target, mode);
-    if (!positionByAnchor(el, target, side)) {
-      hideDelegatedTip();
-      return;
-    }
+  const side = resolveAnchorSide(target, mode);
+  if (!positionByAnchor(el, target, side)) {
+    hideDelegatedTip();
+    return;
   }
   startTargetWatch(target);
 }
@@ -232,8 +213,6 @@ export function installDelegatedTooltips(): void {
     if (found.target === activeTarget) return;
     hideDelegatedTip();
     activeTarget = found.target;
-    pointerX = e.clientX;
-    pointerY = e.clientY;
     const delay = found.mode === 'qtip' ? 450 : 350;
     showTimer = setTimeout(() => {
       showTimer = null;
@@ -241,12 +220,6 @@ export function installDelegatedTooltips(): void {
         showForTarget(found.target, found.mode);
       }
     }, delay);
-  }, { passive: true });
-
-  document.addEventListener('pointermove', (e: PointerEvent) => {
-    if (!activeTarget) return;
-    pointerX = e.clientX;
-    pointerY = e.clientY;
   }, { passive: true });
 
   document.addEventListener('pointerout', (e: PointerEvent) => {

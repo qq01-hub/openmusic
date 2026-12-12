@@ -51,8 +51,15 @@ export async function createUpgradeManager({ directory, mode, current, check, ex
     persist();
     console.info('system-update', { mode, id: state.job.id, status: state.job.status, code: state.job.code });
   }
+  const clearStaleFailedJob = () => {
+    if (state.job && ['failed', 'rolled_back'].includes(state.job.status) && state.job.target === version) {
+      state.job = null;
+      persist();
+    }
+  };
   if (state.job && ACTIVE.has(state.job.status)) await recover();
   version = await current();
+  clearStaleFailedJob();
   if (state.job?.status === 'succeeded') await cleanup(state.job.transaction).catch(() => {});
   const status = () => ({
     available: true, mode, currentVersion: version, latest, checkedAt,
@@ -68,6 +75,8 @@ export async function createUpgradeManager({ directory, mode, current, check, ex
     if (Date.now() - lastCheck < 15_000) throw updateError('UPDATE_RATE_LIMITED', '检查过于频繁，请稍后再试', 429);
     lastCheck = Date.now();
     checking = (async () => {
+      version = await current();
+      clearStaleFailedJob();
       latest = await check();
       checkedAt = Date.now();
       return status();
@@ -105,6 +114,12 @@ export async function createUpgradeManager({ directory, mode, current, check, ex
         await checkpoint();
         await cleanup(state.job.transaction).catch(() => console.warn('system-update: 旧容器清理待重试'));
       } catch (error) {
+        console.error('system-update-failed', {
+          mode,
+          id: state.job.id,
+          code: error?.code || 'UNKNOWN',
+          message: error?.message || String(error),
+        });
         state.job.code = /^UPDATE_[A-Z_]+$/.test(error.code || '') ? error.code : 'UPDATE_EXECUTION_FAILED';
         await recover();
       }

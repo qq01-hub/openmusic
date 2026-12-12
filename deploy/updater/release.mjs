@@ -44,7 +44,7 @@ function publicLookup(host, options, callback) {
     } catch (cause) { callback(cause); }
   });
 }
-export async function releaseStream(value, redirects = 0, signal = AbortSignal.timeout(180_000)) {
+export async function releaseStream(value, redirects = 0, signal = AbortSignal.timeout(300_000)) {
   const url = validateDownloadUrl(value);
   if (redirects > 5) throw updateError('UPDATE_DOWNLOAD_FAILED', '发布下载重定向过多', 502);
   const response = await new Promise((resolve, reject) => {
@@ -53,7 +53,7 @@ export async function releaseStream(value, redirects = 0, signal = AbortSignal.t
       headers: { 'User-Agent': 'OpenMusic-Updater', Accept: 'application/vnd.github+json', 'Accept-Encoding': 'identity' },
     }, resolve);
     request.on('error', reject);
-    request.setTimeout(30_000, () => request.destroy(new Error('timeout')));
+    request.setTimeout(45_000, () => request.destroy(new Error('timeout')));
   });
   if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
     response.resume();
@@ -100,21 +100,41 @@ export async function checkRelease() {
   return selectRelease(JSON.parse(Buffer.concat(chunks).toString('utf8')));
 }
 export async function downloadRelease(release, destination) {
-  const response = await releaseStream(release.downloadUrl);
-  const hash = createHash('sha256');
-  let size = 0;
-  const limit = new Transform({
-    transform(chunk, _encoding, callback) {
-      size += chunk.length;
-      if (size > release.size || size > MAX_ARCHIVE) return callback(updateError('UPDATE_ARCHIVE_SIZE', '升级包超出大小限制'));
-      hash.update(chunk);
-      callback(null, chunk);
-    },
-  });
-  await pipeline(response, limit, fs.createWriteStream(destination, { flags: 'wx', mode: 0o600 }));
-  if (size !== release.size || hash.digest('hex') !== release.sha256) {
-    throw updateError('UPDATE_CHECKSUM_FAILED', '升级包完整性校验失败');
+  const maxAttempts = 3;
+  let lastError;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    await fsp.rm(destination, { force: true }).catch(() => {});
+    try {
+      const response = await releaseStream(release.downloadUrl);
+      const hash = createHash('sha256');
+      let size = 0;
+      const limit = new Transform({
+        transform(chunk, _encoding, callback) {
+          size += chunk.length;
+          if (size > release.size || size > MAX_ARCHIVE) return callback(updateError('UPDATE_ARCHIVE_SIZE', '升级包超出大小限制'));
+          hash.update(chunk);
+          callback(null, chunk);
+        },
+      });
+      await pipeline(response, limit, fs.createWriteStream(destination, { flags: 'wx', mode: 0o600 }));
+      if (size !== release.size || hash.digest('hex') !== release.sha256) {
+        throw updateError('UPDATE_CHECKSUM_FAILED', '升级包完整性校验失败');
+      }
+      return;
+    } catch (error) {
+      lastError = error;
+      await fsp.rm(destination, { force: true }).catch(() => {});
+      if (error?.code === 'UPDATE_DOWNLOAD_DENIED' || error?.code === 'UPDATE_ARCHIVE_SIZE' || error?.code === 'UPDATE_CHECKSUM_FAILED') {
+        throw error;
+      }
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+      }
+    }
   }
+  throw lastError?.code?.startsWith('UPDATE_')
+    ? lastError
+    : updateError('UPDATE_DOWNLOAD_FAILED', '发布包下载失败或连接超时，请稍后重试', 502);
 }
 export function archiveTarget(name, mode = 0) {
   if ((mode & 0o170000) === 0o120000 || name.includes('\\') || name.includes('\0')
@@ -122,7 +142,7 @@ export function archiveTarget(name, mode = 0) {
     throw updateError('UPDATE_ARCHIVE_UNSAFE', '升级包包含不安全路径或符号链接');
   }
   const relative = name.replace(/^openmusic\//, '');
-  if (/^server\/(?:[a-zA-Z0-9_-]+\.js|package(?:-lock)?\.json)$/.test(relative)
+  if (/^server\/(?:[a-zA-Z0-9_-]+\.js|scripts\/[a-zA-Z0-9_-]+\.mjs|package(?:-lock)?\.json)$/.test(relative)
     || /^client\/dist\/[^/].*/.test(relative)
     || /^static\/[^/].*/.test(relative)) return relative;
   throw updateError('UPDATE_ARCHIVE_UNSAFE', '升级包尝试覆盖受保护文件');

@@ -28,6 +28,8 @@ interface Props {
   onToggle?: (song: Song) => Promise<{ success: boolean; error?: string }>;
   /** 队列区域使用 QueueTip */
   useQueueTip?: boolean;
+  /** 分类弹层展开期间隐藏悬浮提示，避免重叠 */
+  suppressTip?: boolean;
   /** 双击时执行分类收藏，提供后会延迟单击以区分双击 */
   onDoubleClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onToggleResult?: (favorited: boolean) => void;
@@ -49,6 +51,7 @@ const FavoriteButtonView = memo(function FavoriteButtonView({
   favorited,
   onToggle,
   useQueueTip = false,
+  suppressTip = false,
   onDoubleClick,
   onToggleResult,
   buttonRef,
@@ -150,7 +153,9 @@ const FavoriteButtonView = memo(function FavoriteButtonView({
     ? 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
     : '';
 
-  const tip = error || `${titlePrefix}${favorited ? '取消收藏' : '收藏'}${onDoubleClick ? '（双击选分类）' : ''}`;
+  const tip = suppressTip
+    ? ''
+    : error || `${titlePrefix}${favorited ? '取消收藏' : '收藏'}${onDoubleClick ? '（双击选分类）' : ''}`;
   const TipWrapper = useQueueTip ? QueueTip : Tooltip;
   const heartIcon = <Heart className={`om-ico om-ico--heart ${iconClassName} ${favorited ? 'fill-current text-rose-400' : ''}`} />;
   const showSparks = activeBurst?.kind === 'add';

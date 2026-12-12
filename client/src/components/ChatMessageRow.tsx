@@ -463,6 +463,9 @@ function ChatMessageRow({
     adminIds: room.adminIds,
   });
 
+  const isAiBot = isVerifiedAiBotMessage(msg);
+  const user = userMap.get(msg.userId);
+
   const closeMenu = useCallback(() => setMenuState(null), []);
 
   const handleContextMenu = useCallback((event: React.MouseEvent) => {
@@ -470,6 +473,17 @@ function ChatMessageRow({
     event.stopPropagation();
     setMenuState({ id: msg.id, pos: { x: event.clientX, y: event.clientY } });
   }, [msg.id]);
+
+  // 必须放在所有条件 return 之前，避免虚拟列表复用槽位切换消息类型时触发 React #300/#310 钩子数不一致
+  const handleMention = useCallback(() => {
+    if (user) {
+      onMentionUser(user);
+      return;
+    }
+    if (isAiBot) {
+      onMentionUser({ id: msg.userId, nickname: msg.nickname } as RoomUser);
+    }
+  }, [isAiBot, msg.nickname, msg.userId, onMentionUser, user]);
 
   if (msg.kind === 'welcome') {
     if (pureMode) return null;
@@ -489,22 +503,11 @@ function ChatMessageRow({
   }
 
   const isMe = msg.userId === myUserId;
-  const isAiBot = isVerifiedAiBotMessage(msg);
   const isRoomCreator = msg.userId === room.creatorId;
   const isRoomAdmin = room.adminIds.includes(msg.userId)
     || (room.autoPromotedAdminIds || []).includes(msg.userId)
     || (Boolean(room.ownerId) && room.ownerId === msg.userId && !isRoomCreator);
   const userMemberTier = room.memberTiers?.[msg.userId];
-  const user = userMap.get(msg.userId);
-  const handleMention = useCallback(() => {
-    if (user) {
-      onMentionUser(user);
-      return;
-    }
-    if (isAiBot) {
-      onMentionUser({ id: msg.userId, nickname: msg.nickname } as RoomUser);
-    }
-  }, [isAiBot, msg.nickname, msg.userId, onMentionUser, user]);
   const showAvatars = Boolean(room.chatShowAvatars);
   const avatarUrl = isAiBot ? UPSTREAM_CHARACTER_PREVIEWS.v2.src : resolveRoomAvatarUrl(
     isMe ? myAvatarUrl : undefined,

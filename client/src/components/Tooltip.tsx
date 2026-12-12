@@ -82,7 +82,7 @@ function getTooltipStyle(rect: DOMRect, side: TooltipSide): CSSProperties {
 }
 
 const VIEWPORT_PAD = 12;
-const TOOLTIP_GAP = 6;
+const TOOLTIP_GAP = 8;
 
 /** 全局单例提示协调：同一时刻页面最多展示一个 Tooltip/QueueTip，杜绝嵌套或快速滑过导致的双重遮挡 */
 let activeTipCloser: (() => void) | null = null;
@@ -241,7 +241,7 @@ function TooltipOverlay({
       id={tipId}
       role="tooltip"
       style={style}
-      className="om-glass-popover pointer-events-none z-[220] max-w-[min(220px,calc(100vw-24px))] rounded-md border px-2 py-1 text-[11px] leading-4 text-white/90"
+      className="om-glass-popover pointer-events-none z-[220] max-w-[min(220px,calc(100vw-24px))] rounded-lg border px-2.5 py-1 text-[11px] leading-4 text-white/92"
     >
       {content}
     </div>,

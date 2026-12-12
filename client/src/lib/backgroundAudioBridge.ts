@@ -1,5 +1,6 @@
-import { configureInlineAudio, isAudioSessionUnlocked, isMobileDevice } from './audioUnlock';
+import { configureInlineAudio, isAudioSessionUnlocked } from './audioUnlock';
 import { debugLine, debugLog } from './debugTools';
+import { createWorkerTimeout } from './workerTimer';
 
 /** 后台切歌/断联空窗保活最长兜底时长（防异常常驻耗电） */
 const MAX_BRIDGE_HOLD_MS = 90_000;
@@ -8,7 +9,7 @@ let cachedSilentWavUrl: string | null = null;
 let bridgeAudio: HTMLAudioElement | null = null;
 let bridgePrimed = false;
 let bridgeEngaged = false;
-let holdTimeoutTimer: number | null = null;
+let clearHoldTimeout: (() => void) | null = null;
 let onReleaseListeners = new Set<() => void>();
 
 function writeAscii(view: DataView, offset: number, text: string): void {
@@ -84,18 +85,18 @@ function getOrCreateBridgeAudio(): HTMLAudioElement | null {
 }
 
 function clearHoldTimer(): void {
-  if (holdTimeoutTimer !== null) {
-    window.clearTimeout(holdTimeoutTimer);
-    holdTimeoutTimer = null;
+  if (clearHoldTimeout !== null) {
+    clearHoldTimeout();
+    clearHoldTimeout = null;
   }
 }
 
 /**
  * 趁用户首次点播/解锁手势窗口静默预解锁保活轨，
- * 使 iOS Safari / Android Chrome 在后台切歌空窗期允许其接棒托住 AudioSession。
+ * 使桌面端与移动端浏览器在后台切歌/重连空窗期允许其接棒，避免标签页降为无声状态被深度节流或收回 AudioSession。
  */
 export function primeBackgroundAudioBridge(): void {
-  if (bridgePrimed || !isMobileDevice()) return;
+  if (bridgePrimed) return;
   const audio = getOrCreateBridgeAudio();
   if (!audio) return;
 
@@ -121,15 +122,15 @@ export function primeBackgroundAudioBridge(): void {
 }
 
 /**
- * 仅在移动端后台切歌取链、曲末等服务端推进、或后台断联重连空窗期接棒托底，
- * 避免系统收回 AVAudioSession / MediaService 导致灵动岛消失或标签页冻结。
+ * 在后台切歌取链、曲末等服务端推进、或后台断联重连空窗期接棒托底：
+ * - 移动端：避免系统收回 AVAudioSession / MediaService 导致灵动岛消失或标签页冻结；
+ * - 桌面端：避免曲间无声瞬间触发 Chrome/Edge Intensive Wake Up Throttling（60s 定时器夹紧与媒体预加载挂起）。
  */
 export function engageBackgroundAudioBridge(
   reason = 'background_gap',
   options?: { force?: boolean },
 ): boolean {
   if (!options?.force) {
-    if (!isMobileDevice()) return false;
     if (!isAudioSessionUnlocked()) return false;
     if (typeof document !== 'undefined' && !document.hidden) return false;
   }
@@ -142,8 +143,8 @@ export function engageBackgroundAudioBridge(
 
   clearHoldTimer();
   if (typeof window !== 'undefined') {
-    holdTimeoutTimer = window.setTimeout(() => {
-      holdTimeoutTimer = null;
+    clearHoldTimeout = createWorkerTimeout(() => {
+      clearHoldTimeout = null;
       releaseBackgroundAudioBridge();
     }, MAX_BRIDGE_HOLD_MS);
   }
