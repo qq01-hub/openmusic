@@ -4,6 +4,17 @@
  */
 export const CHANGELOG_HISTORY = [
   {
+    version: 'v3.7.67',
+    date: '2026-12-12',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.67',
+    items: [
+      'Android 客户端（App）接入专属正式 Release 签名、R8 代码资源裁剪与清单去敏（移除未使用的透明浏览器组件、移除废弃 TYPE_PHONE 与后台 Service 拉起设置页），大幅降低手机安全管家误报风险；老版本 App 用户需先卸载旧版再安装新版',
+      'Android 桌面歌词样式全面焕新：彻底去除生硬黑描边，默认采用轻薄半透明圆角底板与双行歌词排版（当前句 + 译文/下一句预览），轻触呼出胶囊控制栏支持锁定、底板切换、字号调节与 6 套配色（含浅色「墨韵黑」）并持久化偏好',
+      '网页与移动端桥接新增可选双行歌词字段 lyricLine / lyricSub，保持对旧版客户端的完整向后兼容',
+      '用户邮箱注册、绑定邮箱与找回密码验证码邮件全面升级为纯内联 HTML 卡片模板（保留纯文本回退与收件箱摘要，支持大号等宽验证码双击复制及北京时间发送记录）',
+    ],
+  },
+  {
     version: 'v3.7.66',
     date: '2026-12-12',
     url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.66',

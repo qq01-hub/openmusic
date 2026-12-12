@@ -1,7 +1,7 @@
 import { ClockCircleOutlined, WarningOutlined } from '@ant-design/icons';
 import { Collapse, Empty, Space, Tag, Tooltip } from 'antd';
 import { count, time, type AccountDetail, type AccountError } from './riskControlShared';
-import { formatRelativeTime } from './utils';
+import { formatAuditIsoTime, formatExactAuditTime, formatRelativeTime } from './utils';
 
 const OPERATIONS: Record<string, string> = {
   url: '播放地址',
@@ -110,23 +110,28 @@ export default function RiskErrorBreakdown({ detail }: { detail: AccountDetail }
             label: `展开最近错误明细流（${count(breakdown.recent.length)} 条）`,
             children: (
               <div className="rd-stream">
-                {breakdown.recent.slice(0, 30).map((row, idx) => (
-                  <div key={`${row.at}:${idx}`} className="rd-stream-item is-danger">
-                    <div className="rd-stream-item__head">
-                      <Space size={6} wrap>
-                        <Tag color="error">{row.label}</Tag>
-                        <Tag color={row.status >= 500 ? 'red' : 'orange'}>HTTP {row.status}</Tag>
-                        {renderOperation(row)}
-                        <code className="rd-err-code">{row.code}</code>
-                      </Space>
-                      <Tooltip title={time(row.at)}>
-                        <span className="rd-stream-time">
-                          <ClockCircleOutlined /> {formatRelativeTime(row.at)}
-                        </span>
-                      </Tooltip>
+                {breakdown.recent.slice(0, 30).map((row, idx) => {
+                  const exactTime = formatExactAuditTime(row.at);
+                  const exactTimeWithMs = formatExactAuditTime(row.at, { withMs: true });
+                  const isoTime = formatAuditIsoTime(row.at);
+                  return (
+                    <div key={`${row.at}:${idx}`} className="rd-stream-item is-danger">
+                      <div className="rd-stream-item__head">
+                        <Space size={6} wrap>
+                          <Tag color="error">{row.label}</Tag>
+                          <Tag color={row.status >= 500 ? 'red' : 'orange'}>HTTP {row.status}</Tag>
+                          {renderOperation(row)}
+                          <code className="rd-err-code">{row.code}</code>
+                        </Space>
+                        <Tooltip title={isoTime ? `${exactTimeWithMs}（北京时间）· ${formatRelativeTime(row.at)}` : '未记录时间'}>
+                          <time className="rd-stream-time" dateTime={isoTime}>
+                            <ClockCircleOutlined /> {exactTime}
+                          </time>
+                        </Tooltip>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ),
           }]}

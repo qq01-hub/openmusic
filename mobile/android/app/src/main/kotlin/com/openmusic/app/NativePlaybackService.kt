@@ -10,8 +10,10 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -21,11 +23,14 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.LruCache
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.flutter.plugin.common.MethodChannel
@@ -36,6 +41,8 @@ import java.net.URL
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 object NativePlaybackBridge {
     @Volatile
@@ -49,6 +56,15 @@ object NativePlaybackBridge {
 }
 
 class NativePlaybackService : Service() {
+    private data class OverlayTheme(
+        val name: String,
+        val primaryColor: Int,
+        val secondaryColor: Int,
+        val shadowColor: Int,
+        val swatchColor: Int,
+        val lightSurface: Boolean = false,
+    )
+
     private data class MetadataSnapshot(
         val title: String,
         val artist: String,
@@ -68,6 +84,7 @@ class NativePlaybackService : Service() {
         val playMode: String,
         val playModeLabel: String,
         val favorited: Boolean,
+        val overlayGranted: Boolean,
         val cover: Bitmap?,
     )
 
@@ -93,6 +110,8 @@ class NativePlaybackService : Service() {
     private var canSkip = false
     private var canSeek = false
     private var lyric = ""
+    private var lyricLine = ""
+    private var lyricSub = ""
     private var playMode = "order"
     private var playModeLabel = "顺序"
     private var canChangeMode = false
@@ -113,20 +132,32 @@ class NativePlaybackService : Service() {
     private var pendingPositionUntilMs = 0L
     private var lastControlAction = ""
     private var lastControlAtMs = 0L
-    private var lyricsOverlayView: View? = null
+    private var lyricsOverlayView: LinearLayout? = null
     private var lyricsOverlayTextView: TextView? = null
+    private var lyricsOverlaySubTextView: TextView? = null
     private var lyricsOverlayLockView: TextView? = null
+    private var lyricsOverlayBackdropView: TextView? = null
+    private var lyricsOverlaySizeDownView: TextView? = null
+    private var lyricsOverlaySizeUpView: TextView? = null
+    private var lyricsOverlayThemeView: TextView? = null
     private var lyricsOverlayCloseView: TextView? = null
     private var lyricsOverlayControlsView: View? = null
     private var lyricsOverlayParams: WindowManager.LayoutParams? = null
     private var lyricsOverlayLocked = false
+    private var lyricsOverlayControlsVisible = false
+    private var lyricsOverlayBackdropEnabled = true
+    private var lyricsOverlayThemeIndex = 0
+    private var lyricsOverlayTextSizeSp = DEFAULT_OVERLAY_TEXT_SIZE_SP
+    private var lastOverlayPrimaryText = ""
+    private var lastOverlaySubText = ""
     private var overlayTouchStartX = 0
     private var overlayTouchStartY = 0
     private var overlayRawStartX = 0f
     private var overlayRawStartY = 0f
+    private var overlayDragged = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val hideLyricsOverlayControlsRunnable = Runnable {
-        lyricsOverlayControlsView?.visibility = View.GONE
+        hideLyricsOverlayControls()
     }
     private val artworkExecutor = Executors.newSingleThreadExecutor()
     @Volatile
@@ -220,6 +251,8 @@ class NativePlaybackService : Service() {
         canSkip = values["canSkip"] == true
         canSeek = values["canSeek"] == true
         lyric = values["lyric"]?.toString()?.take(180).orEmpty()
+        lyricLine = values["lyricLine"]?.toString()?.take(140).orEmpty()
+        lyricSub = values["lyricSub"]?.toString()?.take(140).orEmpty()
         playMode = values["playMode"]?.toString()?.take(32)?.ifBlank { "order" } ?: "order"
         playModeLabel = values["playModeLabel"]?.toString()?.take(32)?.ifBlank { "顺序" } ?: "顺序"
         canChangeMode = values["canChangeMode"] == true
@@ -321,6 +354,7 @@ class NativePlaybackService : Service() {
             playMode = playMode,
             playModeLabel = playModeLabel,
             favorited = favorited,
+            overlayGranted = canDrawOverlays(),
             cover = cover,
         )
         if (!foregroundStarted || nextNotification != lastNotification) {
@@ -476,7 +510,12 @@ class NativePlaybackService : Service() {
             compactActionIndexes += actionIndex
             actionIndex += 1
         }
-        builder.addAction(R.drawable.ic_notify_lyrics, "词", servicePendingIntent(ACTION_LYRICS))
+        val lyricsActionIntent = if (canDrawOverlays()) {
+            servicePendingIntent(ACTION_LYRICS)
+        } else {
+            overlayPermissionPendingIntent()
+        }
+        builder.addAction(R.drawable.ic_notify_lyrics, "词", lyricsActionIntent)
         compactActionIndexes += actionIndex
         actionIndex += 1
         if (canPause) {
@@ -535,10 +574,7 @@ class NativePlaybackService : Service() {
     }
 
     private fun handleLyricsAction() {
-        if (!canDrawOverlays()) {
-            requestOverlayPermission()
-            return
-        }
+        if (!canDrawOverlays()) return
         if (lyricsOverlayView == null) {
             showLyricsOverlay()
         } else if (!lyricsOverlayLocked) {
@@ -547,171 +583,500 @@ class NativePlaybackService : Service() {
     }
 
     private fun showLyricsOverlay() {
-        if (!canDrawOverlays()) {
-            requestOverlayPermission()
-            return
-        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !canDrawOverlays()) return
         if (lyricsOverlayView != null) {
             updateLyricsOverlayText()
+            publish()
             return
         }
+        loadLyricsOverlayPrefs()
+
+        val displayMetrics = resources.displayMetrics
+        val overlayWidth = min((displayMetrics.widthPixels * 0.90f).roundToInt(), dp(380))
+        val dragSlopPx = dp(6).toFloat()
+
         val overlayTouchListener = View.OnTouchListener { v, event ->
             val params = lyricsOverlayParams ?: return@OnTouchListener false
-            showLyricsOverlayControls()
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     overlayTouchStartX = params.x
                     overlayTouchStartY = params.y
                     overlayRawStartX = event.rawX
                     overlayRawStartY = event.rawY
+                    overlayDragged = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!lyricsOverlayLocked) {
-                        params.x = overlayTouchStartX + (event.rawX - overlayRawStartX).toInt()
-                        params.y = overlayTouchStartY + (event.rawY - overlayRawStartY).toInt()
+                    val dx = event.rawX - overlayRawStartX
+                    val dy = event.rawY - overlayRawStartY
+                    if (!overlayDragged && (abs(dx) >= dragSlopPx || abs(dy) >= dragSlopPx)) {
+                        overlayDragged = true
+                        if (!lyricsOverlayLocked) showLyricsOverlayControls()
+                    }
+                    if (overlayDragged && !lyricsOverlayLocked) {
+                        val metrics = resources.displayMetrics
+                        val maxX = max(0, (metrics.widthPixels - overlayWidth) / 2)
+                        val maxY = max(dp(16), metrics.heightPixels - dp(128))
+                        params.x = (overlayTouchStartX + dx.roundToInt()).coerceIn(-maxX, maxX)
+                        params.y = (overlayTouchStartY + dy.roundToInt()).coerceIn(dp(12), maxY)
                         runCatching { windowManager().updateViewLayout(lyricsOverlayView ?: v, params) }
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> true
+                MotionEvent.ACTION_UP -> {
+                    if (overlayDragged && !lyricsOverlayLocked) {
+                        saveLyricsOverlayPosition(params.x, params.y)
+                        scheduleHideLyricsOverlayControls()
+                    } else {
+                        if (lyricsOverlayControlsVisible) hideLyricsOverlayControls()
+                        else showLyricsOverlayControls()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> true
                 else -> false
             }
         }
+
+        val (initialPrimary, initialSub) = resolveOverlayLines()
         val lyricView = TextView(this).apply {
-            text = lyricsOverlayText()
-            setTextColor(Color.rgb(168, 85, 247))
-            setTypeface(Typeface.DEFAULT_BOLD)
-            textSize = 20f
+            text = initialPrimary
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             gravity = Gravity.CENTER
             maxLines = 2
-            setPadding(32, 18, 32, 8)
+            ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(dp(2).toFloat(), 1.08f)
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
             setOnTouchListener(overlayTouchListener)
         }
+        val subView = TextView(this).apply {
+            text = initialSub
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(10), 0, dp(10), dp(1))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(3)
+            }
+            visibility = if (initialSub.isNotBlank()) View.VISIBLE else View.GONE
+            setOnTouchListener(overlayTouchListener)
+        }
+
         val lockView = overlayActionView("锁定").apply {
             setOnClickListener {
-                showLyricsOverlayControls()
                 lyricsOverlayLocked = !lyricsOverlayLocked
-                updateLyricsOverlayLockState()
+                updateLyricsOverlayStyle()
+                showLyricsOverlayControls()
+            }
+        }
+        val backdropView = overlayActionView("底板").apply {
+            setOnClickListener {
+                lyricsOverlayBackdropEnabled = !lyricsOverlayBackdropEnabled
+                saveLyricsOverlayPrefs()
+                updateLyricsOverlayStyle()
+                showLyricsOverlayControls()
+            }
+        }
+        val sizeDownView = overlayActionView("A-").apply {
+            setOnClickListener {
+                lyricsOverlayTextSizeSp = (lyricsOverlayTextSizeSp - OVERLAY_TEXT_SIZE_STEP_SP)
+                    .coerceIn(MIN_OVERLAY_TEXT_SIZE_SP, MAX_OVERLAY_TEXT_SIZE_SP)
+                saveLyricsOverlayPrefs()
+                updateLyricsOverlayStyle()
+                showLyricsOverlayControls()
+            }
+        }
+        val sizeUpView = overlayActionView("A+").apply {
+            setOnClickListener {
+                lyricsOverlayTextSizeSp = (lyricsOverlayTextSizeSp + OVERLAY_TEXT_SIZE_STEP_SP)
+                    .coerceIn(MIN_OVERLAY_TEXT_SIZE_SP, MAX_OVERLAY_TEXT_SIZE_SP)
+                saveLyricsOverlayPrefs()
+                updateLyricsOverlayStyle()
+                showLyricsOverlayControls()
+            }
+        }
+        val themeView = overlayActionView("● 配色").apply {
+            setOnClickListener {
+                lyricsOverlayThemeIndex = (lyricsOverlayThemeIndex + 1) % OVERLAY_THEMES.size
+                saveLyricsOverlayPrefs()
+                updateLyricsOverlayStyle()
+                showLyricsOverlayControls()
             }
         }
         val closeView = overlayActionView("关闭").apply {
             setOnClickListener {
-                showLyricsOverlayControls()
-                if (!lyricsOverlayLocked) removeLyricsOverlay()
+                if (lyricsOverlayLocked) {
+                    showLyricsOverlayControls()
+                } else {
+                    removeLyricsOverlay()
+                }
             }
         }
-        val controls = LinearLayout(this).apply {
+
+        val controlsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            setPadding(dp(2), dp(8), dp(2), dp(2))
             addView(lockView)
+            addView(backdropView)
+            addView(sizeDownView)
+            addView(sizeUpView)
+            addView(themeView)
             addView(closeView)
         }
+        val controls = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            addView(controlsRow)
+        }
+
         val view = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 8)
-            setBackgroundColor(Color.TRANSPARENT)
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             setOnTouchListener(overlayTouchListener)
             addView(lyricView)
+            addView(subView)
             addView(controls)
         }
-        val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
+
+        val prefs = overlayPrefs()
+        val maxX = max(0, (displayMetrics.widthPixels - overlayWidth) / 2)
+        val maxY = max(dp(16), displayMetrics.heightPixels - dp(128))
+        val savedX = prefs.getInt(PREF_OVERLAY_X, 0).coerceIn(-maxX, maxX)
+        val savedY = prefs.getInt(PREF_OVERLAY_Y, dp(76)).coerceIn(dp(12), maxY)
+
         val params = WindowManager.LayoutParams(
+            overlayWidth,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            windowType,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = 120
+            x = savedX
+            y = savedY
         }
         runCatching {
             windowManager().addView(view, params)
             lyricsOverlayView = view
             lyricsOverlayTextView = lyricView
+            lyricsOverlaySubTextView = subView
             lyricsOverlayLockView = lockView
+            lyricsOverlayBackdropView = backdropView
+            lyricsOverlaySizeDownView = sizeDownView
+            lyricsOverlaySizeUpView = sizeUpView
+            lyricsOverlayThemeView = themeView
             lyricsOverlayCloseView = closeView
             lyricsOverlayControlsView = controls
             lyricsOverlayParams = params
             lyricsOverlayLocked = false
-            updateLyricsOverlayLockState()
+            lastOverlayPrimaryText = initialPrimary
+            lastOverlaySubText = initialSub
+            updateLyricsOverlayStyle()
             showLyricsOverlayControls()
+            publish()
         }.onFailure {
-            lyricsOverlayView = null
-            lyricsOverlayTextView = null
-            lyricsOverlayLockView = null
-            lyricsOverlayCloseView = null
-            lyricsOverlayControlsView = null
-            lyricsOverlayParams = null
-            lyricsOverlayLocked = false
-            requestOverlayPermission()
+            clearOverlayRefs()
         }
+    }
+
+    private fun clearOverlayRefs() {
+        lyricsOverlayView = null
+        lyricsOverlayTextView = null
+        lyricsOverlaySubTextView = null
+        lyricsOverlayLockView = null
+        lyricsOverlayBackdropView = null
+        lyricsOverlaySizeDownView = null
+        lyricsOverlaySizeUpView = null
+        lyricsOverlayThemeView = null
+        lyricsOverlayCloseView = null
+        lyricsOverlayControlsView = null
+        lyricsOverlayParams = null
+        lyricsOverlayLocked = false
+        lyricsOverlayControlsVisible = false
+        lastOverlayPrimaryText = ""
+        lastOverlaySubText = ""
     }
 
     private fun removeLyricsOverlay() {
         val view = lyricsOverlayView ?: return
         mainHandler.removeCallbacks(hideLyricsOverlayControlsRunnable)
         runCatching { windowManager().removeView(view) }
-        lyricsOverlayView = null
-        lyricsOverlayTextView = null
-        lyricsOverlayLockView = null
-        lyricsOverlayCloseView = null
-        lyricsOverlayControlsView = null
-        lyricsOverlayParams = null
-        lyricsOverlayLocked = false
+        clearOverlayRefs()
     }
 
     private fun updateLyricsOverlayText() {
-        val view = lyricsOverlayTextView ?: return
-        val nextText = lyricsOverlayText()
-        if (view.text?.toString() != nextText) {
-            view.text = nextText
+        val primaryView = lyricsOverlayTextView ?: return
+        val subView = lyricsOverlaySubTextView
+        val (nextPrimary, nextSub) = resolveOverlayLines()
+        if (nextPrimary != lastOverlayPrimaryText) {
+            lastOverlayPrimaryText = nextPrimary
+            primaryView.animate().cancel()
+            primaryView.text = nextPrimary
+            primaryView.alpha = 0.28f
+            primaryView.translationY = dp(4).toFloat()
+            primaryView.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(170L)
+                .start()
+        }
+        if (subView != null && nextSub != lastOverlaySubText) {
+            lastOverlaySubText = nextSub
+            subView.animate().cancel()
+            if (nextSub.isBlank()) {
+                subView.visibility = View.GONE
+            } else {
+                subView.text = nextSub
+                subView.visibility = View.VISIBLE
+                subView.alpha = 0.25f
+                subView.animate().alpha(1f).setDuration(170L).start()
+            }
         }
     }
 
-    private fun updateLyricsOverlayLockState() {
-        lyricsOverlayLockView?.text = if (lyricsOverlayLocked) "解锁" else "锁定"
-        lyricsOverlayCloseView?.setTextColor(
-            if (lyricsOverlayLocked) Color.rgb(156, 163, 175) else Color.rgb(168, 85, 247)
-        )
+    private fun updateLyricsOverlayStyle() {
+        val theme = OVERLAY_THEMES[lyricsOverlayThemeIndex.coerceIn(0, OVERLAY_THEMES.lastIndex)]
+        val primarySizeSp = lyricsOverlayTextSizeSp.coerceIn(MIN_OVERLAY_TEXT_SIZE_SP, MAX_OVERLAY_TEXT_SIZE_SP)
+        val subSizeSp = max(12f, primarySizeSp - 5f)
+        val hasSurface = lyricsOverlayBackdropEnabled || lyricsOverlayControlsVisible
+        val isLight = theme.lightSurface
+
+        lyricsOverlayTextView?.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, primarySizeSp)
+            setTextColor(theme.primaryColor)
+            if (hasSurface) {
+                setShadowLayer(dpF(2.5f), 0f, dpF(0.8f), if (isLight) Color.TRANSPARENT else Color.argb(72, 0, 0, 0))
+            } else {
+                setShadowLayer(dpF(6f), 0f, dpF(1.2f), theme.shadowColor)
+            }
+        }
+        lyricsOverlaySubTextView?.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, subSizeSp)
+            setTextColor(theme.secondaryColor)
+            if (hasSurface) {
+                setShadowLayer(dpF(1.5f), 0f, dpF(0.5f), if (isLight) Color.TRANSPARENT else Color.argb(56, 0, 0, 0))
+            } else {
+                setShadowLayer(dpF(5f), 0f, dpF(1f), theme.shadowColor)
+            }
+        }
+
+        lyricsOverlayView?.background = when {
+            lyricsOverlayControlsVisible -> overlayCardDrawable(
+                fillColor = if (isLight) Color.argb(232, 248, 249, 252) else Color.argb(204, 15, 17, 25),
+                strokeColor = if (isLight) Color.argb(38, 15, 23, 42) else Color.argb(46, 255, 255, 255),
+                radiusDp = 18f,
+            )
+            lyricsOverlayBackdropEnabled -> overlayCardDrawable(
+                fillColor = if (isLight) Color.argb(208, 248, 249, 252) else Color.argb(148, 15, 17, 25),
+                strokeColor = if (isLight) Color.argb(28, 15, 23, 42) else Color.argb(32, 255, 255, 255),
+                radiusDp = 18f,
+            )
+            else -> null
+        }
+
+        val pillFill = if (isLight) Color.argb(22, 15, 23, 42) else Color.argb(34, 255, 255, 255)
+        val pillStroke = if (isLight) Color.argb(34, 15, 23, 42) else Color.argb(42, 255, 255, 255)
+        val pillText = if (isLight) Color.rgb(30, 41, 59) else Color.argb(232, 255, 255, 255)
+        val pillMuted = if (isLight) Color.argb(95, 30, 41, 59) else Color.argb(100, 255, 255, 255)
+
+        lyricsOverlayLockView?.apply {
+            text = if (lyricsOverlayLocked) "解锁" else "锁定"
+            setTextColor(
+                if (lyricsOverlayLocked) {
+                    if (isLight) Color.rgb(180, 83, 9) else Color.rgb(252, 211, 77)
+                } else {
+                    pillText
+                },
+            )
+            background = overlayPillDrawable(
+                fillColor = if (lyricsOverlayLocked) Color.argb(56, 245, 158, 11) else pillFill,
+                strokeColor = if (lyricsOverlayLocked) Color.argb(140, 245, 158, 11) else pillStroke,
+            )
+        }
+        lyricsOverlayBackdropView?.apply {
+            text = "底板"
+            setTextColor(if (lyricsOverlayBackdropEnabled) pillText else pillMuted)
+            background = overlayPillDrawable(
+                fillColor = if (lyricsOverlayBackdropEnabled) {
+                    if (isLight) Color.argb(42, 15, 23, 42) else Color.argb(74, 255, 255, 255)
+                } else {
+                    pillFill
+                },
+                strokeColor = if (lyricsOverlayBackdropEnabled) {
+                    if (isLight) Color.argb(76, 15, 23, 42) else Color.argb(136, 255, 255, 255)
+                } else {
+                    pillStroke
+                },
+            )
+        }
+        lyricsOverlaySizeDownView?.apply {
+            val canShrink = primarySizeSp > MIN_OVERLAY_TEXT_SIZE_SP + 0.05f
+            setTextColor(if (canShrink) pillText else pillMuted)
+            background = overlayPillDrawable(pillFill, pillStroke)
+        }
+        lyricsOverlaySizeUpView?.apply {
+            val canGrow = primarySizeSp < MAX_OVERLAY_TEXT_SIZE_SP - 0.05f
+            setTextColor(if (canGrow) pillText else pillMuted)
+            background = overlayPillDrawable(pillFill, pillStroke)
+        }
+        lyricsOverlayThemeView?.apply {
+            text = "● ${theme.name}"
+            setTextColor(theme.swatchColor)
+            background = overlayPillDrawable(pillFill, pillStroke)
+        }
+        lyricsOverlayCloseView?.apply {
+            setTextColor(
+                if (lyricsOverlayLocked) {
+                    pillMuted
+                } else if (isLight) {
+                    Color.rgb(220, 38, 38)
+                } else {
+                    Color.rgb(252, 165, 165)
+                },
+            )
+            background = overlayPillDrawable(
+                fillColor = if (lyricsOverlayLocked) pillFill else Color.argb(40, 239, 68, 68),
+                strokeColor = if (lyricsOverlayLocked) pillStroke else Color.argb(104, 248, 113, 113),
+            )
+        }
     }
 
     private fun showLyricsOverlayControls() {
         val controls = lyricsOverlayControlsView ?: return
-        controls.visibility = View.VISIBLE
+        lyricsOverlayControlsVisible = true
+        controls.animate().cancel()
+        if (controls.visibility != View.VISIBLE) {
+            controls.alpha = 0f
+            controls.visibility = View.VISIBLE
+        }
+        controls.animate().alpha(1f).setDuration(150L).start()
+        updateLyricsOverlayStyle()
+        scheduleHideLyricsOverlayControls()
+    }
+
+    private fun scheduleHideLyricsOverlayControls() {
         mainHandler.removeCallbacks(hideLyricsOverlayControlsRunnable)
-        mainHandler.postDelayed(hideLyricsOverlayControlsRunnable, 3000L)
+        mainHandler.postDelayed(hideLyricsOverlayControlsRunnable, OVERLAY_CONTROLS_HIDE_MS)
+    }
+
+    private fun hideLyricsOverlayControls() {
+        val controls = lyricsOverlayControlsView ?: return
+        mainHandler.removeCallbacks(hideLyricsOverlayControlsRunnable)
+        lyricsOverlayControlsVisible = false
+        updateLyricsOverlayStyle()
+        controls.animate().cancel()
+        controls.animate()
+            .alpha(0f)
+            .setDuration(140L)
+            .withEndAction {
+                if (!lyricsOverlayControlsVisible) {
+                    controls.visibility = View.GONE
+                }
+            }
+            .start()
     }
 
     private fun overlayActionView(label: String): TextView {
         return TextView(this).apply {
             text = label
-            setTextColor(Color.rgb(168, 85, 247))
-            textSize = 13f
+            setTextColor(Color.argb(235, 255, 255, 255))
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER
-            setPadding(18, 8, 18, 8)
+            isSingleLine = true
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginStart = dp(2)
+                marginEnd = dp(2)
+            }
             isClickable = true
             isFocusable = true
         }
     }
 
-    private fun lyricsOverlayText(): String {
-        return lyric.ifBlank {
-            if (artist.isBlank()) title else "$title - $artist"
+    private fun overlayCardDrawable(fillColor: Int, strokeColor: Int, radiusDp: Float): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpF(radiusDp)
+            setColor(fillColor)
+            setStroke(max(1, dp(1)), strokeColor)
         }
     }
 
+    private fun overlayPillDrawable(fillColor: Int, strokeColor: Int): GradientDrawable {
+        return overlayCardDrawable(fillColor, strokeColor, 999f)
+    }
+
+    private fun resolveOverlayLines(): Pair<String, String> {
+        val cleanLine = lyricLine.trim()
+        val cleanSub = lyricSub.trim()
+        if (cleanLine.isNotEmpty()) {
+            return cleanLine to (if (cleanSub == cleanLine) "" else cleanSub)
+        }
+        val cleanLegacy = lyric.trim()
+        if (cleanLegacy.isNotEmpty()) {
+            val sep = cleanLegacy.indexOf(" / ")
+            if (sep > 0) {
+                val main = cleanLegacy.substring(0, sep).trim()
+                val sub = cleanLegacy.substring(sep + 3).trim()
+                if (main.isNotEmpty()) return main to (if (sub == main) "" else sub)
+            }
+            return cleanLegacy to ""
+        }
+        return title to artist
+    }
+
+    private fun overlayPrefs(): SharedPreferences {
+        return getSharedPreferences(OVERLAY_PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private fun loadLyricsOverlayPrefs() {
+        val prefs = overlayPrefs()
+        lyricsOverlayThemeIndex = prefs.getInt(PREF_OVERLAY_THEME, 0).coerceIn(0, OVERLAY_THEMES.lastIndex)
+        lyricsOverlayTextSizeSp = prefs.getFloat(PREF_OVERLAY_SIZE, DEFAULT_OVERLAY_TEXT_SIZE_SP)
+            .coerceIn(MIN_OVERLAY_TEXT_SIZE_SP, MAX_OVERLAY_TEXT_SIZE_SP)
+        lyricsOverlayBackdropEnabled = prefs.getBoolean(PREF_OVERLAY_BACKDROP, true)
+    }
+
+    private fun saveLyricsOverlayPrefs() {
+        overlayPrefs().edit()
+            .putInt(PREF_OVERLAY_THEME, lyricsOverlayThemeIndex)
+            .putFloat(PREF_OVERLAY_SIZE, lyricsOverlayTextSizeSp)
+            .putBoolean(PREF_OVERLAY_BACKDROP, lyricsOverlayBackdropEnabled)
+            .apply()
+    }
+
+    private fun saveLyricsOverlayPosition(x: Int, y: Int) {
+        overlayPrefs().edit()
+            .putInt(PREF_OVERLAY_X, x)
+            .putInt(PREF_OVERLAY_Y, y)
+            .apply()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
+
+    private fun dpF(value: Float): Float = value * resources.displayMetrics.density
+
     private fun canDrawOverlays(): Boolean {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)
     }
 
     private fun favoriteIconRes(): Int {
@@ -728,12 +1093,16 @@ class NativePlaybackService : Service() {
         }
     }
 
-    private fun requestOverlayPermission() {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(MainActivity.EXTRA_REQUEST_OVERLAY_PERMISSION, true)
-        }
-        startActivity(intent)
+    private fun overlayPermissionPendingIntent(): PendingIntent {
+        return PendingIntent.getActivity(
+            this,
+            ACTION_LYRICS.hashCode(),
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(MainActivity.EXTRA_REQUEST_OVERLAY_PERMISSION, true)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     private fun windowManager(): WindowManager {
@@ -817,6 +1186,63 @@ class NativePlaybackService : Service() {
         private const val LOCAL_ACTION_CONFIRM_TIMEOUT_MS = 2_500L
         private const val POSITION_ACK_TOLERANCE_MS = 1_500L
         private const val CONTROL_DEBOUNCE_MS = 500L
+        private const val OVERLAY_CONTROLS_HIDE_MS = 3_500L
+        private const val DEFAULT_OVERLAY_TEXT_SIZE_SP = 19f
+        private const val MIN_OVERLAY_TEXT_SIZE_SP = 15f
+        private const val MAX_OVERLAY_TEXT_SIZE_SP = 26f
+        private const val OVERLAY_TEXT_SIZE_STEP_SP = 1.5f
+        private const val OVERLAY_PREFS_NAME = "openmusic_lyrics_overlay"
+        private const val PREF_OVERLAY_THEME = "theme_index"
+        private const val PREF_OVERLAY_SIZE = "text_size_sp"
+        private const val PREF_OVERLAY_BACKDROP = "backdrop_enabled"
+        private const val PREF_OVERLAY_X = "pos_x"
+        private const val PREF_OVERLAY_Y = "pos_y"
+
+        private val OVERLAY_THEMES = listOf(
+            OverlayTheme(
+                name = "极光白",
+                primaryColor = Color.WHITE,
+                secondaryColor = Color.argb(178, 255, 255, 255),
+                shadowColor = Color.argb(150, 0, 0, 0),
+                swatchColor = Color.WHITE,
+            ),
+            OverlayTheme(
+                name = "墨韵黑",
+                primaryColor = Color.rgb(24, 24, 27),
+                secondaryColor = Color.argb(168, 24, 24, 27),
+                shadowColor = Color.argb(190, 255, 255, 255),
+                swatchColor = Color.rgb(39, 39, 42),
+                lightSurface = true,
+            ),
+            OverlayTheme(
+                name = "绯樱红",
+                primaryColor = Color.rgb(255, 130, 146),
+                secondaryColor = Color.argb(185, 255, 218, 224),
+                shadowColor = Color.argb(155, 24, 6, 12),
+                swatchColor = Color.rgb(251, 113, 133),
+            ),
+            OverlayTheme(
+                name = "云霞紫",
+                primaryColor = Color.rgb(216, 180, 254),
+                secondaryColor = Color.argb(185, 237, 233, 254),
+                shadowColor = Color.argb(155, 16, 8, 30),
+                swatchColor = Color.rgb(192, 132, 252),
+            ),
+            OverlayTheme(
+                name = "晴空青",
+                primaryColor = Color.rgb(103, 232, 249),
+                secondaryColor = Color.argb(185, 207, 250, 254),
+                shadowColor = Color.argb(155, 6, 20, 28),
+                swatchColor = Color.rgb(34, 211, 238),
+            ),
+            OverlayTheme(
+                name = "暖阳金",
+                primaryColor = Color.rgb(253, 230, 138),
+                secondaryColor = Color.argb(185, 254, 243, 199),
+                shadowColor = Color.argb(155, 26, 16, 6),
+                swatchColor = Color.rgb(251, 191, 36),
+            ),
+        )
 
         fun show(context: Context, data: Map<String, Any?>) {
             val intent = Intent(context, NativePlaybackService::class.java).setAction(ACTION_UPDATE)

@@ -53,10 +53,30 @@ jobs:
           test -f android/settings.gradle.kts
           test -f android/app/src/main/AndroidManifest.xml
 
+      - name: Prepare Release Signing Keystore
+        if: inputs.build_type == 'release'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::正式版 APK 构建需要配置 Repository Secrets: ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD（切勿使用公共 debug 签名发布）。"
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/openmusic-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          echo "OM_ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
       - name: Build APK
         working-directory: mobile
         env:
           OM_SERVER_URL: ${{ inputs.server_url }}
+          OM_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          OM_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          OM_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ "${{ inputs.build_type }}" = "release" ]; then
             node scripts/build-flutter-apk.mjs --release --server-url="$OM_SERVER_URL"
@@ -65,6 +85,11 @@ jobs:
             node scripts/build-flutter-apk.mjs --server-url="$OM_SERVER_URL"
             cp build/app/outputs/flutter-apk/app-debug.apk ../openmusic.apk
           fi
+
+      - name: Cleanup Release Keystore
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/openmusic-release.jks"
 
       - name: Prepare server download
         run: |

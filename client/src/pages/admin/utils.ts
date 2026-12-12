@@ -42,6 +42,46 @@ export function formatAuditTime(at: number) {
   }
 }
 
+const SHANGHAI_EXACT_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** 明确北京时间展示，如「2026-12-12 13:20:05」（可选附带毫秒，供证据流精确分析） */
+export function formatExactAuditTime(
+  at: number | null | undefined,
+  options?: { withMs?: boolean },
+): string {
+  const ts = Number(at);
+  if (!Number.isFinite(ts) || ts <= 0) return '未记录';
+  const date = new Date(ts);
+  if (Number.isNaN(date.getTime())) return '未记录';
+  try {
+    const parts = SHANGHAI_EXACT_TIME_FORMATTER.formatToParts(date);
+    const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value || '';
+    const base = `${pick('year')}-${pick('month')}-${pick('day')} ${pick('hour')}:${pick('minute')}:${pick('second')}`;
+    if (options?.withMs) {
+      return `${base}.${String(date.getMilliseconds()).padStart(3, '0')}`;
+    }
+    return base;
+  } catch {
+    return formatAuditTime(ts);
+  }
+}
+
+export function formatAuditIsoTime(at: number | null | undefined): string | undefined {
+  const ts = Number(at);
+  if (!Number.isFinite(ts) || ts <= 0) return undefined;
+  const date = new Date(ts);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
 /** 相对时间，如「刚刚」「5 分钟前」「2 小时前」「3 天前」 */
 export function formatRelativeTime(at: number | null | undefined): string {
   const ts = Number(at) || 0;

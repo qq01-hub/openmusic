@@ -14,13 +14,24 @@ flutter run --dart-define=OM_FLAVOR=local --dart-define=OM_SERVER_URL=http://10.
 
 详细的模拟器与真机地址配置见 [LOCAL.md](./LOCAL.md)，桥接事件和原生工具见 [WEB_SHELL.md](./WEB_SHELL.md)。
 
+## 正式 Release 签名（必做）
+
+正式版 APK 必须使用你专属的永久 Release 签名证书（不能使用 Android 默认 `debug.keystore`，否则会被手机安全管家直接标为高危风险且无法通过厂商白名单申诉）。首次在本机打包前，先生成一份私有密钥（已由 `.gitignore` 忽略，**严禁提交到仓库**，请务必妥善备份）：
+
+```powershell
+cd mobile
+node scripts/init-android-keystore.mjs --cn="OpenMusic" --org="OpenMusic"
+```
+
+如需通过 GitHub Actions（`Flutter Android APK`）打正式包，请将生成的 Keystore 转为 Base64 并配置 4 个 Repository Secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。
+
 ## 构建
 
 ```powershell
 node scripts/build-flutter-apk.mjs --release --server-url=https://your-host
 ```
 
-脚本会在 release 打包前仅递增本机 `.android-version.local`（已被 Git 忽略）中的可见版本号和 Android 构建号，并将 APK 复制到 `../server/downloads/openmusic.apk`。仓库内的 `pubspec.yaml` 始终保持基线 `1.0.0+1`，新拉取项目会从该版本开始。仅临时重打同一版本时可加 `--no-version-bump`。
+脚本会在 release 打包前校验正式签名、递增本机 `.android-version.local`（已被 Git 忽略）中的可见版本号和 Android 构建号、开启 R8 代码与资源裁剪，并在打包后校验签名证书与输出 SHA-256 指纹，最后将 APK 复制到 `../server/downloads/openmusic.apk`。仓库内的 `pubspec.yaml` 始终保持基线 `1.0.0+1`，新拉取项目会从该版本开始。仅临时重打同一版本时可加 `--no-version-bump`。
 
 ## iOS 系统媒体兼容
 

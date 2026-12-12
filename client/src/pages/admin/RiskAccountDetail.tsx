@@ -38,7 +38,7 @@ import {
   type HumanChallengeState,
   type Policy,
 } from './riskControlShared';
-import { adminFetch, formatRelativeTime } from './utils';
+import { adminFetch, formatAuditIsoTime, formatExactAuditTime, formatRelativeTime } from './utils';
 
 const SOCKET_EVENTS: Record<string, string> = {
   skip_song: '跳过歌曲', finish_song: '结束歌曲', set_room_fm_mode: '设置漫游模式',
@@ -361,7 +361,7 @@ export default function RiskAccountDetail({
         <div className="rd-card-header">
           <div>
             <h3>请求与响应证据流</h3>
-            <p>按时间倒序展示已采集执行结果的业务请求，左色带标示响应结果</p>
+            <p>按时间倒序展示已采集执行结果的业务请求（北京时间），左色带标示响应结果</p>
           </div>
           <Space size={8} wrap>
             <Select
@@ -389,6 +389,9 @@ export default function RiskAccountDetail({
                 const opLabel = row.kind === 'socket'
                   ? SOCKET_EVENTS[row.event || ''] || '历史实时操作'
                   : OPERATIONS[row.operation] || '其他请求';
+                const exactTime = formatExactAuditTime(row.at);
+                const exactTimeWithMs = formatExactAuditTime(row.at, { withMs: true });
+                const isoTime = formatAuditIsoTime(row.at);
                 return (
                   <div key={row.id} className={`rd-stream-item ${tone}`}>
                     <div className="rd-stream-item__head">
@@ -400,10 +403,10 @@ export default function RiskAccountDetail({
                           </button>
                         ) : null}
                       </Space>
-                      <Tooltip title={time(row.at)}>
-                        <span className="rd-stream-time">
-                          <ClockCircleOutlined /> {formatRelativeTime(row.at)}
-                        </span>
+                      <Tooltip title={isoTime ? `${exactTimeWithMs}（北京时间）· ${formatRelativeTime(row.at)}` : '未记录时间'}>
+                        <time className="rd-stream-time" dateTime={isoTime}>
+                          <ClockCircleOutlined /> {exactTime}
+                        </time>
                       </Tooltip>
                     </div>
                     <div className="rd-stream-item__body">

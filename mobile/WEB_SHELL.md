@@ -88,6 +88,8 @@ window.flutter_inappwebview.callHandler('omPlayerState', {
   canSkip: permissions.canSkip,
   canSeek: permissions.canSeek,
   lyric: currentLyric,
+  lyricLine: currentLyricLine,
+  lyricSub: currentLyricTranslationOrNext,
   playMode: room.playMode,
   playModeLabel: playModeLabel,
   canChangeMode: permissions.canChangeMode,
@@ -105,7 +107,7 @@ window.addEventListener('omNativePlayerCommand', ({ detail }) => {
 });
 ```
 
-`lyrics` 仅是当前可显示的歌词文本；没有歌词时传空字符串。`toggleMode` 必须由网页先检查控播权限，`toggleFavorite` 只操作当前用户自己的收藏。原生端的「词」按钮会在未授权时引导到悬浮窗权限页，获准后显示紫色桌面歌词浮窗；浮窗可拖动，点击歌词时显示「锁定 / 解锁 / 关闭」按钮并在无操作 3 秒后自动隐藏，可通过「锁定 / 解锁」切换位置锁定，锁定后必须先解锁才能移动或关闭。
+`lyrics` / `lyric` 仅是当前可显示的歌词文本（兼容旧客户端）；新增可选字段 `lyricLine`（当前句原文）与 `lyricSub`（译文或下一句预览，无则空字符串），旧客户端自动忽略，新版 Android 桌面歌词在缺少新字段时自动兼容拆分旧 `lyric`。`toggleMode` 必须由网页先检查控播权限，`toggleFavorite` 只操作当前用户自己的收藏。原生端的「词」按钮在未授予悬浮窗权限时由通知栏直接打开应用并弹出说明对话框，经用户确认后再前往系统悬浮窗权限页（后台播放服务不再主动 `startActivity`），获准后在 Android 8.0 及以上使用 `TYPE_APPLICATION_OVERLAY` 显示轻薄半透明圆角底板双行桌面歌词浮窗（默认极光白无硬描边，柔和阴影通透耐看）；浮窗可拖动并记忆位置，轻触歌词呼出胶囊控制栏（支持「锁定/解锁」「底板开/关」「A-/A+ 字号」「极光白/墨韵黑/绯樱红/云霞紫/晴空青/暖阳金 6 套配色」与「关闭」，3.5 秒无操作自动淡出，所有偏好本地持久化），锁定后必须先解锁才能移动或关闭。通知权限仅在首次播放同步媒体通知时按需申请，不在冷启动瞬间强弹。
 
 网页可调用的 Android 原生工具是受限白名单，避免把任意 Intent 暴露给不可信页面：
 

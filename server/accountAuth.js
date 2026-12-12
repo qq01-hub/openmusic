@@ -337,24 +337,259 @@ function assertSmtpConfigured(config = getRuntimeConfig()) {
   return from;
 }
 
+const EMAIL_SENT_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+function escapeEmailHtml(value) {
+  return String(value ?? '')
+    .replace(/&/gu, '&amp;')
+    .replace(/</gu, '&lt;')
+    .replace(/>/gu, '&gt;')
+    .replace(/"/gu, '&quot;')
+    .replace(/'/gu, '&#39;');
+}
+
+function normalizeEmailSiteUrl(rawUrl) {
+  const text = String(rawUrl || '').trim();
+  if (!text) return null;
+  try {
+    const parsed = new URL(text);
+    if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
+      return null;
+    }
+    return {
+      href: parsed.origin,
+      host: parsed.host,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function formatEmailSentTime(sentAt) {
+  const date = new Date(Number.isFinite(Number(sentAt)) && Number(sentAt) > 0 ? Number(sentAt) : Date.now());
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    const parts = EMAIL_SENT_TIME_FORMATTER.formatToParts(date);
+    const pick = (type) => parts.find((part) => part.type === type)?.value || '';
+    return `${pick('year')}-${pick('month')}-${pick('day')} ${pick('hour')}:${pick('minute')}`;
+  } catch {
+    return '';
+  }
+}
+
+const EMAIL_VERIFICATION_TEMPLATES = {
+  register: {
+    subject: 'OpenMusic 注册验证码',
+    badgeText: '注册验证',
+    badgeBg: '#fff1f2',
+    badgeBorder: '#fecdd3',
+    badgeColor: '#e11d48',
+    headline: '欢迎加入 OpenMusic',
+    intro: '你正在使用此邮箱注册 OpenMusic 账户，请在页面中输入下方 6 位验证码完成验证。',
+    actionLabel: '注册',
+    noticeBg: '#f8fafc',
+    noticeBorder: '#e2e8f0',
+    noticeDot: '#94a3b8',
+    noticeTitleColor: '#334155',
+    noticeBodyColor: '#64748b',
+  },
+  bind: {
+    subject: 'OpenMusic 绑定邮箱验证码',
+    badgeText: '邮箱绑定',
+    badgeBg: '#eff6ff',
+    badgeBorder: '#bfdbfe',
+    badgeColor: '#2563eb',
+    headline: '验证你的绑定邮箱',
+    intro: '你正在将此邮箱绑定至 OpenMusic 账户，绑定后可用于邮箱密码登录与安全找回。',
+    actionLabel: '绑定邮箱',
+    noticeBg: '#f8fafc',
+    noticeBorder: '#e2e8f0',
+    noticeDot: '#60a5fa',
+    noticeTitleColor: '#334155',
+    noticeBodyColor: '#64748b',
+  },
+  'password-reset': {
+    subject: 'OpenMusic 找回密码验证码',
+    badgeText: '安全验证',
+    badgeBg: '#fffbeb',
+    badgeBorder: '#fde68a',
+    badgeColor: '#b45309',
+    headline: '重置你的登录密码',
+    intro: '我们收到了你的密码找回请求，请在页面中输入下方 6 位验证码继续重置密码。',
+    actionLabel: '找回密码',
+    noticeBg: '#fffbeb',
+    noticeBorder: '#fde68a',
+    noticeDot: '#f59e0b',
+    noticeTitleColor: '#92400e',
+    noticeBodyColor: '#78350f',
+  },
+};
+
+export function buildEmailVerificationMessage({
+  code,
+  purpose = 'register',
+  ttlSec = EMAIL_CODE_TTL_SEC,
+  siteUrl = '',
+  sentAt = Date.now(),
+}) {
+  const tpl = EMAIL_VERIFICATION_TEMPLATES[purpose] || EMAIL_VERIFICATION_TEMPLATES.register;
+  const ttlMinutes = Math.max(1, Math.floor((Number(ttlSec) || EMAIL_CODE_TTL_SEC) / 60));
+  const safeCodeText = String(code ?? '').trim();
+  const safeCodeHtml = escapeEmailHtml(safeCodeText);
+  const sentTimeText = formatEmailSentTime(sentAt);
+  const site = normalizeEmailSiteUrl(siteUrl);
+
+  const preheaderText = `你的 OpenMusic ${tpl.actionLabel}验证码是 ${safeCodeText}，${ttlMinutes} 分钟内有效，请勿泄露给他人。`;
+  const textLines = [
+    `你的 OpenMusic ${tpl.actionLabel}验证码是：${safeCodeText}`,
+    `验证码 ${ttlMinutes} 分钟内有效，请勿泄露给他人。`,
+    '如果不是你本人操作，请直接忽略本邮件，你的账户不会产生任何变更。',
+    ...(sentTimeText ? [`发送时间：${sentTimeText}（北京时间）`] : []),
+    ...(site ? [`站点地址：${site.href}`] : []),
+  ];
+
+  const footerRightHtml = site
+    ? `<a href="${escapeEmailHtml(site.href)}" target="_blank" rel="noopener noreferrer" style="color:#64748b;text-decoration:none;font-weight:500;">${escapeEmailHtml(site.host)}</a>`
+    : '<span style="color:#94a3b8;">OpenMusic 账户安全中心</span>';
+
+  const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <meta name="color-scheme" content="light" />
+  <meta name="supported-color-schemes" content="light" />
+  <title>${escapeEmailHtml(tpl.subject)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827;-webkit-font-smoothing:antialiased;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:#f3f4f6;">
+    ${escapeEmailHtml(preheaderText)}&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;
+  </div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f3f4f6;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;background-color:#ffffff;border-radius:18px;border:1px solid #e5e7eb;border-collapse:separate;overflow:hidden;box-shadow:0 12px 32px rgba(15,23,42,0.06);">
+          <tr>
+            <td style="height:4px;line-height:4px;font-size:0;border-radius:17px 17px 0 0;background-color:#ff4d55;background-image:linear-gradient(90deg,#ff4d55 0%,#ff756b 55%,#fb7185 100%);">&nbsp;</td>
+          </tr>
+          <tr>
+            <td style="padding:28px 32px 26px 32px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td valign="middle">
+                    <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        <td valign="middle" style="padding-right:12px;">
+                          <table role="presentation" width="38" height="38" cellpadding="0" cellspacing="0" border="0" style="width:38px;height:38px;border-radius:50%;background-color:#18181b;background-image:radial-gradient(circle at 35% 30%,#3f3f46 0%,#18181b 68%);">
+                            <tr>
+                              <td align="center" valign="middle" style="font-size:0;line-height:0;">
+                                <span style="display:inline-block;width:4px;height:4px;border-radius:50%;background-color:#ffffff;border:5px solid #ff4d55;box-sizing:content-box;"></span>
+                              </td>
+                            </tr>
+                          </table>
+                        </td>
+                        <td valign="middle">
+                          <div style="font-size:17px;font-weight:700;color:#111827;letter-spacing:-0.02em;line-height:1.2;">OpenMusic</div>
+                          <div style="font-size:12px;color:#6b7280;margin-top:2px;line-height:1.2;">一起听歌 · 实时同步点歌房</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;line-height:1.2;background-color:${tpl.badgeBg};border:1px solid ${tpl.badgeBorder};color:${tpl.badgeColor};white-space:nowrap;">${escapeEmailHtml(tpl.badgeText)}</span>
+                  </td>
+                </tr>
+              </table>
+
+              <div style="height:1px;background-color:#f1f5f9;margin:22px 0 24px 0;font-size:0;line-height:0;">&nbsp;</div>
+
+              <h1 style="margin:0 0 10px 0;font-size:21px;font-weight:700;color:#0f172a;letter-spacing:-0.01em;line-height:1.35;">${escapeEmailHtml(tpl.headline)}</h1>
+              <p style="margin:0 0 22px 0;font-size:14px;line-height:1.7;color:#475569;">${escapeEmailHtml(tpl.intro)}</p>
+
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f8fafc;background-image:linear-gradient(180deg,#fffafb 0%,#f8fafc 100%);border:1px solid #eceef2;border-radius:14px;">
+                <tr>
+                  <td align="center" style="padding:22px 20px 20px 20px;">
+                    <div style="font-size:12px;font-weight:500;color:#64748b;letter-spacing:0.06em;margin-bottom:12px;">本次${escapeEmailHtml(tpl.actionLabel)}验证码（双击可全选复制）</div>
+                    <div style="font-family:ui-monospace,'SFMono-Regular',Menlo,Monaco,Consolas,'Liberation Mono',monospace;font-size:36px;font-weight:700;letter-spacing:10px;padding-left:10px;line-height:1.25;color:#0f172a;">${safeCodeHtml}</div>
+                    <div style="margin-top:14px;">
+                      <span style="display:inline-block;padding:4px 12px;border-radius:999px;background-color:#ffffff;border:1px solid #e2e8f0;font-size:12px;color:#64748b;line-height:1.3;">
+                        <span style="color:#ff4d55;font-weight:600;">${ttlMinutes} 分钟</span> 内有效 · 仅限本次验证使用
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:20px;background-color:${tpl.noticeBg};border-radius:12px;border:1px solid ${tpl.noticeBorder};">
+                <tr>
+                  <td style="padding:13px 15px;">
+                    <div style="font-size:12px;font-weight:600;color:${tpl.noticeTitleColor};margin-bottom:5px;line-height:1.4;">
+                      <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background-color:${tpl.noticeDot};vertical-align:middle;margin-right:6px;"></span><span style="vertical-align:middle;">安全提示</span>
+                    </div>
+                    <div style="font-size:12px;line-height:1.65;color:${tpl.noticeBodyColor};">
+                      请勿将此验证码泄露给任何人，工作人员绝不会向你索要验证码。如非你本人发起此操作，请直接忽略本邮件，你的账户不会产生任何变更。
+                    </div>
+                  </td>
+                </tr>
+              </table>
+
+              <div style="height:1px;background-color:#f1f5f9;margin:24px 0 16px 0;font-size:0;line-height:0;">&nbsp;</div>
+
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:12px;color:#94a3b8;line-height:1.5;">
+                <tr>
+                  <td align="left" valign="middle">${sentTimeText ? `发送于 ${escapeEmailHtml(sentTimeText)}（北京时间）` : 'OpenMusic'}</td>
+                  <td align="right" valign="middle">${footerRightHtml}</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;margin-top:14px;">
+          <tr>
+            <td align="center" style="font-size:11px;line-height:1.6;color:#9ca3af;">
+              此邮件由 OpenMusic 系统自动发送，请勿直接回复。
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+  return {
+    subject: tpl.subject,
+    text: textLines.join('\n'),
+    html,
+  };
+}
+
 async function sendRegistrationCodeBySmtp({ email, code, purpose = 'register' }) {
   const config = getRuntimeConfig();
   const from = assertSmtpConfigured(config);
   const transporter = createSmtpTransporter(config);
+  const mail = buildEmailVerificationMessage({
+    code,
+    purpose,
+    ttlSec: EMAIL_CODE_TTL_SEC,
+    siteUrl: config.seoCanonicalUrl,
+  });
   try {
     await transporter.sendMail({
       from,
       to: email,
-      subject: purpose === 'password-reset'
-        ? 'OpenMusic 找回密码验证码'
-        : purpose === 'bind'
-          ? 'OpenMusic 绑定邮箱验证码'
-          : 'OpenMusic 注册验证码',
-      text: purpose === 'password-reset'
-        ? `你的 OpenMusic 找回密码验证码是：${code}\n验证码 ${Math.floor(EMAIL_CODE_TTL_SEC / 60)} 分钟内有效，请勿泄露给他人\n如果不是你本人操作，请忽略本邮件`
-        : purpose === 'bind'
-          ? `你的 OpenMusic 绑定邮箱验证码是：${code}\n验证码 ${Math.floor(EMAIL_CODE_TTL_SEC / 60)} 分钟内有效，请勿泄露给他人\n如果不是你本人操作，请忽略本邮件`
-          : `你的 OpenMusic 注册验证码是：${code}\n验证码 ${Math.floor(EMAIL_CODE_TTL_SEC / 60)} 分钟内有效，请勿泄露给他人`,
+      subject: mail.subject,
+      text: mail.text,
+      html: mail.html,
     });
     emailLogger.info('验证码邮件已提交 SMTP', { purpose, emailHash: emailHash(email).slice(0, 16) });
   } catch (error) {

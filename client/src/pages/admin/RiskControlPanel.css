@@ -893,7 +893,15 @@
 .rd-stream-item.is-warn { border-left-color: #f59e0b; background: #fffdf7; }
 .rd-stream-item.is-danger { border-left-color: #ef4444; background: #fffafa; }
 .rd-stream-item__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.rd-stream-time { font-size: 12px; color: #64748b; display: inline-flex; align-items: center; gap: 4px; }
+.rd-stream-time {
+  font-size: 12px;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 .rd-stream-item__body { font-size: 13px; color: #334155; }
 
 .rd-pager { margin-top: 14px; display: flex; justify-content: flex-end; }

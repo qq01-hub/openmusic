@@ -1,8 +1,10 @@
 package com.openmusic.app
 
 import io.flutter.embedding.android.FlutterActivity
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -14,6 +16,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var notificationPermissionRequested = false
     private var waitingForOverlayPermission = false
+    private var overlayPromptDialog: AlertDialog? = null
     private var nativeChannel: MethodChannel? = null
     private var pendingOAuthCallbackUrl: String? = null
 
@@ -98,7 +101,6 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
-        requestNotificationPermissionIfNeeded()
         consumeOverlayPermissionRequest(intent)
         if (waitingForOverlayPermission && canDrawOverlays()) {
             waitingForOverlayPermission = false
@@ -117,6 +119,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        overlayPromptDialog?.dismiss()
+        overlayPromptDialog = null
         if (isFinishing) {
             nativeChannel = null
             NativePlaybackBridge.channel = null
@@ -171,17 +175,37 @@ class MainActivity : FlutterActivity() {
     private fun consumeOverlayPermissionRequest(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_REQUEST_OVERLAY_PERMISSION, false) != true) return
         intent.removeExtra(EXTRA_REQUEST_OVERLAY_PERMISSION)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (canDrawOverlays()) {
             NativePlaybackService.showLyricsOverlay(this)
             return
         }
-        waitingForOverlayPermission = true
-        val uri = Uri.parse("package:$packageName")
-        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, uri))
+        if (overlayPromptDialog?.isShowing == true) return
+        overlayPromptDialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("开启桌面歌词")
+            .setMessage("桌面歌词需要系统「悬浮窗」权限，仅用于在屏幕上方显示当前播放歌词，不会读取或遮挡其他应用内容。是否前往系统设置开启？")
+            .setNegativeButton("暂不开启") { dialog, _ ->
+                waitingForOverlayPermission = false
+                dialog.dismiss()
+            }
+            .setPositiveButton("前往开启") { dialog, _ ->
+                dialog.dismiss()
+                waitingForOverlayPermission = true
+                val uri = Uri.parse("package:$packageName")
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, uri))
+                }.onFailure {
+                    waitingForOverlayPermission = false
+                }
+            }
+            .setOnDismissListener {
+                overlayPromptDialog = null
+            }
+            .show()
     }
 
     private fun canDrawOverlays(): Boolean {
-        return android.os.Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Settings.canDrawOverlays(this)
     }
 
     companion object {

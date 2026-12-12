@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildEmailVerificationMessage,
   createAccountAuthService,
   createEmailCodeQuotaLimiter,
   formatEmailCodeRateLimitMessage,
@@ -250,4 +251,49 @@ test('邮箱注册发码冷却返回剩余等待秒数，且完整注册-登录�
     password: 'Password123!',
   });
   assert.equal(loggedIn.id, created.id);
+});
+
+test('验证码邮件模板生成包含 HTML 与纯文本双格式，并严格转义和过滤非法站点链接', () => {
+  const sentAt = Date.parse('2026-12-12T00:08:00+08:00');
+  const reg = buildEmailVerificationMessage({
+    code: '849201',
+    purpose: 'register',
+    ttlSec: 600,
+    siteUrl: 'https://music.qqovo.cn/room/abc',
+    sentAt,
+  });
+  assert.equal(reg.subject, 'OpenMusic 注册验证码');
+  assert.match(reg.text, /849201/);
+  assert.match(reg.text, /10 分钟内有效/);
+  assert.match(reg.text, /2026-12-12 00:08（北京时间）/);
+  assert.match(reg.html, /<!DOCTYPE html>/i);
+  assert.match(reg.html, />849201</);
+  assert.match(reg.html, /注册验证/);
+  assert.match(reg.html, /https:\/\/music\.qqovo\.cn/);
+  assert.match(reg.html, /2026-12-12 00:08（北京时间）/);
+
+  const bind = buildEmailVerificationMessage({
+    code: '330192',
+    purpose: 'bind',
+    ttlSec: 600,
+    siteUrl: '',
+    sentAt,
+  });
+  assert.equal(bind.subject, 'OpenMusic 绑定邮箱验证码');
+  assert.match(bind.html, /邮箱绑定/);
+  assert.match(bind.html, /OpenMusic 账户安全中心/);
+
+  const reset = buildEmailVerificationMessage({
+    code: '<script>alert(1)</script>',
+    purpose: 'password-reset',
+    ttlSec: 300,
+    siteUrl: 'javascript:alert(1)',
+    sentAt,
+  });
+  assert.equal(reset.subject, 'OpenMusic 找回密码验证码');
+  assert.match(reset.html, /安全验证/);
+  assert.match(reset.html, /5 分钟/);
+  assert.doesNotMatch(reset.html, /<script>/i);
+  assert.match(reset.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(reset.html, /javascript:/i);
 });

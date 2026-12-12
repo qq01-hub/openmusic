@@ -2,9 +2,9 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:openmusic/core/config.dart';
 import 'package:openmusic/features/web/web_navigation_policy.dart';
 
@@ -53,6 +53,8 @@ class WebPlayerState {
       this.canSkip = false,
       this.canSeek = false,
       this.lyric = '',
+      this.lyricLine = '',
+      this.lyricSub = '',
       this.playMode = 'order',
       this.playModeLabel = '顺序',
       this.canChangeMode = false,
@@ -68,6 +70,8 @@ class WebPlayerState {
   final bool canSkip;
   final bool canSeek;
   final String lyric;
+  final String lyricLine;
+  final String lyricSub;
   final String playMode;
   final String playModeLabel;
   final bool canChangeMode;
@@ -84,6 +88,8 @@ class WebPlayerState {
           bool? canSkip,
           bool? canSeek,
           String? lyric,
+          String? lyricLine,
+          String? lyricSub,
           String? playMode,
           String? playModeLabel,
           bool? canChangeMode,
@@ -99,6 +105,8 @@ class WebPlayerState {
         canSkip: canSkip ?? this.canSkip,
         canSeek: canSeek ?? this.canSeek,
         lyric: lyric ?? this.lyric,
+        lyricLine: lyricLine ?? this.lyricLine,
+        lyricSub: lyricSub ?? this.lyricSub,
         playMode: playMode ?? this.playMode,
         playModeLabel: playModeLabel ?? this.playModeLabel,
         canChangeMode: canChangeMode ?? this.canChangeMode,
@@ -120,6 +128,8 @@ class WebPlayerState {
         canSkip != previous.canSkip ||
         canSeek != previous.canSeek ||
         lyric != previous.lyric ||
+        lyricLine != previous.lyricLine ||
+        lyricSub != previous.lyricSub ||
         playMode != previous.playMode ||
         playModeLabel != previous.playModeLabel ||
         canChangeMode != previous.canChangeMode ||
@@ -318,6 +328,8 @@ class _WebShellPageState extends State<WebShellPage> {
                     canSkip: m['canSkip'] == true,
                     canSeek: m['canSeek'] == true,
                     lyric: '${m['lyric'] ?? ''}',
+                    lyricLine: '${m['lyricLine'] ?? ''}',
+                    lyricSub: '${m['lyricSub'] ?? ''}',
                     playMode: '${m['playMode'] ?? 'order'}',
                     playModeLabel: '${m['playModeLabel'] ?? '顺序'}',
                     canChangeMode: m['canChangeMode'] == true,
@@ -458,6 +470,8 @@ class _WebShellPageState extends State<WebShellPage> {
         'canSkip': state.canSkip,
         'canSeek': state.canSeek,
         'lyric': state.lyric,
+        'lyricLine': state.lyricLine,
+        'lyricSub': state.lyricSub,
         'playMode': state.playMode,
         'playModeLabel': state.playModeLabel,
         'canChangeMode': state.canChangeMode,

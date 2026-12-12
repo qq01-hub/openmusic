@@ -29,14 +29,19 @@ type NativePlayerPermissions = {
 
 type NativePlayerExtras = {
   lyric: string;
+  lyricLine: string;
+  lyricSub: string;
   playMode: PlayMode;
   playModeLabel: string;
   canChangeMode: boolean;
   favorited: boolean;
 };
 
-function currentLyricText(song: Song | null, displayLyrics: ReturnType<typeof filterDisplayLyrics>) {
-  if (!song || displayLyrics.length === 0) return '';
+function currentLyricPayload(
+  song: Song | null,
+  displayLyrics: ReturnType<typeof filterDisplayLyrics>,
+): { lyric: string; lyricLine: string; lyricSub: string } {
+  if (!song || displayLyrics.length === 0) return { lyric: '', lyricLine: '', lyricSub: '' };
   const playbackState = getClientPlaybackState();
   const serverClockMatchesSong = playbackState?.trackId === (song as { queueId?: string }).queueId;
   const position = serverClockMatchesSong
@@ -44,8 +49,15 @@ function currentLyricText(song: Song | null, displayLyrics: ReturnType<typeof fi
     : useAudioStore.getState().smoothPlaybackTime;
   const activeIndex = findActiveLyricIndex(displayLyrics, position + LYRIC_SYNC_LEAD_SEC);
   const active = activeIndex >= 0 ? displayLyrics[activeIndex] : null;
-  if (!active) return '';
-  return [active.text, active.translation].filter(Boolean).join(' / ').slice(0, 180);
+  if (!active) return { lyric: '', lyricLine: '', lyricSub: '' };
+  const lyricLine = active.text.trim().slice(0, 140);
+  const translation = active.translation?.trim() || '';
+  const nextLine = !translation && activeIndex + 1 < displayLyrics.length
+    ? displayLyrics[activeIndex + 1].text.trim()
+    : '';
+  const lyricSub = (translation || nextLine).slice(0, 140);
+  const lyric = [active.text, active.translation].filter(Boolean).join(' / ').slice(0, 180);
+  return { lyric, lyricLine, lyricSub };
 }
 
 function sendPlayerState(
@@ -83,6 +95,8 @@ function sendPlayerState(
     canSkip: permissions.canSkip,
     canSeek: permissions.canSeek,
     lyric: extras.lyric,
+    lyricLine: extras.lyricLine,
+    lyricSub: extras.lyricSub,
     playMode: extras.playMode,
     playModeLabel: extras.playModeLabel,
     canChangeMode: extras.canChangeMode,
@@ -105,12 +119,15 @@ const ActiveNativeWebViewBridge = memo(function ActiveNativeWebViewBridge({ song
   const favorited = isFavorite(song);
   const reportRef = useRef<() => void>(() => {});
   reportRef.current = () => {
+    const lyricPayload = currentLyricPayload(song, displayLyrics);
     sendPlayerState(
       song,
       isPlaying,
       { canPause, canSkip: canControlPlayback, canSeek },
       {
-        lyric: currentLyricText(song, displayLyrics),
+        lyric: lyricPayload.lyric,
+        lyricLine: lyricPayload.lyricLine,
+        lyricSub: lyricPayload.lyricSub,
         playMode,
         playModeLabel,
         canChangeMode: canControlPlayback,
