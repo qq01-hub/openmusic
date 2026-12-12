@@ -4,6 +4,14 @@
  */
 export const CHANGELOG_HISTORY = [
   {
+    version: 'v3.7.66',
+    date: '2026-12-12',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.66',
+    items: [
+      '逐字歌词扫光改用双层原生文字叠加 S 曲线遮罩方案，恢复底栏与歌词页原生饱满字重，避免 Windows 小字号变细发瘦，并保持零溢光与零二次变亮',
+    ],
+  },
+  {
     version: 'v3.7.65',
     date: '2026-12-12',
     url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.65',

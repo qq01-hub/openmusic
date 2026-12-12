@@ -6169,71 +6169,86 @@ html.om-glass-reduced .om-glass-toast {
 }
 
 /* 逐字亮度扫光（底栏迷你歌词 & 全屏/大屏歌词页）：仅作用于当前活跃行，DOM ref 直写零 React 重渲染 */
+/* 采用双层原生文字 + 顶层 S 曲线 mask-image 揭开，避免 background-clip: text 与 font-smoothing 在 Windows 上丢失文本 Gamma 导致小字变细，同时杜绝外溢光晕与切态二次变亮 */
 .om-karaoke-line {
   display: inline;
-  -webkit-font-smoothing: antialiased;
   --kw-dim: rgba(255, 255, 255, 0.36);
-  --kw-s25: rgba(255, 255, 255, 0.91);
-  --kw-s50: rgba(255, 255, 255, 0.68);
-  --kw-s75: rgba(255, 255, 255, 0.45);
 }
 
 .om-karaoke-line--player {
   --kw-dim: rgba(255, 255, 255, 0.36);
-  --kw-s25: rgba(255, 255, 255, 0.91);
-  --kw-s50: rgba(255, 255, 255, 0.68);
-  --kw-s75: rgba(255, 255, 255, 0.45);
 }
 
 .om-karaoke-line--mini {
-  --kw-dim: rgba(255, 255, 255, 0.42);
-  --kw-s25: rgba(255, 255, 255, 0.92);
-  --kw-s50: rgba(255, 255, 255, 0.71);
-  --kw-s75: rgba(255, 255, 255, 0.50);
+  --kw-dim: rgba(255, 255, 255, 0.44);
 }
 
-/* 三态统一走 background-clip: text 同一渲染管线且禁用 text-shadow：
-   1) 杜绝左侧已唱字外发光照亮右侧未唱字；
-   2) 杜绝扫满切换 sung 瞬间因抗锯齿/阴影切换产生的二次变亮跳变 */
 .om-karaoke-word {
-  display: inline;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-  background-repeat: no-repeat;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
+  position: relative;
+  display: inline-block;
+  white-space: pre;
+  vertical-align: baseline;
   text-shadow: none;
 }
 
-.om-karaoke-word[data-kw='unsung'] {
-  background-image: linear-gradient(var(--kw-dim), var(--kw-dim));
+.om-karaoke-word-base {
+  color: var(--kw-dim);
+  text-shadow: none;
 }
 
-.om-karaoke-word[data-kw='sung'] {
-  background-image: linear-gradient(#ffffff, #ffffff);
+.om-karaoke-word-base::selection {
+  color: #ffffff;
 }
 
-.om-karaoke-word[data-kw='active'] {
-  /* 72% 宽 5 阶余弦 S 曲线柔光带：[-72%, 0%] 平滑推进至 [100%, 172%]，两端导数为 0 无硬边且不越界照亮邻字 */
+.om-karaoke-word-fill {
+  position: absolute;
+  inset: 0;
+  color: #ffffff;
+  text-shadow: none;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.om-karaoke-word[data-kw='unsung'] .om-karaoke-word-fill {
+  opacity: 0;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.om-karaoke-word[data-kw='sung'] .om-karaoke-word-fill {
+  opacity: 1;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.om-karaoke-word[data-kw='active'] .om-karaoke-word-fill {
+  opacity: 1;
+  /* 72% 宽 5 阶余弦 S 曲线柔光遮罩：[-72%, 0%] 平滑推进至 [100%, 172%]，两端导数为 0 无硬边且不越界照亮邻字 */
   --kw-end: calc(var(--kw-p, 0%) * 1.72);
   --kw-start: calc(var(--kw-end) - 72%);
-  background-image: linear-gradient(
+  -webkit-mask-image: linear-gradient(
     90deg,
-    #ffffff 0%,
-    #ffffff var(--kw-start),
-    var(--kw-s25) calc(var(--kw-start) + 18%),
-    var(--kw-s50) calc(var(--kw-start) + 36%),
-    var(--kw-s75) calc(var(--kw-start) + 54%),
-    var(--kw-dim) var(--kw-end),
-    var(--kw-dim) 100%
+    #000000 0%,
+    #000000 var(--kw-start),
+    rgba(0, 0, 0, 0.85) calc(var(--kw-start) + 18%),
+    rgba(0, 0, 0, 0.5) calc(var(--kw-start) + 36%),
+    rgba(0, 0, 0, 0.15) calc(var(--kw-start) + 54%),
+    transparent var(--kw-end),
+    transparent 100%
   );
-}
-
-.om-karaoke-word::selection {
-  color: #ffffff;
-  -webkit-text-fill-color: #ffffff;
+  mask-image: linear-gradient(
+    90deg,
+    #000000 0%,
+    #000000 var(--kw-start),
+    rgba(0, 0, 0, 0.85) calc(var(--kw-start) + 18%),
+    rgba(0, 0, 0, 0.5) calc(var(--kw-start) + 36%),
+    rgba(0, 0, 0, 0.15) calc(var(--kw-start) + 54%),
+    transparent var(--kw-end),
+    transparent 100%
+  );
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
 }
 
 @keyframes mini-lyric-row-promote {

@@ -266,7 +266,10 @@ function KaraokeLyricText({
           className="om-karaoke-word"
           data-kw="unsung"
         >
-          {word.text}
+          <span className="om-karaoke-word-base">{word.text}</span>
+          <span className="om-karaoke-word-fill" aria-hidden="true">
+            {word.text}
+          </span>
         </span>
       ))}
     </span>
