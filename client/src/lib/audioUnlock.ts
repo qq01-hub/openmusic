@@ -168,6 +168,39 @@ export function playInUserGesture(audio: HTMLAudioElement): void {
   });
 }
 
+/**
+ * 在曲目尚未写入真实 src 时，利用用户 click/touchend 手势窗口播放一次全零静音 WAV 以预授权主 <audio> 元素，
+ * 避免首次进房取链期间用户先点“开启声音”但主音轨未获得手势授权导致取链完成后无声。
+ * 全零静音 WAV 无需改写 audio.volume/muted，且仅当 src 未被真实音频覆盖时才清理。
+ */
+export function unlockAudioElementInGesture(audio: HTMLAudioElement, silentDataUrl: string): void {
+  if (!silentDataUrl || audio.src) return;
+  runInWeChatUserGesture(() => {
+    if (audio.src) return;
+    try {
+      audio.src = silentDataUrl;
+      const cleanup = () => {
+        if (audio.src !== silentDataUrl) return;
+        try {
+          audio.pause();
+          audio.removeAttribute('src');
+          audio.load();
+        } catch {
+          /* ignore */
+        }
+      };
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        void playPromise.then(cleanup, cleanup);
+      } else {
+        cleanup();
+      }
+    } catch {
+      /* ignore */
+    }
+  });
+}
+
 export async function tryPlay(audio: HTMLAudioElement): Promise<PlayResult> {
   if (!audio.src) return 'error';
   try {

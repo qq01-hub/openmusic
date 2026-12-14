@@ -27,6 +27,20 @@ function isNonAudioContentType(contentType) {
     || mediaType.startsWith('image/');
 }
 
+function formatProbeError(err) {
+  if (!err) return '未知错误';
+  if (Array.isArray(err.errors) && err.errors.length > 0) {
+    const first = err.errors.find((item) => item && (item.message || item.code)) || err.errors[0];
+    const detail = String(first?.message || first?.code || first || '').trim();
+    return `${err.name || 'AggregateError'}${detail ? `: ${detail}` : ''}`;
+  }
+  const msg = String(err.message || '').trim();
+  if (msg) return msg;
+  const causeMsg = String(err.cause?.message || err.cause?.code || '').trim();
+  if (causeMsg) return `${err.name || 'Error'}: ${causeMsg}`;
+  return String(err.code || err.name || err);
+}
+
 async function probeCdnMediaPlayability(rawUrl) {
   const extraAllowedHosts = [];
   if (isConfiguredMetingUrl(rawUrl)) {
@@ -63,7 +77,7 @@ async function probeCdnMediaPlayability(rawUrl) {
     }
     return true;
   } catch (err) {
-    console.warn(`媒体 CDN 可播性探测跳过（${rawUrl.slice(0, 80)}）：`, err?.message || err);
+    console.warn(`媒体 CDN 可播性探测跳过（${rawUrl.slice(0, 80)}）：`, formatProbeError(err));
     return true;
   } finally {
     await response?.body?.cancel?.().catch(() => {});
@@ -139,6 +153,9 @@ async function probeMetingUrl(source, id, deps) {
       return false;
     }
     resolvedUrl = location;
+  } else if (response.status >= 500 || response.status === 429) {
+    await response.body?.cancel?.().catch(() => {});
+    throw new Error(`音源上游临时异常 HTTP ${response.status}`);
   } else if (response.status === 404 || response.status === 403 || response.status >= 400) {
     await response.body?.cancel?.().catch(() => {});
     deps.invalidateUrlCache(source, id);
@@ -265,6 +282,7 @@ export async function isSongPlayableOnServer(song, deps = DEFAULT_PROBE_DEPS) {
 }
 
 export const __test = {
+  formatProbeError,
   isNonAudioContentType,
   probeCdnMediaPlayability,
 };

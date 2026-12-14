@@ -260,7 +260,7 @@ export function createWechatAccountLogin({ getStore, request = fetch, now = () =
       state = await readSession(token);
       if (state.session.status === 'confirmed' || state.session.status === 'expired') return { status: state.session.status };
       const params = new URLSearchParams({ loginicon: 'true', uuid: state.session.uuid, tip: state.session.status === 'scanned' ? '1' : '0', appid: 'wx_webfilehelper', _: String(now()) });
-      const result = await official(`https://login.wx2.qq.com/cgi-bin/mmwebwx-bin/login?${params}`, {}, 25000);
+      const result = await official(`https://login.wx2.qq.com/cgi-bin/mmwebwx-bin/login?${params}`, {}, 32000);
       if (result.response.status !== 200) throw invalidOfficialResponse('poll_response', undefined, result.response.status);
       const code = Number(result.text.match(/window\.code\s*=\s*(\d+)/u)?.[1]);
       if (![200, 201, 408, 400].includes(code)) throw invalidOfficialResponse('poll_code', code, result.response.status);

@@ -70,6 +70,14 @@ function getSilentWavUrl(): string {
   return cachedSilentWavUrl;
 }
 
+export function getSilentWavDataUrl(): string {
+  return getSilentWavUrl();
+}
+
+export function isBackgroundAudioBridgePrimed(): boolean {
+  return bridgePrimed;
+}
+
 function getOrCreateBridgeAudio(): HTMLAudioElement | null {
   if (typeof Audio === 'undefined') return null;
   if (!bridgeAudio) {
@@ -94,30 +102,33 @@ function clearHoldTimer(): void {
 /**
  * 趁用户首次点播/解锁手势窗口静默预解锁保活轨，
  * 使桌面端与移动端浏览器在后台切歌/重连空窗期允许其接棒，避免标签页降为无声状态被深度节流或收回 AudioSession。
+ * 返回是否真正拿到手势预解锁，便于调用方在尚未授权（如 Android 上 pointerdown/touchstart 非法激活）时继续监听下一次 click/touchend。
  */
-export function primeBackgroundAudioBridge(): void {
-  if (bridgePrimed) return;
+export function primeBackgroundAudioBridge(): Promise<boolean> {
+  if (bridgePrimed) return Promise.resolve(true);
   const audio = getOrCreateBridgeAudio();
-  if (!audio) return;
+  if (!audio) return Promise.resolve(false);
 
   try {
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.then === 'function') {
-      void playPromise.then(() => {
+      return playPromise.then(() => {
         bridgePrimed = true;
         if (!bridgeEngaged) {
           audio.pause();
           try { audio.currentTime = 0; } catch { /* ignore */ }
         }
+        return true;
       }).catch(() => {
-        // 尚无手势授权时静默忽略，待下一次手势再试
+        // 尚无手势授权时静默忽略，待下一次有效手势再试
+        return false;
       });
-    } else {
-      bridgePrimed = true;
-      if (!bridgeEngaged) audio.pause();
     }
+    bridgePrimed = true;
+    if (!bridgeEngaged) audio.pause();
+    return Promise.resolve(true);
   } catch {
-    // ignore
+    return Promise.resolve(false);
   }
 }
 

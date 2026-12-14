@@ -152,3 +152,83 @@ test('桌面端在已解锁且页签位于后台时同样支持空窗静音桥�
   assert.equal(bridge.isBackgroundAudioBridgeEngaged(), false);
   assert.equal(lastAudio.paused, true);
 });
+
+test('primeBackgroundAudioBridge 首次 play 被拒返回 false，待下次有效手势成功后再标记 primed=true', async () => {
+  const firstResult = await (async () => {
+    // 模拟 Android touchstart/pointerdown 非激活手势导致 play() 拒绝
+    const OriginalAudio = globalThis.Audio;
+    let shouldFail = true;
+    Object.defineProperty(globalThis, 'Audio', {
+      configurable: true,
+      value: class extends MockBridgeAudio {
+        constructor() {
+          super();
+          lastAudio = this;
+        }
+        override play() {
+          this.playCount += 1;
+          if (shouldFail) return Promise.reject(new Error('NotAllowedError'));
+          this.paused = false;
+          return Promise.resolve();
+        }
+      },
+    });
+    try {
+      const denied = await bridge.primeBackgroundAudioBridge();
+      assert.equal(denied, false);
+      assert.equal(bridge.isBackgroundAudioBridgePrimed(), false);
+
+      shouldFail = false;
+      const succeeded = await bridge.primeBackgroundAudioBridge();
+      assert.equal(succeeded, true);
+      assert.equal(bridge.isBackgroundAudioBridgePrimed(), true);
+      return true;
+    } finally {
+      Object.defineProperty(globalThis, 'Audio', { configurable: true, value: OriginalAudio });
+    }
+  })();
+  assert.equal(firstResult, true);
+});
+
+test('unlockAudioElementInGesture 仅在主音轨无 src 时写入静音源预解锁并清理，不覆盖已有真实音频', async () => {
+  const emptyAudio = {
+    src: '',
+    paused: true,
+    playCalls: 0,
+    pauseCalls: 0,
+    loadCalls: 0,
+    play() {
+      this.playCalls += 1;
+      this.paused = false;
+      return Promise.resolve();
+    },
+    pause() {
+      this.pauseCalls += 1;
+      this.paused = true;
+    },
+    removeAttribute(name: string) {
+      if (name === 'src') this.src = '';
+    },
+    load() {
+      this.loadCalls += 1;
+    },
+  };
+  const silentUrl = bridge.getSilentWavDataUrl();
+  audioUnlock.unlockAudioElementInGesture(emptyAudio as unknown as HTMLAudioElement, silentUrl);
+  await Promise.resolve();
+  assert.equal(emptyAudio.playCalls, 1);
+  assert.equal(emptyAudio.pauseCalls, 1);
+  assert.equal(emptyAudio.src, '');
+
+  const activeAudio = {
+    ...emptyAudio,
+    src: 'https://cdn.example/real-song.mp3',
+    playCalls: 0,
+    pauseCalls: 0,
+    loadCalls: 0,
+  };
+  audioUnlock.unlockAudioElementInGesture(activeAudio as unknown as HTMLAudioElement, silentUrl);
+  await Promise.resolve();
+  assert.equal(activeAudio.playCalls, 0);
+  assert.equal(activeAudio.src, 'https://cdn.example/real-song.mp3');
+});

@@ -293,6 +293,14 @@ function openDatabase(): Promise<IDBDatabase | null> {
   return pending;
 }
 
+function safeAbortTransaction(tx: IDBTransaction): void {
+  try {
+    tx.abort();
+  } catch {
+    // 事务已自动提交或中止时，部分移动端 WebView/浏览器会抛 InvalidStateError
+  }
+}
+
 export async function getCachedSongAudio(key: string): Promise<Blob | null> {
   if (rejectedKeys.has(key)) return null;
   const db = await openDatabase();
@@ -301,7 +309,17 @@ export async function getCachedSongAudio(key: string): Promise<Blob | null> {
     return await new Promise<Blob | null>((resolve) => {
       const tx = db.transaction([AUDIO_STORE, META_STORE], 'readwrite');
       let result: Blob | null = null;
-      const timer = setTimeout(() => { tx.abort(); resolve(null); }, 500);
+      let settled = false;
+      const finish = (value: Blob | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const timer = setTimeout(() => {
+        safeAbortTransaction(tx);
+        finish(null);
+      }, 500);
       const metadata = tx.objectStore(META_STORE);
       const audio = tx.objectStore(AUDIO_STORE);
       const request = metadata.get(key);
@@ -325,8 +343,8 @@ export async function getCachedSongAudio(key: string): Promise<Blob | null> {
           }
         };
       };
-      tx.oncomplete = () => { clearTimeout(timer); resolve(rejectedKeys.has(key) ? null : result); };
-      tx.onabort = tx.onerror = () => { clearTimeout(timer); resolve(null); };
+      tx.oncomplete = () => finish(rejectedKeys.has(key) ? null : result);
+      tx.onabort = tx.onerror = () => finish(null);
     });
   } catch {
     databasePromise = null;
@@ -339,7 +357,17 @@ async function hasValidCachedSongAudio(db: IDBDatabase, key: string): Promise<bo
     return await new Promise<boolean>((resolve) => {
       const tx = db.transaction([AUDIO_STORE, META_STORE], 'readonly');
       let exists = false;
-      const timer = setTimeout(() => { tx.abort(); resolve(false); }, 500);
+      let settled = false;
+      const finish = (value: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const timer = setTimeout(() => {
+        safeAbortTransaction(tx);
+        finish(false);
+      }, 500);
       const metadata = tx.objectStore(META_STORE);
       const audio = tx.objectStore(AUDIO_STORE);
       const request = metadata.get(key);
@@ -353,8 +381,8 @@ async function hasValidCachedSongAudio(db: IDBDatabase, key: string): Promise<bo
           exists = audioCheck.result !== undefined && audioCheck.result !== null;
         };
       };
-      tx.oncomplete = () => { clearTimeout(timer); resolve(!rejectedKeys.has(key) && exists); };
-      tx.onabort = tx.onerror = () => { clearTimeout(timer); resolve(false); };
+      tx.oncomplete = () => finish(!rejectedKeys.has(key) && exists);
+      tx.onabort = tx.onerror = () => finish(false);
     });
   } catch {
     databasePromise = null;
@@ -370,7 +398,24 @@ async function storeAudio(db: IDBDatabase, key: string, blob: Blob, signal: Abor
   if (signal.aborted || rejectedKeys.has(key)) return;
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction([AUDIO_STORE, META_STORE], 'readwrite');
-    const abort = () => tx.abort();
+    let settled = false;
+    const cleanup = () => signal.removeEventListener('abort', abort);
+    const finishResolve = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const finishReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const abort = () => {
+      safeAbortTransaction(tx);
+      finishReject(new Error('音频缓存写入已取消'));
+    };
     signal.addEventListener('abort', abort, { once: true });
     const metadata = tx.objectStore(META_STORE);
     const audio = tx.objectStore(AUDIO_STORE);
@@ -404,9 +449,8 @@ async function storeAudio(db: IDBDatabase, key: string, blob: Blob, signal: Abor
       audio.put(blob, key);
       metadata.put({ key, size: blob.size, createdAt: now, usedAt: now } satisfies CacheMetadata);
     };
-    const cleanup = () => signal.removeEventListener('abort', abort);
-    tx.oncomplete = () => { cleanup(); resolve(); };
-    tx.onabort = tx.onerror = () => { cleanup(); reject(tx.error || new Error('音频缓存写入失败')); };
+    tx.oncomplete = () => finishResolve();
+    tx.onabort = tx.onerror = () => finishReject(tx.error || new Error('音频缓存写入失败'));
   });
 }
 

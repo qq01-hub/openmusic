@@ -31,6 +31,7 @@ import { getAudioController } from '../lib/audioController';
 import {
   onWeChatBridgeReady,
   playInUserGesture,
+  unlockAudioElementInGesture,
   tryPlayWithAutoplayFallback,
   assessPlaybackResult,
   playbackNeedsUnlock,
@@ -54,6 +55,8 @@ import {
 } from '../lib/backgroundKeepalive';
 import {
   engageBackgroundAudioBridge,
+  getSilentWavDataUrl,
+  isBackgroundAudioBridgePrimed,
   primeBackgroundAudioBridge,
   releaseBackgroundAudioBridge,
 } from '../lib/backgroundAudioBridge';
@@ -1587,8 +1590,17 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       if (isAudioBoundToQueue(controller.audio, liveRoom.current.queueId)) {
         playInUserGesture(controller.audio);
       } else {
-        loadLockRef.current = EMPTY_LOAD_LOCK;
-        setLoadRetryNonce((count) => count + 1);
+        // 首次进房取链尚未完成时，趁本次点击手势先激活主 <audio> 元素，避免取链完成后被浏览器静默拦住；
+        // 且若当前正在取链（trackLoading=true），不清空 loadLockRef 重启取链，防止打断首次加载。
+        if (controller.audio.src) {
+          playInUserGesture(controller.audio);
+        } else {
+          unlockAudioElementInGesture(controller.audio, getSilentWavDataUrl());
+        }
+        if (!useAudioStore.getState().trackLoading) {
+          loadLockRef.current = EMPTY_LOAD_LOCK;
+          setLoadRetryNonce((count) => count + 1);
+        }
         return;
       }
     }
@@ -2352,18 +2364,21 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     }
     const detachGestureListeners = () => {
       if (typeof document === 'undefined') return;
-      document.removeEventListener('pointerdown', onFirstGesture, { capture: true });
-      document.removeEventListener('touchstart', onFirstGesture, { capture: true });
+      document.removeEventListener('touchend', onFirstGesture, { capture: true });
       document.removeEventListener('click', onFirstGesture, { capture: true });
       document.removeEventListener('keydown', onFirstGesture, { capture: true });
     };
     const onFirstGesture = () => {
-      primeBackgroundAudioBridge();
-      detachGestureListeners();
+      // 仅在保活轨真正 play() 成功后才摘除监听：Android Chrome 中非激活事件会导致首次预解锁被拒，
+      // 保留监听直到有效 click/touchend/keydown 真正预激活成功，防止后台切歌时 primed 恒为 false。
+      void primeBackgroundAudioBridge().then((primed) => {
+        if (primed || isBackgroundAudioBridgePrimed()) {
+          detachGestureListeners();
+        }
+      });
     };
     if (typeof document !== 'undefined') {
-      document.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
-      document.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
+      document.addEventListener('touchend', onFirstGesture, { capture: true, passive: true });
       document.addEventListener('click', onFirstGesture, { capture: true, passive: true });
       document.addEventListener('keydown', onFirstGesture, { capture: true, passive: true });
     }

@@ -436,3 +436,73 @@ test('明确 403 no url 使用短时负缓存且可被 invalidateMetingUrlCache 
   assert.equal(metingUpstreamTest.metingResponseCache.set(key, noUrlSnapshot, 10 * 60_000), true);
   assert.ok(invalidateMetingUrlCache('netease', '25653005') >= 1);
 });
+
+test('房间私有账号 type=url 遇 403 no url 或 503 风控自动回退公共池，云盘曲目不回退', async () => {
+  const seenRequests = [];
+  let scopedStatus = 403;
+  const server = http.createServer((req, res) => {
+    seenRequests.push({
+      path: new URL(req.url, 'http://127.0.0.1').pathname,
+      cookie: req.headers['x-openmusic-cookie'] || '',
+    });
+    if (req.url.startsWith('/admin/openmusic')) {
+      res.writeHead(scopedStatus, { 'Content-Type': 'application/json' });
+      res.end(scopedStatus === 403
+        ? JSON.stringify({ success: false, error: 'no url', code: 'MUSIC_URL_UNAVAILABLE' })
+        : JSON.stringify({ success: false, error: '音乐平台临时风控', code: 'UPSTREAM_RISK_CONTROL' }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ url: 'https://m801.music.126.net/public-fallback.mp3' }));
+  });
+
+  registerMetingRoomResolver((roomId) => ({
+    musicAccounts: roomId === 'VCKA7K' ? { netease: { hasVip: true, isValid: true } } : null,
+    musicAccountSecrets: roomId === 'VCKA7K' ? { netease: 'MUSIC_U=room-private' } : null,
+  }));
+
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const upstream = {
+      base: `http://127.0.0.1:${server.address().port}`,
+      auth: 'test-token',
+      hostname: '127.0.0.1',
+    };
+
+    // 1. 房间私有账号 403 no url -> 自动回退公共池 /api
+    scopedStatus = 403;
+    const res403 = await runWithMetingRequestContext(
+      { roomId: 'VCKA7K' },
+      () => metingUpstreamTest.requestUpstream(upstream, { server: 'netease', type: 'url', id: '21038564' }, { redirect: 'manual' }, 2000),
+    );
+    assert.equal(res403.status, 200);
+    assert.match(await res403.text(), /public-fallback\.mp3/);
+    assert.deepEqual(seenRequests.map((r) => r.path), ['/admin/openmusic', '/api']);
+    assert.equal(seenRequests[0].cookie, 'MUSIC_U=room-private');
+    assert.equal(seenRequests[1].cookie, '');
+
+    // 2. 房间私有账号 503 风控 -> 自动回退公共池 /api
+    seenRequests.length = 0;
+    scopedStatus = 503;
+    const res503 = await runWithMetingRequestContext(
+      { roomId: 'VCKA7K' },
+      () => metingUpstreamTest.requestUpstream(upstream, { server: 'netease', type: 'url', id: '21038564' }, { redirect: 'manual' }, 2000),
+    );
+    assert.equal(res503.status, 200);
+    assert.deepEqual(seenRequests.map((r) => r.path), ['/admin/openmusic', '/api']);
+
+    // 3. 网易云云盘曲目 403 -> 不得回退公共池
+    seenRequests.length = 0;
+    scopedStatus = 403;
+    const resCloud = await runWithMetingRequestContext(
+      { roomId: 'VCKA7K', cloudUrlCookie: 'MUSIC_U=cloud-owner', cloudUrlSongId: '99887766' },
+      () => metingUpstreamTest.requestUpstream(upstream, { server: 'netease', type: 'url', id: '99887766' }, { redirect: 'manual' }, 2000),
+    );
+    assert.equal(resCloud.status, 403);
+    assert.deepEqual(seenRequests.map((r) => r.path), ['/admin/openmusic']);
+    assert.equal(seenRequests[0].cookie, 'MUSIC_U=cloud-owner');
+  } finally {
+    registerMetingRoomResolver(null);
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+  }
+});

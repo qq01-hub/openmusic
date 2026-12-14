@@ -35,6 +35,9 @@ export function normalizeMetingFailure(data, upstreamStatus = 0) {
     code = 'METING_AUTH_FAILED';
     status = 502;
     error = '音源服务授权失败，请联系管理员检查 Meting 授权配置';
+  } else if (code === 'UPSTREAM_RISK_CONTROL') {
+    status = 503;
+    error = '音乐平台临时风控，请稍后重试';
   } else if (code === 'UPSTREAM_TIMEOUT') {
     status = 504;
   } else if (!code) {

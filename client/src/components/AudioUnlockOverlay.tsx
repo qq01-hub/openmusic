@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Volume2 } from 'lucide-react';
 import { useAudioStore } from '../stores/audioStore';
 import { useRoomStore } from '../stores/roomStore';
-import { isWeChatBrowser, markAudioSessionUnlocked, shouldShowUnlockOverlay, isMobileDevice } from '../lib/audioUnlock';
+import { isWeChatBrowser, markAudioSessionUnlocked, shouldShowUnlockOverlay } from '../lib/audioUnlock';
 import { primeBackgroundAudioBridge } from '../lib/backgroundAudioBridge';
 
 interface Props {
@@ -48,11 +48,12 @@ export default function AudioUnlockOverlay({ tvMode = false }: Props) {
       ? '微信内需点击授权后才能播放'
       : '浏览器限制自动播放，点击屏幕开启声音';
 
+  // Android Chromium User Activation v2 下 touchstart 不属于有效媒体激活手势，且 preventDefault 会吞掉 click；
+  // 统一使用 click + touch-manipulation，既消除 300ms 延迟又保证移动端/桌面端均稳定授予媒体播放权限。
   return createPortal(
     <button
       type="button"
-      onClick={!isMobileDevice() ? handlePointerUnlock : undefined}
-      onTouchStart={isMobileDevice() ? handlePointerUnlock : undefined}
+      onClick={handlePointerUnlock}
       className="group room-feature-scrim fixed inset-0 z-[9999] flex items-center justify-center touch-manipulation cursor-pointer"
       style={{ WebkitTapHighlightColor: 'transparent' }}
       aria-label="开启声音"

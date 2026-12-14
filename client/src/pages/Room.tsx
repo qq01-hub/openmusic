@@ -768,6 +768,7 @@ export default function Room() {
   const [coverSaving, setCoverSaving] = useState(false);
   const coverFileInputRef = useRef<HTMLInputElement>(null);
   const [lockOpen, setLockOpen] = useState(false);
+  const [leaveRoomConfirmOpen, setLeaveRoomConfirmOpen] = useState(false);
   const [lockPassword, setLockPassword] = useState('');
   const [lockSaving, setLockSaving] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -3597,12 +3598,24 @@ export default function Room() {
   }, [pureMode, roomPageTitle]);
 
   useEffect(() => {
+    if (!leaveRoomConfirmOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setLeaveRoomConfirmOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [leaveRoomConfirmOpen]);
+
+  useEffect(() => {
     if (!pureMode) {
       setPurePlayerHidden(false);
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || leaveRoomConfirmOpen) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       e.preventDefault();
@@ -3610,7 +3623,7 @@ export default function Room() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pureMode]);
+  }, [pureMode, leaveRoomConfirmOpen]);
 
   const handleVisualModeChange = (mode: RoomVisualMode) => {
     applyVisualMode(mode, { notifyProxyChange: true });
@@ -5194,10 +5207,7 @@ export default function Room() {
               <Tooltip side="bottom" content="退出房间" shouldShow={isCompactLabelHidden}>
                 <button
                   type="button"
-                  onClick={() => {
-                    leaveRoom();
-                    navigate('/');
-                  }}
+                  onClick={() => setLeaveRoomConfirmOpen(true)}
                   className="om-liquid-btn om-ico-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-netease-muted hover:bg-red-500/16 hover:text-red-300 min-[1200px]:px-3"
                   aria-label="退出房间"
                 >
@@ -6378,6 +6388,54 @@ export default function Room() {
               >
                 {coverSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                 保存封面
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+
+      {leaveRoomConfirmOpen && createPortal(
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="leave-room-confirm-title">
+          <button type="button" className="absolute inset-0 room-feature-scrim" onClick={() => setLeaveRoomConfirmOpen(false)} aria-label="取消退出房间" />
+          <div className="room-feature-dialog relative w-full max-w-sm rounded-2xl border border-white/10 shadow-2xl p-6 animate-fade-in">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-red-500/15 text-red-400">
+                  <LogOut className="w-4 h-4" />
+                </div>
+                <h2 id="leave-room-confirm-title" className="text-base font-semibold text-white">确认退出房间？</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLeaveRoomConfirmOpen(false)}
+                className="p-1.5 rounded-lg text-white/40 hover:text-white hover:bg-white/10 transition-colors"
+                aria-label="关闭"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-sm leading-relaxed text-white/65 mb-5">
+              退出后将停止当前房间的同步播放并返回首页，未确认不会离开房间。
+            </p>
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setLeaveRoomConfirmOpen(false)}
+                className="rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-white/80 hover:bg-white/10 hover:text-white transition-colors"
+              >
+                留在此房间
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLeaveRoomConfirmOpen(false);
+                  leaveRoom();
+                  navigate('/');
+                }}
+                className="rounded-xl bg-netease-red px-4 py-2 text-sm font-medium text-white hover:bg-netease-red/85 transition-colors"
+              >
+                确认退出
               </button>
             </div>
           </div>

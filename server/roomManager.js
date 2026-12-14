@@ -85,6 +85,13 @@ import { isMusicSourceEnabled } from "./musicSources.js";
 const generateRoomId = customAlphabet("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 6);
 const generateId = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 12);
 
+/** 避免与 index.js 循环依赖：由启动流程注册网易云云盘播放凭证解析器 */
+let resolveCloudPlaybackCredential = null;
+
+export function registerCloudPlaybackCredentialResolver(fn) {
+  resolveCloudPlaybackCredential = typeof fn === "function" ? fn : null;
+}
+
 // 房间无人时销毁延迟（毫秒），用于减少“退出再进设置丢失/房间被清理”的情况
 const PROTECTED_ROOMS_REDIS_KEY = "openmusic:admin:protected_rooms";
 /** 管理后台设置的保活房间；Redis 可用时跨重启持久化 */
@@ -6262,15 +6269,37 @@ export async function skipSong(roomId, socketId, connectionId = null, options = 
   if (reason === "source_error") {
     if (!currentSong) return { error: "当前没有正在播放的歌曲" };
     clearSharedPlaybackMedia(room);
+    const metingCtx = {
+      userId: socketId,
+      userNickname: String(user?.nickname || "").slice(0, 40),
+      clientIp: String(user?.clientIp || "").slice(0, 64),
+      roomId: room.id,
+      roomName: String(room.name || room.id).slice(0, 60),
+    };
+    const songSource = String(currentSong.source || "netease").trim().toLowerCase();
+    const songId = String(currentSong.id || "").trim();
+    if (songSource === "netease" && songId && resolveCloudPlaybackCredential) {
+      const cloudOwner = getRoomCloudTrackOwner(room.id, songId);
+      if (cloudOwner) {
+        try {
+          const cloudEntry = await resolveCloudPlaybackCredential({
+            roomId: room.id,
+            userId: cloudOwner.userId,
+            accountId: cloudOwner.accountId,
+          });
+          if (cloudEntry?.cookie) {
+            metingCtx.cloudUrlCookie = cloudEntry.cookie;
+            metingCtx.cloudUrlSongId = songId;
+          }
+        } catch {
+          // 解析云盘凭证失败时继续按默认上下文探测，不阻断切歌
+        }
+      }
+    }
+    const probePlayable = typeof options.probePlayable === "function" ? options.probePlayable : isSongPlayableOnServer;
     const playable = await runWithMetingRequestContext(
-      {
-        userId: socketId,
-        userNickname: String(user?.nickname || "").slice(0, 40),
-        clientIp: String(user?.clientIp || "").slice(0, 64),
-        roomId: room.id,
-        roomName: String(room.name || room.id).slice(0, 60),
-      },
-      () => isSongPlayableOnServer(currentSong),
+      metingCtx,
+      () => probePlayable(currentSong),
     );
     if (playable) {
       return { error: "服务端检测音源正常，未切歌（可能是本机网络问题）" };

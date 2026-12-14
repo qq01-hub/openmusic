@@ -264,6 +264,7 @@ import {
   getRoomAiSnapshot,
   skipSongOnBehalfOfUser,
   requestSkipOnBehalfOfUser,
+  registerCloudPlaybackCredentialResolver,
 } from './roomManager.js';
 import {
   listPendingPermanentNoticesForUser,
@@ -512,7 +513,7 @@ const clientDist = path.join(__dirname, '../client/dist');
 const clientStatic = path.join(__dirname, '../static');
 const PORT = process.env.PORT || 4000;
 const HOST = (process.env.HOST || '').trim();
-const DISCONNECT_GRACE_MS = 30_000;
+const DISCONNECT_GRACE_MS = 60_000;
 const AUTO_ADVANCE_INTERVAL_MS = 500;
 const CLIENT_URL = (process.env.CLIENT_URL || '').replace(/\/$/, '');
 const SITE_CANONICAL_URL = (process.env.SITE_CANONICAL_URL || '').trim().replace(/\/$/, '');
@@ -652,6 +653,12 @@ app.use(express.json({
     req.rawBody = buf;
   },
 }));
+app.use((err, _req, res, next) => {
+  if (err && (err.type === 'entity.parse.failed' || (err instanceof SyntaxError && err.status === 400 && 'body' in err))) {
+    return res.status(400).json({ error: '请求体 JSON 格式无效', code: 'INVALID_JSON' });
+  }
+  return next(err);
+});
 
 function isExemptFromSiteBan(reqPath = '') {
   const p = String(reqPath || '');
@@ -1209,14 +1216,36 @@ const metingCoverCache = new Map();
 const metingCoverInflight = new Map();
 const METING_COVER_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const METING_QISHUI_COVER_CACHE_TTL_MS = 10 * 60 * 1000;
+const METING_COVER_MISS_TTL_MS = 5 * 60 * 1000;
 const METING_COVER_CACHE_MAX = 2048;
+
+function isCacheableMetingCoverMiss(err) {
+  const status = Number(err?.status || err?.upstreamStatus || 0);
+  if (status === 404 || status === 403) return true;
+  const msg = String(err?.message || '');
+  return /未返回有效媒体地址|未返回有效封面地址|HTTP 404|HTTP 403|no url/i.test(msg);
+}
+
+function setMetingCoverCacheEntry(key, entry) {
+  metingCoverCache.set(key, entry);
+  while (metingCoverCache.size > METING_COVER_CACHE_MAX) {
+    const oldest = metingCoverCache.keys().next().value;
+    if (!oldest) break;
+    metingCoverCache.delete(oldest);
+  }
+}
 
 async function resolveCachedMetingCover(query) {
   const server = String(query.server || 'netease').trim().toLowerCase();
   const key = `${server}:${String(query.id || '')}`;
   const now = Date.now();
   const cached = metingCoverCache.get(key);
-  if (cached && cached.expiresAt > now) return cached.url;
+  if (cached && cached.expiresAt > now) {
+    if (cached.miss) {
+      throw Object.assign(new Error(cached.reason || 'Meting 未返回有效封面地址'), { cachedMiss: true });
+    }
+    return cached.url;
+  }
   if (cached) metingCoverCache.delete(key);
 
   const pending = metingCoverInflight.get(key);
@@ -1227,13 +1256,19 @@ async function resolveCachedMetingCover(query) {
     .then((url) => {
       const value = String(url || '').trim();
       if (!/^https?:\/\//i.test(value)) throw new Error('Meting 未返回有效封面地址');
-      metingCoverCache.set(key, { url: value, expiresAt: Date.now() + ttlMs });
-      while (metingCoverCache.size > METING_COVER_CACHE_MAX) {
-        const oldest = metingCoverCache.keys().next().value;
-        if (!oldest) break;
-        metingCoverCache.delete(oldest);
-      }
+      setMetingCoverCacheEntry(key, { url: value, miss: false, expiresAt: Date.now() + ttlMs });
       return value;
+    })
+    .catch((err) => {
+      if (isCacheableMetingCoverMiss(err)) {
+        setMetingCoverCacheEntry(key, {
+          url: '',
+          miss: true,
+          reason: String(err?.message || 'Meting 未返回有效封面地址'),
+          expiresAt: Date.now() + METING_COVER_MISS_TTL_MS,
+        });
+      }
+      throw err;
     })
     .finally(() => {
       metingCoverInflight.delete(key);
@@ -1487,7 +1522,9 @@ async function proxyMetingResponse(metingQuery, res, thumbPx = 0, metingType = '
         },
       );
     } catch (err) {
-      console.error('Meting pic resolve error:', err?.message || err);
+      if (!err?.cachedMiss) {
+        console.error('Meting pic resolve error:', err?.message || err);
+      }
       return res.status(404).json({ error: 'no cover' });
     }
   }
@@ -10524,6 +10561,7 @@ registerMetingRoomResolver(getRoomInternal, (roomId, platform, failedCookie) => 
   patchRoomMusicAccountCache(roomId, platform, { ...account, isValid: false }, { localCookie: null });
   broadcastRoomUpdate(roomId);
 });
+registerCloudPlaybackCredentialResolver(resolveNeteaseCredentialForOwner);
 await initRooms();
 const redisMaintenance = createRedisMaintenance({ getClient: getRedisClient, isRoomKnown: roomExists });
 

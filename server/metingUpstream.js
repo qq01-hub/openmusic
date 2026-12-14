@@ -638,10 +638,44 @@ async function requestUpstream(upstream, query, options, timeoutMs) {
           );
         }
       }
+      // 房间私有账号单曲无权或遇临时风控/5xx 时，自动回退站点公共 Cookie 池兜底；
+      // 网易云云盘曲目（scopedSource === 'cloud'）不可回退公共池，避免误用无权公共账号。
+      if (built.scoped && built.scopedSource === 'room' && String(query?.type || '').trim().toLowerCase() === 'url') {
+        let shouldFallbackPublic = response.status >= 500;
+        if (!shouldFallbackPublic && response.status === 403) {
+          try {
+            const text = typeof response.clone === 'function'
+              ? await response.clone().text()
+              : (typeof response.text === 'function' ? await response.text() : '');
+            if (isNoUrlPayload(text)) shouldFallbackPublic = true;
+          } catch {
+            // 读取失败时不强行切换，交由原有错误处理链路兜底
+          }
+        }
+        if (shouldFallbackPublic) {
+          try {
+            const fallbackResponse = await runWithMetingRequestContext(
+              { usePublicMeting: true },
+              () => requestUpstream(upstream, query, options, timeoutMs),
+            );
+            if (fallbackResponse.status < 400) {
+              return fallbackResponse;
+            }
+          } catch {
+            // 公共池兜底异常时保留原始房间请求响应，交由后续重试或错误上报处理
+          }
+        }
+      }
       // 网络抖动和 5xx 快速重试一次；4xx 多为鉴权/参数问题，直接交给切换逻辑。
       if (response.status >= 500 && attempt + 1 < UPSTREAM_ATTEMPTS) {
         let payload;
-        try { payload = await response.json(); } catch { payload = null; }
+        try {
+          payload = typeof response.clone === 'function'
+            ? await response.clone().json()
+            : await response.json();
+        } catch {
+          payload = null;
+        }
         if (!isMetingBusinessFailure(payload?.code)) continue;
       }
       return response;
