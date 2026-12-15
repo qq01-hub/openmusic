@@ -305,6 +305,8 @@ test('robots.txt、sitemap.xml、llms.txt 与 llms-full.txt 完整输出 6 个�
     releaseNotes: ['新功能｜新增 AI 索引知识库'],
   });
   assert.match(llmsFull, /llms-full\.txt/);
+  assert.match(llmsFull, /开源协议：MIT（/);
+  assert.doesNotMatch(llmsFull, /MIT with Attribution/);
   assert.match(llmsFull, /English Overview:/);
   assert.match(llmsFull, /六大典型使用场景/);
   assert.match(llmsFull, /Watch2Gether/);

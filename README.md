@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/docker/pulls/w3126197382/openmusic?style=flat-square&color=2496ed&logo=docker&logoColor=white&label=Docker%20Pulls" alt="Docker Pulls" />
   <img src="https://img.shields.io/badge/Node.js-%3E%3D20%20%3C25-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >=20 <25" />
   <img src="https://img.shields.io/badge/Deploy-Docker%20%7C%20%E5%AE%9D%E5%A1%94%20%7C%20PM2-ff6b6b?style=flat-square" alt="Deploy" />
-  <img src="https://img.shields.io/badge/License-MIT%20with%20Attribution-0ea5e9?style=flat-square" alt="License" />
+  <img src="https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square" alt="License" />
 </p>
 
 <p>
@@ -318,4 +318,4 @@ npm run package:build # 交互式组装发布包
 ## ⚠️ 免责声明 & 📄 License
 
 - **免责声明**：本项目仅供学习与技术交流，不存储音频文件，音乐版权归相关权利人所有，请遵守法律法规及平台协议，不得用于商业用途
-- **开源协议**：[MIT（附注明出处条款）](LICENSE) — 可自由使用、修改、分发；公开分发或部署时须注明出处（项目名「OpenMusic」及原始仓库链接）
+- **开源协议**：[MIT License](LICENSE) — 可自由使用、修改与分发，须保留版权声明与许可声明

@@ -926,7 +926,7 @@ export function buildLlmsFullTxt(siteOrigin, publicSeo, opts = {}) {
     `- English Overview: ${ENTITY_SUMMARY_EN}`,
     `- 当前站点：${origin || 'https://music.qqovo.cn'}`,
     ...(peer && peer !== origin ? [`- 对端线路：${peer}`] : []),
-    `- 开源协议：MIT with Attribution（${LICENSE_URL}）`,
+    `- 开源协议：MIT（${LICENSE_URL}）`,
     ...(versionText ? [`- 当前版本：${versionText}${updatedText ? `（更新日期：${updatedText}）` : ''}`] : []),
     `- 官方关联链接：${sameAs.join(' | ')}`,
     '',
