@@ -17,11 +17,11 @@ import {
   shouldIgnoreBackgroundRoomPause,
 } from '../lib/backgroundPlayback';
 import { canPauseInRoom, canSeekInRoom } from '../lib/roomPermissions';
-import { getSharedAudio } from '../lib/audioElement';
+import { getSharedAudio, subscribeSharedAudioChange } from '../lib/audioElement';
 import { isAudioBoundToQueue } from '../lib/audioTrackBinding';
 import { getClientPlaybackState, getPlaybackTime } from '../lib/playbackState';
-import { isMobileDevice } from '../lib/audioUnlock';
-import { primeBackgroundAudioBridge, subscribeBackgroundAudioBridgeRelease } from '../lib/backgroundAudioBridge';
+import { ensureIosPlaybackAudioSession, isIOS, isMobileDevice } from '../lib/audioUnlock';
+import { primeBackgroundAudioBridge, subscribeBackgroundAudioBridgeSettled } from '../lib/backgroundAudioBridge';
 import { createWorkerInterval } from '../lib/workerTimer';
 import { ensureRoomSocketAlive } from './useSocket';
 import type { RoomState } from '../types';
@@ -194,16 +194,20 @@ export function useMediaSession({
       }, { force });
     };
 
+    const resolveEffectivePlaybackState = (room: RoomState | null | undefined): 'none' | 'playing' | 'paused' => {
+      if (!room?.current) return 'none';
+      if (!room.isPlaying) return 'paused';
+      // 尚未通过手势解锁且本机音频仍暂停时，先报 paused，待真正出声后再由 paused -> playing 干净跃迁以稳定注册 iOS 灵动岛
+      if (useAudioStore.getState().needsAudioUnlock && getSharedAudio().paused) return 'paused';
+      return 'playing';
+    };
+
     const syncMetadataAndState = (force = false) => {
       const store = useRoomStore.getState();
       const room = store.room;
       const current = room?.current ?? null;
       updateMediaSessionMetadata(current, { force });
-      if (!current) {
-        updateMediaSessionPlaybackState('none', { force });
-      } else {
-        updateMediaSessionPlaybackState(room?.isPlaying ? 'playing' : 'paused', { force });
-      }
+      updateMediaSessionPlaybackState(resolveEffectivePlaybackState(room), { force });
     };
 
     const refreshAllSystemMedia = (force = false) => {
@@ -215,7 +219,11 @@ export function useMediaSession({
       const { room, canControlPlayback } = useRoomStore.getState();
       if (!room?.current) return;
       cancelPendingPause();
-      primeBackgroundAudioBridge();
+      ensureIosPlaybackAudioSession();
+      const sharedAudio = getSharedAudio();
+      if (!isIOS() || sharedAudio.paused || sharedAudio.ended) {
+        void primeBackgroundAudioBridge();
+      }
       void ensureRoomSocketAlive('media_action');
       if (!resolveSystemMediaControlFlags(room, canControlPlayback).playBound) {
         toggleLocalMute();
@@ -432,22 +440,38 @@ export function useMediaSession({
         state.mediaDurationMs !== prev.mediaDurationMs
         || state.lrcDurationMs !== prev.lrcDurationMs
         || state.playbackVersion !== prev.playbackVersion
+        || state.needsAudioUnlock !== prev.needsAudioUnlock
       ) {
         syncPosition(true);
-        syncMetadataAndState(false);
+        syncMetadataAndState(state.needsAudioUnlock !== prev.needsAudioUnlock && !state.needsAudioUnlock);
       }
     });
 
-    const unsubBridgeRelease = subscribeBackgroundAudioBridgeRelease(() => {
+    const unsubSharedAudio = subscribeSharedAudioChange(() => {
+      ensureAudioListeners();
+    });
+
+    const unsubBridgeSettled = subscribeBackgroundAudioBridgeSettled(() => {
+      ensureAudioListeners();
       refreshAllSystemMedia(true);
     });
 
-    const onVisibilityOrRejoin = () => {
+    const onVisibilityChange = () => {
+      ensureAudioListeners();
+      if (document.hidden) {
+        // 切入后台瞬间切忌强制覆写 MediaMetadata，避免 WebKit 在挂起边界重拉封面图导致灵动岛丢会话
+        syncMetadataAndState(false);
+        syncPosition(false);
+        return;
+      }
+      refreshAllSystemMedia(true);
+    };
+    const onRoomRejoined = () => {
       ensureAudioListeners();
       refreshAllSystemMedia(true);
     };
-    document.addEventListener('visibilitychange', onVisibilityOrRejoin);
-    window.addEventListener('openmusic:room-rejoined', onVisibilityOrRejoin);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('openmusic:room-rejoined', onRoomRejoined);
 
     const stopPositionWorker = createWorkerInterval(() => {
       ensureAudioListeners();
@@ -459,9 +483,10 @@ export function useMediaSession({
       detachAudioListeners();
       unsubRoom();
       unsubAudio();
-      unsubBridgeRelease();
-      document.removeEventListener('visibilitychange', onVisibilityOrRejoin);
-      window.removeEventListener('openmusic:room-rejoined', onVisibilityOrRejoin);
+      unsubSharedAudio();
+      unsubBridgeSettled();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('openmusic:room-rejoined', onRoomRejoined);
       stopPositionWorker();
       clearMediaSession();
     };

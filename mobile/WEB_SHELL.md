@@ -143,7 +143,7 @@ iOS 普通音乐外链保留原生直链播放，酷狗和已启用的视觉代�
 
 iOS 继续使用同一 WebView、可信顶层来源和桥接令牌校验，不新增网页事件、账户凭据或服务端字段，原有 Android 协议保持兼容
 
-`com.openmusic.app/native` 在 iOS 隐式 Flutter 引擎初始化时注册，`requestNotificationPermission` 无操作返回，`updatePlaybackNotification` 只在本机播放状态由暂停变为播放时激活 `AVAudioSession.playback`，不根据周期上报持续抢焦点，`clearPlaybackNotification` 释放原生会话，外部链接仍限定用户手势及 HTTPS
+`com.openmusic.app/native` 在 iOS 隐式 Flutter 引擎初始化时注册，`requestNotificationPermission` 无操作返回，`updatePlaybackNotification` 只在本机播放状态由暂停或系统中断恢复为播放时激活 `AVAudioSession.playback`（并在系统音频中断或媒体服务重置时清除激活标记），不根据周期上报持续抢焦点，`clearPlaybackNotification` 释放原生会话，外部链接仍限定用户手势及 HTTPS
 
 歌曲信息、封面、进度与锁屏／控制中心操作由现有网页 Media Session 提供，不在原生侧重复注册 MPRemoteCommandCenter 或播放远端音频，不额外请求封面或获取 Cookie，权限裁决继续由网页及服务端完成
 

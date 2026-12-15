@@ -4,6 +4,18 @@
  */
 export const CHANGELOG_HISTORY = [
   {
+    version: 'v3.7.69',
+    date: '2026-12-15',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.69',
+    items: [
+      '修复苹果设备（iOS Safari / PWA / App）切到后台或锁屏后偶发不上灵动岛、停止播放的问题：默认原生直链播放不再提前创建或误接入 Web Audio，并在关键播放节点统一确保 playback 音频会话类型',
+      '修复苹果设备后台保活静音轨并发预解锁争抢系统媒体会话、保活音频过短及后台卡顿自愈重建音频元素丢失手势授权的问题',
+      '优化系统媒体会话（MediaSession）在切入后台、音频元素重建及解锁出声时的状态同步，避免切后台瞬间覆写元数据导致灵动岛丢失',
+      '修复 iOS 移动端壳在来电、语音或视频应用中断后未重置原生音频会话状态导致返回后无法重新激活后台播放的问题',
+      '项目开源协议切换为标准 MIT，并同步更新说明与检索文档',
+    ],
+  },
+  {
     version: 'v3.7.68',
     date: '2026-12-14',
     url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.68',

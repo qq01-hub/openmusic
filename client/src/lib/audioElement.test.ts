@@ -55,7 +55,10 @@ class TestContext extends EventTarget {
 }
 
 const documentTarget = Object.assign(new EventTarget(), { baseURI: 'https://room.example/' });
-const testNavigator = { userAgent: 'Desktop' };
+const testNavigator: { userAgent: string; audioSession?: { type: string } } = {
+  userAgent: 'Desktop',
+  audioSession: { type: 'auto' },
+};
 const proxyUrl = '/api/media-proxy?url=https%3A%2F%2Fcdn.example%2Fsong.mp3';
 const restoreGlobals: Array<() => void> = [];
 let audioElement: typeof import('./audioElement');
@@ -95,6 +98,26 @@ beforeEach(() => {
 after(() => {
   audioElement?.stopSharedAudio();
   restoreGlobals.reverse().forEach((restore) => restore());
+});
+
+test('iOS 默认满音量且未开启 Web Audio 路由时，普通页面点击不会提前创建 AudioContext', () => {
+  testNavigator.userAgent = 'iPhone';
+  testNavigator.audioSession = { type: 'auto' };
+  audioElement.setSharedAudioRouting(false);
+  useAudioStore.setState({ volume: 1, smoothTransition: true });
+  try {
+    const audio = audioElement.getSharedAudio();
+    assert.equal(testNavigator.audioSession.type, 'playback');
+    assert.equal(TestContext.instance, undefined);
+    documentTarget.dispatchEvent(new Event('touchstart'));
+    documentTarget.dispatchEvent(new Event('click'));
+    assert.equal(TestContext.instance, undefined, '未启用 Web Audio 时不应在 iOS 点击后创建 AudioContext');
+    audioElement.resumeSharedAudioOutput();
+    assert.equal(TestContext.instance, undefined, '未启用 Web Audio 时 resumeSharedAudioOutput 不应创建 AudioContext');
+    assert.ok(audio);
+  } finally {
+    testNavigator.userAgent = 'Desktop';
+  }
 });
 
 test('桌面端初始化挂起时可用手势恢复，状态变化后接管实时音频', async () => {
@@ -256,6 +279,32 @@ test('损坏的缓存可以在替换后的原生元素续播 Meting 地址', asy
   assert.equal(resumeAt, 24);
   assert.notEqual(replacement.src, objectUrl);
   assert.equal(audioElement.getSharedAudioOutput(), null);
+});
+
+test('iOS 手势解锁静音 data: WAV 不会被误接入 Web Audio，且重置共享音频会通知监听者', () => {
+  const context = TestContext.instance;
+  context.setState('running');
+  testNavigator.userAgent = 'iPhone';
+  testNavigator.audioSession = { type: 'auto' };
+  let changeEvents = 0;
+  const unsub = audioElement.subscribeSharedAudioChange(() => { changeEvents += 1; });
+  try {
+    const audio = audioElement.getSharedAudio();
+    const beforeSources = context.sourceCount;
+    audio.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+    assert.equal(audioElement.getSharedAudioOutput(), null, 'data: 静音解锁音频不得被 createMediaElementSource 劫持');
+    assert.equal(context.sourceCount, beforeSources);
+
+    // 因为没有被误接管，切回直链关闭路由时不应重建 <audio> 丢失手势授权
+    assert.equal(audioElement.setSharedAudioRouting(false, { preserveQueue: true }), false);
+    assert.equal(audioElement.getSharedAudio(), audio);
+
+    audioElement.resetSharedAudioElement({ preserveQueue: true });
+    assert.equal(changeEvents, 1);
+  } finally {
+    unsub();
+    testNavigator.userAgent = 'Desktop';
+  }
 });
 
 test('缓存回退等待在线地址时换歌会取消旧回退任务', async () => {

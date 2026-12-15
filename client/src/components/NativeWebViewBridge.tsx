@@ -12,6 +12,8 @@ import { normalizePlayMode, nextPlayMode, PLAY_MODE_META, type PlayMode } from '
 import { useFavorites } from '../hooks/useFavorites';
 import { useSocket } from '../hooks/useSocket';
 import { getNativeBridgeToken } from '../lib/nativeWebView';
+import { getSharedAudio, subscribeSharedAudioChange } from '../lib/audioElement';
+import { isBackgroundAudioBridgeEngaged } from '../lib/backgroundAudioBridge';
 
 interface Props {
   song: Song | null;
@@ -105,8 +107,19 @@ function sendPlayerState(
   });
 }
 
+function resolveEffectiveNativePlaying(roomPlaying: boolean): boolean {
+  if (!roomPlaying) return false;
+  const audioStore = useAudioStore.getState();
+  const sharedAudio = getSharedAudio();
+  if (audioStore.needsAudioUnlock && sharedAudio.paused) return false;
+  const localActive = !sharedAudio.paused && !sharedAudio.ended;
+  return localActive || audioStore.trackLoading || isBackgroundAudioBridgeEngaged();
+}
+
 const ActiveNativeWebViewBridge = memo(function ActiveNativeWebViewBridge({ song, isPlaying, togglePlay, skipSong, showLyrics }: Props) {
   const songId = song ? songKey(song) : '';
+  const needsAudioUnlock = useAudioStore((state) => state.needsAudioUnlock);
+  const trackLoading = useAudioStore((state) => state.trackLoading);
   const playMode = useRoomStore((state) => normalizePlayMode(state.room?.playMode));
   const canControlPlayback = useRoomStore((state) => state.canControlPlayback);
   const canPause = useRoomStore((state) => canPauseInRoom(state.room, state.canControlPlayback));
@@ -122,7 +135,7 @@ const ActiveNativeWebViewBridge = memo(function ActiveNativeWebViewBridge({ song
     const lyricPayload = currentLyricPayload(song, displayLyrics);
     sendPlayerState(
       song,
-      isPlaying,
+      resolveEffectiveNativePlaying(isPlaying),
       { canPause, canSkip: canControlPlayback, canSeek },
       {
         lyric: lyricPayload.lyric,
@@ -138,11 +151,38 @@ const ActiveNativeWebViewBridge = memo(function ActiveNativeWebViewBridge({ song
 
   useEffect(() => {
     reportRef.current();
-  }, [songId, isPlaying, canPause, canControlPlayback, canSeek, playMode, favorited, displayLyrics]);
+  }, [songId, isPlaying, needsAudioUnlock, trackLoading, canPause, canControlPlayback, canSeek, playMode, favorited, displayLyrics]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => reportRef.current(), 750);
-    return () => window.clearInterval(timer);
+    let tracked: HTMLAudioElement | null = null;
+    const onLocalAudioState = () => reportRef.current();
+    const detach = () => {
+      if (!tracked) return;
+      tracked.removeEventListener('playing', onLocalAudioState);
+      tracked.removeEventListener('pause', onLocalAudioState);
+      tracked.removeEventListener('ended', onLocalAudioState);
+      tracked = null;
+    };
+    const attach = () => {
+      const audio = getSharedAudio();
+      if (tracked === audio) return;
+      detach();
+      tracked = audio;
+      audio.addEventListener('playing', onLocalAudioState);
+      audio.addEventListener('pause', onLocalAudioState);
+      audio.addEventListener('ended', onLocalAudioState);
+    };
+    attach();
+    const unsubAudioSwap = subscribeSharedAudioChange(attach);
+    const timer = window.setInterval(() => {
+      attach();
+      reportRef.current();
+    }, 750);
+    return () => {
+      window.clearInterval(timer);
+      unsubAudioSwap();
+      detach();
+    };
   }, []);
 
   useEffect(() => () => {

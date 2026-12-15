@@ -30,6 +30,7 @@ import type { QueueItem } from '../types';
 import { getAudioController } from '../lib/audioController';
 import {
   onWeChatBridgeReady,
+  ensureIosPlaybackAudioSession,
   playInUserGesture,
   unlockAudioElementInGesture,
   tryPlayWithAutoplayFallback,
@@ -59,6 +60,7 @@ import {
   isBackgroundAudioBridgePrimed,
   primeBackgroundAudioBridge,
   releaseBackgroundAudioBridge,
+  subscribeBackgroundAudioBridgeSettled,
 } from '../lib/backgroundAudioBridge';
 import { createWorkerInterval, createWorkerTimeout } from '../lib/workerTimer';
 import { ensureGalaxyAudioOutputIfLoaded } from '../lib/galaxyAudioBridge';
@@ -608,9 +610,11 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     let audio = previousAudio;
     try {
       previousAudio.pause();
+      // iOS 后台严禁销毁重建 <audio> 元素，否则新元素丢失用户手势授权导致后续 NotAllowedError 与灵动岛丢失
+      const allowRebuild = rebuild && !(isIOS() && typeof document !== 'undefined' && document.hidden);
       const rebuiltForRouting = !safeOutput && setSharedAudioRouting(false, { preserveQueue: true });
-      if (rebuild && !rebuiltForRouting) resetSharedAudioElement({ preserveQueue: true });
-      if (rebuild || rebuiltForRouting) audio = initAudioRef.current?.() ?? controller.audio;
+      if (allowRebuild && !rebuiltForRouting) resetSharedAudioElement({ preserveQueue: true });
+      if (allowRebuild || rebuiltForRouting) audio = initAudioRef.current?.() ?? controller.audio;
       const visualProxy = shouldProxySongPlaybackUrl();
       if (safeOutput && (shouldUseIosSharedWebAudioRouting(useAudioStore.getState().volume, visualProxy) || visualProxy)) {
         setSharedAudioRouting(true);
@@ -1007,8 +1011,10 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
 
         const liveFallback = useRoomStore.getState().room;
         if (!isCurrentRecovery() || !liveFallback?.isPlaying) return;
-        resetSharedAudioElement();
-        initAudioRef.current?.();
+        if (!(isIOS() && typeof document !== 'undefined' && document.hidden)) {
+          resetSharedAudioElement();
+          initAudioRef.current?.();
+        }
         scheduleLocalRecovery(song, isQishui ? 'qishui_playback_failed' : 'playback_stalled');
       } catch (error) {
         if (isAuthPlaybackError(error) || isSessionBootstrapLoginRequired()) {
@@ -1453,6 +1459,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       });
 
       audio.addEventListener('playing', () => {
+        ensureIosPlaybackAudioSession();
         // 主音轨已真实出声，立刻释放后台保活轨，确保主曲目 100% 独占系统 MediaSession / 灵动岛
         releaseBackgroundAudioBridge();
         const liveRoom = useRoomStore.getState().room;
@@ -1579,23 +1586,28 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     }
 
     if (fromUserGesture) {
+      ensureIosPlaybackAudioSession();
       markAudioSessionUnlocked();
-      primeBackgroundAudioBridge();
+      const audio = controller.audio;
+      // iOS 上主音轨已出声时不再插播静音保活轨，避免与主音频争抢系统 Now Playing / 灵动岛
+      if (!isIOS() || audio.paused || audio.ended) {
+        void primeBackgroundAudioBridge();
+      }
       setNeedsAudioUnlock(false);
       clearLocalRecoveryTimer(liveRoom.current.queueId);
       localRecoveryTracker.reset(liveRoom.current.queueId);
       playbackProgressWatchdogRef.current.reset(liveRoom.current.queueId);
       stallRecoveryInFlightRef.current = null;
       tryFlushPendingSnapshot();
-      if (isAudioBoundToQueue(controller.audio, liveRoom.current.queueId)) {
-        playInUserGesture(controller.audio);
+      if (isAudioBoundToQueue(audio, liveRoom.current.queueId)) {
+        playInUserGesture(audio);
       } else {
         // 首次进房取链尚未完成时，趁本次点击手势先激活主 <audio> 元素，避免取链完成后被浏览器静默拦住；
         // 且若当前正在取链（trackLoading=true），不清空 loadLockRef 重启取链，防止打断首次加载。
-        if (controller.audio.src) {
-          playInUserGesture(controller.audio);
+        if (audio.src) {
+          playInUserGesture(audio);
         } else {
-          unlockAudioElementInGesture(controller.audio, getSilentWavDataUrl());
+          unlockAudioElementInGesture(audio, getSilentWavDataUrl());
         }
         if (!useAudioStore.getState().trackLoading) {
           loadLockRef.current = EMPTY_LOAD_LOCK;
@@ -2369,6 +2381,12 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       document.removeEventListener('keydown', onFirstGesture, { capture: true });
     };
     const onFirstGesture = () => {
+      ensureIosPlaybackAudioSession();
+      const mainAudio = controller.audio;
+      // iOS 主音轨已正常播放时，禁止因页面普通点击/滑动插播静音副音轨打断灵动岛
+      if (isIOS() && !mainAudio.paused && !mainAudio.ended && mainAudio.currentTime > 0) {
+        return;
+      }
       // 仅在保活轨真正 play() 成功后才摘除监听：Android Chrome 中非激活事件会导致首次预解锁被拒，
       // 保留监听直到有效 click/touchend/keydown 真正预激活成功，防止后台切歌时 primed 恒为 false。
       void primeBackgroundAudioBridge().then((primed) => {
@@ -2377,6 +2395,21 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         }
       });
     };
+    const unsubBridgeSettled = subscribeBackgroundAudioBridgeSettled(() => {
+      if (isRoomAudioTakenOver() || intentionalLocalPauseRef.current || suppressAutoResumeRef.current) return;
+      const liveRoom = useRoomStore.getState().room;
+      const mainAudio = controller.audio;
+      if (
+        liveRoom?.isPlaying
+        && liveRoom.current
+        && isAudioSessionUnlocked()
+        && isAudioBoundToQueue(mainAudio, liveRoom.current.queueId)
+        && mainAudio.paused
+        && !mainAudio.ended
+      ) {
+        void mainAudio.play().catch(() => {});
+      }
+    });
     if (typeof document !== 'undefined') {
       document.addEventListener('touchend', onFirstGesture, { capture: true, passive: true });
       document.addEventListener('click', onFirstGesture, { capture: true, passive: true });
@@ -2385,9 +2418,10 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
     return () => {
       setBackgroundKeepaliveActive(false);
       releaseBackgroundAudioBridge();
+      unsubBridgeSettled();
       detachGestureListeners();
     };
-  }, [room?.id]);
+  }, [room?.id, controller]);
 
   // 房间暂停时立即释放后台保活轨，避免静音音轨空跑耗电或误导系统媒体状态
   useEffect(() => {
@@ -2613,6 +2647,8 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       const liveRoom = live.room;
       if (!liveRoom?.current || !liveRoom.isPlaying) return;
       if (skippingRef.current) return;
+      ensureIosPlaybackAudioSession();
+      ensureSharedAudioOutputHealthy();
 
       const current = liveRoom.current;
       if (!canSyncAudioForQueue(controller.audio, current.queueId)) {

@@ -36,6 +36,8 @@ const ARTWORK_SPECS: ReadonlyArray<{ size: 'full' | 'medium' | 'thumb'; dims: st
 ];
 
 let lastMetadataKey = '';
+let lastSignedArtworkKey = '';
+let lastSignedArtwork: MediaImage[] = [];
 let lastPlaybackState: MediaSessionPlaybackState | '' = '';
 let lastPositionKey = '';
 let handlersBound = false;
@@ -176,6 +178,8 @@ export function updateMediaSessionMetadata(
   lastMetadataKey = key;
 
   if (!song) {
+    lastSignedArtworkKey = '';
+    lastSignedArtwork = [];
     try {
       session.metadata = null;
     } catch {
@@ -191,14 +195,23 @@ export function updateMediaSessionMetadata(
   }
 
   const { syncArtwork, needsAsyncSign, rawEntries } = collectArtworkCandidates(song);
-  writeMediaMetadata(session, song, false, syncArtwork);
+  const initialArtwork = needsAsyncSign && lastSignedArtworkKey === key && lastSignedArtwork.length > 0
+    ? lastSignedArtwork
+    : syncArtwork;
+  writeMediaMetadata(session, song, false, initialArtwork);
 
-  if (!needsAsyncSign) return;
+  if (!needsAsyncSign) {
+    lastSignedArtworkKey = '';
+    lastSignedArtwork = [];
+    return;
+  }
 
   const metadataKeySnapshot = key;
   void resolveSignedArtwork(rawEntries).then((artwork) => {
     if (metadataKeySnapshot !== lastMetadataKey) return;
     if (artwork.length === 0) return;
+    lastSignedArtworkKey = metadataKeySnapshot;
+    lastSignedArtwork = artwork;
     writeMediaMetadata(session, song, false, artwork);
   }).catch(() => {
     // 保留同步阶段写入的文字与公共封面
@@ -302,6 +315,8 @@ export function clearMediaSession(): void {
   }
 
   lastMetadataKey = '';
+  lastSignedArtworkKey = '';
+  lastSignedArtwork = [];
   lastPlaybackState = '';
   lastPositionKey = '';
 

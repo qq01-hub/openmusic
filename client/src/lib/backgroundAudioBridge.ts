@@ -1,16 +1,23 @@
-import { configureInlineAudio, isAudioSessionUnlocked } from './audioUnlock';
+import { configureInlineAudio, ensureIosPlaybackAudioSession, isAudioSessionUnlocked } from './audioUnlock';
 import { debugLine, debugLog } from './debugTools';
 import { createWorkerTimeout } from './workerTimer';
 
 /** 后台切歌/断联空窗保活最长兜底时长（防异常常驻耗电） */
 const MAX_BRIDGE_HOLD_MS = 90_000;
+/** 后台保活轨静音 WAV 时长：跨过 iOS WebKit 短音效门限（避免后台切歌瞬间灵动岛失效） */
+const BRIDGE_SILENT_WAV_DURATION_SEC = 6;
+/** 主音轨手势预授权静音 WAV 时长：仅用于瞬时解锁，保持极小体积 */
+const UNLOCK_SILENT_WAV_DURATION_SEC = 0.5;
 
-let cachedSilentWavUrl: string | null = null;
+let cachedBridgeSilentWavUrl: string | null = null;
+let cachedUnlockSilentWavUrl: string | null = null;
 let bridgeAudio: HTMLAudioElement | null = null;
 let bridgePrimed = false;
+let primingPromise: Promise<boolean> | null = null;
 let bridgeEngaged = false;
 let clearHoldTimeout: (() => void) | null = null;
 let onReleaseListeners = new Set<() => void>();
+let onSettledListeners = new Set<() => void>();
 
 function writeAscii(view: DataView, offset: number, text: string): void {
   for (let i = 0; i < text.length; i += 1) {
@@ -38,7 +45,7 @@ function encodeBase64(bytes: Uint8Array): string {
  * - 内联零网络请求，永不过期
  */
 export function buildSilentWavDataUrl(durationSec = 1, sampleRate = 8000): string {
-  const safeDuration = Math.max(0.25, Math.min(5, Number(durationSec) || 1));
+  const safeDuration = Math.max(0.25, Math.min(10, Number(durationSec) || 1));
   const safeRate = Math.max(8000, Math.min(48000, Math.round(Number(sampleRate) || 8000)));
   const numSamples = Math.round(safeRate * safeDuration);
   const dataBytes = numSamples * 2; // 16-bit mono
@@ -63,19 +70,28 @@ export function buildSilentWavDataUrl(durationSec = 1, sampleRate = 8000): strin
   return `data:audio/wav;base64,${encodeBase64(new Uint8Array(buffer))}`;
 }
 
-function getSilentWavUrl(): string {
-  if (!cachedSilentWavUrl) {
-    cachedSilentWavUrl = buildSilentWavDataUrl(1, 8000);
+function getBridgeSilentWavUrl(): string {
+  if (!cachedBridgeSilentWavUrl) {
+    cachedBridgeSilentWavUrl = buildSilentWavDataUrl(BRIDGE_SILENT_WAV_DURATION_SEC, 8000);
   }
-  return cachedSilentWavUrl;
+  return cachedBridgeSilentWavUrl;
 }
 
 export function getSilentWavDataUrl(): string {
-  return getSilentWavUrl();
+  if (!cachedUnlockSilentWavUrl) {
+    cachedUnlockSilentWavUrl = buildSilentWavDataUrl(UNLOCK_SILENT_WAV_DURATION_SEC, 8000);
+  }
+  return cachedUnlockSilentWavUrl;
 }
 
 export function isBackgroundAudioBridgePrimed(): boolean {
   return bridgePrimed;
+}
+
+function notifyBridgeSettled(): void {
+  onSettledListeners.forEach((listener) => {
+    try { listener(); } catch { /* ignore */ }
+  });
 }
 
 function getOrCreateBridgeAudio(): HTMLAudioElement | null {
@@ -86,7 +102,7 @@ function getOrCreateBridgeAudio(): HTMLAudioElement | null {
     audio.loop = true;
     audio.muted = false;
     audio.volume = 0.01;
-    audio.src = getSilentWavUrl();
+    audio.src = getBridgeSilentWavUrl();
     bridgeAudio = audio;
   }
   return bridgeAudio;
@@ -106,28 +122,39 @@ function clearHoldTimer(): void {
  */
 export function primeBackgroundAudioBridge(): Promise<boolean> {
   if (bridgePrimed) return Promise.resolve(true);
+  if (primingPromise) return primingPromise;
   const audio = getOrCreateBridgeAudio();
   if (!audio) return Promise.resolve(false);
 
+  ensureIosPlaybackAudioSession();
   try {
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.then === 'function') {
-      return playPromise.then(() => {
+      const pending = playPromise.then(() => {
+        if (primingPromise === pending) primingPromise = null;
         bridgePrimed = true;
         if (!bridgeEngaged) {
           audio.pause();
           try { audio.currentTime = 0; } catch { /* ignore */ }
+          notifyBridgeSettled();
         }
         return true;
       }).catch(() => {
+        if (primingPromise === pending) primingPromise = null;
         // 尚无手势授权时静默忽略，待下一次有效手势再试
         return false;
       });
+      primingPromise = pending;
+      return pending;
     }
     bridgePrimed = true;
-    if (!bridgeEngaged) audio.pause();
+    if (!bridgeEngaged) {
+      audio.pause();
+      notifyBridgeSettled();
+    }
     return Promise.resolve(true);
   } catch {
+    primingPromise = null;
     return Promise.resolve(false);
   }
 }
@@ -149,6 +176,7 @@ export function engageBackgroundAudioBridge(
   const audio = getOrCreateBridgeAudio();
   if (!audio) return false;
 
+  ensureIosPlaybackAudioSession();
   const wasEngaged = bridgeEngaged;
   bridgeEngaged = true;
 
@@ -203,6 +231,7 @@ export function releaseBackgroundAudioBridge(): void {
     onReleaseListeners.forEach((listener) => {
       try { listener(); } catch { /* ignore */ }
     });
+    notifyBridgeSettled();
   }
 }
 
@@ -217,10 +246,21 @@ export function subscribeBackgroundAudioBridgeRelease(listener: () => void): () 
   };
 }
 
+/** 保活轨完成预解锁暂停或保活释放时通知调用方，便于重新钉牢主音轨播放与系统 MediaSession */
+export function subscribeBackgroundAudioBridgeSettled(listener: () => void): () => void {
+  onSettledListeners.add(listener);
+  return () => {
+    onSettledListeners.delete(listener);
+  };
+}
+
 export function resetBackgroundAudioBridgeForTests(): void {
   releaseBackgroundAudioBridge();
   bridgeAudio = null;
   bridgePrimed = false;
-  cachedSilentWavUrl = null;
+  primingPromise = null;
+  cachedBridgeSilentWavUrl = null;
+  cachedUnlockSilentWavUrl = null;
   onReleaseListeners = new Set();
+  onSettledListeners = new Set();
 }

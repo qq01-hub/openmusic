@@ -26,7 +26,11 @@ class MockBridgeAudio {
 let lastAudio: MockBridgeAudio | null = null;
 const restoreGlobals: Array<() => void> = [];
 const mockDocument = Object.assign(new EventTarget(), { hidden: true });
-const mockNavigator = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1', maxTouchPoints: 5 };
+const mockNavigator: { userAgent: string; maxTouchPoints: number; audioSession?: { type: string } } = {
+  userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1',
+  maxTouchPoints: 5,
+  audioSession: { type: 'auto' },
+};
 
 let bridge: typeof import('./backgroundAudioBridge');
 let audioUnlock: typeof import('./audioUnlock');
@@ -188,6 +192,59 @@ test('primeBackgroundAudioBridge 首次 play 被拒返回 false，待下次有�
     }
   })();
   assert.equal(firstResult, true);
+});
+
+test('primeBackgroundAudioBridge 并发调用去重，且预解锁暂停后通知监听者重钉主音轨 MediaSession', async () => {
+  const OriginalAudio = globalThis.Audio;
+  let resolvePlay!: () => void;
+  let settledCount = 0;
+  mockNavigator.audioSession = { type: 'auto' };
+  const unsub = bridge.subscribeBackgroundAudioBridgeSettled(() => {
+    settledCount += 1;
+  });
+  Object.defineProperty(globalThis, 'Audio', {
+    configurable: true,
+    value: class extends MockBridgeAudio {
+      constructor() {
+        super();
+        lastAudio = this;
+      }
+      override play() {
+        this.playCount += 1;
+        this.paused = false;
+        return new Promise<void>((resolve) => {
+          resolvePlay = resolve;
+        });
+      }
+    },
+  });
+  try {
+    const p1 = bridge.primeBackgroundAudioBridge();
+    const p2 = bridge.primeBackgroundAudioBridge();
+    const p3 = bridge.primeBackgroundAudioBridge();
+    assert.equal(p1, p2);
+    assert.equal(p2, p3);
+    assert.ok(lastAudio);
+    assert.equal(lastAudio.playCount, 1, '同一次手势链路内并发 prime 只应触发一次 play');
+    assert.equal(mockNavigator.audioSession.type, 'playback');
+
+    // 验证保活轨静音 WAV 时长 >= 5 秒（跨越 WebKit 短音效阈值）
+    assert.ok(lastAudio.src.startsWith('data:audio/wav;base64,'));
+    const bytes = Buffer.from(lastAudio.src.slice('data:audio/wav;base64,'.length), 'base64');
+    const sampleRate = bytes.readUInt32LE(24);
+    const dataLen = bytes.readUInt32LE(40);
+    const durationSec = dataLen / (sampleRate * 2);
+    assert.ok(durationSec >= 5, `保活静音 WAV 时长应 >= 5s，实际为 ${durationSec}s`);
+
+    resolvePlay();
+    const results = await Promise.all([p1, p2, p3]);
+    assert.deepEqual(results, [true, true, true]);
+    assert.equal(lastAudio.paused, true);
+    assert.equal(settledCount, 1, '预解锁完成暂停后应通知监听者刷新主音轨 MediaSession');
+  } finally {
+    unsub();
+    Object.defineProperty(globalThis, 'Audio', { configurable: true, value: OriginalAudio });
+  }
 });
 
 test('unlockAudioElementInGesture 仅在主音轨无 src 时写入静音源预解锁并清理，不覆盖已有真实音频', async () => {

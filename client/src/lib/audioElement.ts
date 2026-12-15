@@ -1,4 +1,4 @@
-import { configureInlineAudio, isIOS } from './audioUnlock';
+import { configureInlineAudio, ensureIosPlaybackAudioSession, isIOS } from './audioUnlock';
 import { useAudioStore } from '../stores/audioStore';
 import { getAudioController } from './audioController';
 import { clearAudioQueueBinding } from './audioTrackBinding';
@@ -31,10 +31,30 @@ const independentOutputs = new WeakMap<HTMLAudioElement, AudioOutputNode>();
 const independentLoudnessMultipliers = new WeakMap<HTMLAudioElement, number>();
 const trackedIndependentAudios = new Set<HTMLAudioElement>();
 let gestureListenersInstalled = false;
-let audioRoutingEnabled = isIOS();
+// iOS 默认 100% 音量与普通背景走原生 <audio>，避免提前创建 AudioContext 或误劫持手势解锁静音流；
+// 仅在降音量、开启着色器频谱或显式启用路由时才接入 Web Audio。
+let audioRoutingEnabled = false;
+const sharedAudioChangeListeners = new Set<() => void>();
 
 /** 通知 useAudioPlayer：共享 audio 已替换，需重新绑定事件 */
 export let sharedAudioGeneration = 0;
+
+function notifySharedAudioChange(): void {
+  sharedAudioChangeListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      /* ignore */
+    }
+  });
+}
+
+export function subscribeSharedAudioChange(listener: () => void): () => void {
+  sharedAudioChangeListeners.add(listener);
+  return () => {
+    sharedAudioChangeListeners.delete(listener);
+  };
+}
 
 function getAudioContextClass(): (typeof AudioContext) | undefined {
   if (typeof window === 'undefined') return undefined;
@@ -205,7 +225,7 @@ export function applyIndependentAudioVolume(audio: HTMLAudioElement, volume: num
   const userVolume = Math.min(1, Math.max(0, volume));
   const trackMultiplier = independentLoudnessMultipliers.get(audio) ?? 1;
   const rawEffective = Math.max(0, userVolume * trackMultiplier);
-  if (isIOS()) {
+  if (isIOS() && (userVolume < 0.999 || trackMultiplier > 1.001 || outputContext)) {
     trackedIndependentAudios.add(audio);
     installAudioOutputGestures();
     const node = ensureIndependentAudioOutput(audio);
@@ -254,9 +274,14 @@ export function getSharedAudioOutput(): typeof output {
   if (output) return output;
   if (!audioRoutingEnabled) return null;
   const audio = getSharedAudio();
-  // 以待加载的 src 为准，并等旧媒体完成切换后再接管
-  if (!isWebAudioSafeMediaUrl(audio.src)
-    || (audio.currentSrc && !isWebAudioSafeMediaUrl(audio.currentSrc))) return null;
+  // 以待加载的 src 为准，并等旧媒体完成切换后再接管；data: 静音解锁 WAV 严禁接入 Web Audio 避免误劫持主 <audio>
+  if (
+    !audio.src
+    || audio.src.startsWith('data:')
+    || audio.currentSrc?.startsWith('data:')
+    || !isWebAudioSafeMediaUrl(audio.src)
+    || (audio.currentSrc && !isWebAudioSafeMediaUrl(audio.currentSrc))
+  ) return null;
   const context = getOrCreateOutputContext();
   if (!context) return null;
   if (context.state !== 'running') {
@@ -310,6 +335,7 @@ function getOrCreateOutputContext(): AudioContext | null {
   if (outputContext) return outputContext;
   const AudioContextClass = getAudioContextClass();
   if (!AudioContextClass) return null;
+  ensureIosPlaybackAudioSession();
   try {
     const context = new AudioContextClass();
     context.addEventListener('statechange', syncRunningOutputs);
@@ -320,8 +346,16 @@ function getOrCreateOutputContext(): AudioContext | null {
   }
 }
 
+function shouldPrepareOutputContextOnGesture(): boolean {
+  if (outputContext) return true;
+  if (!isIOS()) return false;
+  if (audioRoutingEnabled) return true;
+  return trackedIndependentAudios.size > 0 && useAudioStore.getState().volume < 0.999;
+}
+
 function requestOutputResume(context: AudioContext, fromGesture = false): void {
   if (context.state === 'running' || context.state === 'closed' || (pendingOutputResume && !fromGesture)) return;
+  ensureIosPlaybackAudioSession();
   const resume = context.resume();
   pendingOutputResume = resume;
   const settle = () => {
@@ -331,7 +365,7 @@ function requestOutputResume(context: AudioContext, fromGesture = false): void {
 }
 
 export function resumeSharedAudioOutput(): void {
-  const context = outputContext ?? (isIOS() ? getOrCreateOutputContext() : null);
+  const context = outputContext ?? (isIOS() && audioRoutingEnabled ? getOrCreateOutputContext() : null);
   if (context?.state === 'running') syncRunningOutputs();
   else if (context) requestOutputResume(context);
   else getSharedAudioOutput();
@@ -349,6 +383,7 @@ function installAudioOutputGestures(): void {
   if (gestureListenersInstalled || typeof document === 'undefined') return;
   gestureListenersInstalled = true;
   const unlockOutput = () => {
+    if (!shouldPrepareOutputContextOnGesture()) return;
     const context = outputContext ?? (isIOS() ? getOrCreateOutputContext() : null);
     if (context && context.state !== 'running') requestOutputResume(context, true);
   };
@@ -402,7 +437,9 @@ export function resetSharedAudioElement({ preserveQueue = false } = {}): HTMLAud
   releaseAudioOutput();
   sharedAudio = null;
   sharedAudioGeneration += 1;
-  return getSharedAudio();
+  const nextAudio = getSharedAudio();
+  notifySharedAudioChange();
+  return nextAudio;
 }
 
 export function stopSharedAudio(): void {
@@ -420,4 +457,5 @@ export function stopSharedAudio(): void {
   loudnessMultiplier = 1;
   sharedAudio = null;
   sharedAudioGeneration += 1;
+  notifySharedAudioChange();
 }

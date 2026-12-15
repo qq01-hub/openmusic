@@ -85,6 +85,18 @@ export function shouldPromptAudioUnlock(isPlaying: boolean): boolean {
   return Boolean(isPlaying && isRestrictedAutoplayEnv() && shouldShowUnlockOverlay());
 }
 
+/** 确保 iOS Safari / WKWebView 音频会话处于 playback 类别，避免退回 ambient 导致切后台停播或不上灵动岛 */
+export function ensureIosPlaybackAudioSession(): void {
+  if (!isIOS() || typeof navigator === 'undefined') return;
+  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (!session || session.type === 'playback') return;
+  try {
+    session.type = 'playback';
+  } catch {
+    // 部分 WebView 不允许设置原生会话类型
+  }
+}
+
 /** 配置 audio 以支持微信 / iOS 内联播放 */
 export function configureInlineAudio(audio: HTMLAudioElement): void {
   audio.setAttribute('playsinline', 'true');
@@ -93,14 +105,7 @@ export function configureInlineAudio(audio: HTMLAudioElement): void {
   audio.setAttribute('x5-video-player-type', 'h5-page');
   audio.setAttribute('x5-video-player-fullscreen', 'false');
   audio.preload = 'auto';
-  if (isIOS()) {
-    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
-    try {
-      if (session) session.type = 'playback';
-    } catch {
-      // 部分 WebView 不允许设置原生会话类型
-    }
-  }
+  ensureIosPlaybackAudioSession();
   (audio as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
   (audio as HTMLAudioElement & { webkitPlaysInline?: boolean }).webkitPlaysInline = true;
 }
@@ -163,6 +168,7 @@ export function runInWeChatUserGesture(fn: () => void): void {
 /** 须在 click/touch 回调中同步调用，否则 iOS / 微信会丢失用户手势导致 play() 被拒 */
 export function playInUserGesture(audio: HTMLAudioElement): void {
   if (!audio.src) return;
+  ensureIosPlaybackAudioSession();
   runInWeChatUserGesture(() => {
     void audio.play().catch(() => {});
   });
@@ -175,6 +181,7 @@ export function playInUserGesture(audio: HTMLAudioElement): void {
  */
 export function unlockAudioElementInGesture(audio: HTMLAudioElement, silentDataUrl: string): void {
   if (!silentDataUrl || audio.src) return;
+  ensureIosPlaybackAudioSession();
   runInWeChatUserGesture(() => {
     if (audio.src) return;
     try {

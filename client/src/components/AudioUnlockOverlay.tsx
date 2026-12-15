@@ -3,7 +3,12 @@ import { createPortal } from 'react-dom';
 import { Volume2 } from 'lucide-react';
 import { useAudioStore } from '../stores/audioStore';
 import { useRoomStore } from '../stores/roomStore';
-import { isWeChatBrowser, markAudioSessionUnlocked, shouldShowUnlockOverlay } from '../lib/audioUnlock';
+import {
+  ensureIosPlaybackAudioSession,
+  isWeChatBrowser,
+  markAudioSessionUnlocked,
+  shouldShowUnlockOverlay,
+} from '../lib/audioUnlock';
 import { primeBackgroundAudioBridge } from '../lib/backgroundAudioBridge';
 
 interface Props {
@@ -26,10 +31,14 @@ export default function AudioUnlockOverlay({ tvMode = false }: Props) {
   const handleUnlock = () => {
     if (handlingRef.current) return;
     handlingRef.current = true;
+    ensureIosPlaybackAudioSession();
     markAudioSessionUnlocked();
-    primeBackgroundAudioBridge();
     useAudioStore.getState().setNeedsAudioUnlock(false);
-    retryPlayback?.(true);
+    if (retryPlayback) {
+      void retryPlayback(true);
+    } else {
+      void primeBackgroundAudioBridge();
+    }
     if (unlockTimerRef.current !== null) window.clearTimeout(unlockTimerRef.current);
     unlockTimerRef.current = window.setTimeout(() => {
       unlockTimerRef.current = null;
