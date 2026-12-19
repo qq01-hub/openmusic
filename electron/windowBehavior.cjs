@@ -1,5 +1,6 @@
 const TRAY_LYRICS_BOUNDS = Object.freeze({ width: 440, height: 48 });
-const FLOATING_LYRICS_BOUNDS = Object.freeze({ width: 720, height: 64 });
+const FLOATING_LYRICS_BOUNDS = Object.freeze({ width: 548, height: 164 });
+const LYRICS_CONTROL_PANEL_BOUNDS = Object.freeze({ width: 408, height: 124 });
 
 /**
  * 计算当前显示器任务栏几何区域（适配 Windows 10/11 底/顶/左/右任务栏及自动隐藏任务栏）。
@@ -55,16 +56,15 @@ function resolveLyricsWindowSize(style, display) {
   const workArea = display?.workArea || bounds;
   if (mode === 'floating') {
     const rawW = Number(style?.width) || FLOATING_LYRICS_BOUNDS.width;
-    const maxW = Math.max(260, workArea.width - 16);
+    const maxW = Math.max(380, workArea.width - 16);
     return {
-      width: Math.min(maxW, Math.max(260, Math.round(rawW))),
+      width: Math.min(maxW, Math.max(380, Math.round(rawW))),
       height: FLOATING_LYRICS_BOUNDS.height,
     };
   }
   const metrics = detectTaskbarMetrics(display);
   const barHeight = Math.min(58, Math.max(38, Math.round(metrics.barBounds.height)));
   const rawW = Number(style?.width) || TRAY_LYRICS_BOUNDS.width;
-  // Win11 居中任务栏单侧留白通常约占屏幕 28%~35%，限制最大宽度避免盖住居中应用图标或系统托盘
   const maxW = Math.max(240, Math.min(960, bounds.width - 120));
   return {
     width: Math.min(maxW, Math.max(240, Math.round(rawW))),
@@ -77,7 +77,6 @@ function computeTaskbarSlotPosition(style, windowSize, display, savedPosition) {
   const bar = metrics.barBounds;
   const y = Math.round(bar.y + (bar.height - windowSize.height) / 2);
   const slot = style?.taskbarSlot || 'left';
-  // Win11 左下角小组件按钮宽约 148px（未开启时也可微调），右侧系统托盘宽约 210px
   const safeMinX = bar.x + 8;
   const safeMaxX = Math.max(safeMinX, bar.x + bar.width - windowSize.width - 8);
 
@@ -101,6 +100,28 @@ function computeTaskbarSlotPosition(style, windowSize, display, savedPosition) {
     x: Math.min(safeMaxX, Math.max(safeMinX, Math.round(bar.x + leftMargin))),
     y,
   };
+}
+
+/**
+ * 计算任务栏模式下点击封面弹出的 408x124 毛玻璃播放控制面板 + 右侧独立扩展胶囊位置。
+ */
+function computeControlPanelPosition(lyricsBounds, display) {
+  const workArea = display?.workArea || display?.bounds || { x: 0, y: 0, width: 1920, height: 1032 };
+  const metrics = detectTaskbarMetrics(display);
+  const panelW = LYRICS_CONTROL_PANEL_BOUNDS.width;
+  const panelH = LYRICS_CONTROL_PANEL_BOUNDS.height;
+  const minX = workArea.x + 8;
+  const maxX = Math.max(minX, workArea.x + workArea.width - panelW - 8);
+  const x = Math.min(maxX, Math.max(minX, Math.round(lyricsBounds?.x ?? minX)));
+
+  if (metrics.edge === 'top') {
+    const belowY = (lyricsBounds ? lyricsBounds.y + lyricsBounds.height : workArea.y) + 8;
+    const maxY = Math.max(workArea.y + 8, workArea.y + workArea.height - panelH - 8);
+    return { x, y: Math.min(maxY, Math.max(workArea.y + 8, Math.round(belowY))) };
+  }
+  const aboveY = (lyricsBounds ? lyricsBounds.y : workArea.y + workArea.height) - panelH - 8;
+  const maxY = Math.max(workArea.y + 8, workArea.y + workArea.height - panelH - 8);
+  return { x, y: Math.min(maxY, Math.max(workArea.y + 8, Math.round(aboveY))) };
 }
 
 function constrainBoundsToDisplay(bounds, display, mode = 'taskbar') {
@@ -131,9 +152,11 @@ function shouldHideToTray(isQuitting) {
 module.exports = {
   TRAY_LYRICS_BOUNDS,
   FLOATING_LYRICS_BOUNDS,
+  LYRICS_CONTROL_PANEL_BOUNDS,
   detectTaskbarMetrics,
   resolveLyricsWindowSize,
   computeTaskbarSlotPosition,
+  computeControlPanelPosition,
   constrainBoundsToDisplay,
   lockLyricsBounds,
   shouldHideToTray,

@@ -21,11 +21,18 @@ contextBridge.exposeInMainWorld('lyricsAPI', {
     ipcRenderer.on('lyrics-lock-update', handler);
     return () => ipcRenderer.removeListener('lyrics-lock-update', handler);
   },
+  onControlPanelState: (listener) => {
+    const handler = (_event, open) => listener(Boolean(open));
+    ipcRenderer.on('lyrics-control-state', handler);
+    return () => ipcRenderer.removeListener('lyrics-control-state', handler);
+  },
   startDrag: () => ipcRenderer.send('lyrics-drag-start'),
   moveDrag: () => ipcRenderer.send('lyrics-drag-move'),
   endDrag: () => ipcRenderer.send('lyrics-drag-end'),
   toggleLock: () => ipcRenderer.invoke('lyrics-lock-toggle'),
   toggleMode: () => ipcRenderer.invoke('lyrics-mode-toggle'),
+  toggleControlPanel: (open) => ipcRenderer.invoke('lyrics-control-toggle', open),
+  sendAction: (action) => ipcRenderer.send('lyrics-action', action),
   openSettings: () => ipcRenderer.invoke('lyrics-settings-open'),
   close: () => ipcRenderer.invoke('lyrics-close'),
 });

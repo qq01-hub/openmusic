@@ -21,6 +21,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('global-toggle-favorite', handler);
     return () => ipcRenderer.removeListener('global-toggle-favorite', handler);
   },
+  onLyricsAction: (listener) => {
+    const handler = (_event, action) => listener(action);
+    ipcRenderer.on('lyrics-action', handler);
+    return () => ipcRenderer.removeListener('lyrics-action', handler);
+  },
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   consumePendingOAuthCallback: () => ipcRenderer.invoke('oauth-consume-pending'),
   onOAuthCallback: (listener) => {

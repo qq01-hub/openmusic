@@ -12,6 +12,9 @@ import { createElectronLyricsPayload, isElectronRenderer } from '../lib/electron
 import { getSourceShortLabel } from '../lib/sourceLabels';
 import { useSignedApiUrl } from '../lib/signedApiUrl';
 import { useFavorites } from '../hooks/useFavorites';
+import { useSocket } from '../hooks/useSocket';
+import { canPauseInRoom, canSeekInRoom } from '../lib/roomPermissions';
+import { normalizePlayMode, nextPlayMode, PLAY_MODE_META } from '../lib/playMode';
 import { useAudioStore } from '../stores/audioStore';
 import { useRoomStore } from '../stores/roomStore';
 import { useChatSystemToastStore } from '../stores/chatSystemToastStore';
@@ -20,6 +23,12 @@ import Tooltip from './Tooltip';
 
 interface Props {
   song: QueueItem | null;
+}
+
+interface HostProps extends Props {
+  togglePlay?: (isPlaying: boolean) => Promise<boolean>;
+  skipSong?: () => Promise<{ success: boolean; error?: string }>;
+  onOpenPlayer?: () => void;
 }
 
 interface DesktopLyricsStoreState {
@@ -45,10 +54,10 @@ const PIP_STYLE = `
     --lyrics-scale: 1;
     --sweep-pct: 100%;
     color-scheme: dark;
-    font-family: "Segoe UI Variable Text", "Segoe UI", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    font-family: "Source Han Sans SC", "Segoe UI Variable Text", "Segoe UI", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
-  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #14161b; color: #fff; -webkit-font-smoothing: antialiased; }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #181a1f; color: #f6f7f8; -webkit-font-smoothing: antialiased; }
   body { display: flex; align-items: stretch; }
   .taskbar-pip {
     position: relative;
@@ -70,8 +79,8 @@ const PIP_STYLE = `
     width: calc(100% + 48px);
     height: calc(100% + 48px);
     object-fit: cover;
-    filter: blur(26px) saturate(1.22);
-    opacity: 0.34;
+    filter: blur(26px) saturate(1.2);
+    opacity: 0.30;
     pointer-events: none;
   }
   .taskbar-pip::after {
@@ -79,16 +88,16 @@ const PIP_STYLE = `
     position: absolute;
     z-index: -1;
     inset: 0;
-    background: linear-gradient(90deg, rgba(15, 17, 23, 0.86), rgba(18, 21, 28, 0.80));
+    background: linear-gradient(90deg, rgba(24, 26, 31, 0.88), rgba(28, 30, 36, 0.84));
     pointer-events: none;
   }
   .taskbar-pip__cover {
     width: calc(34px * var(--lyrics-scale));
     height: calc(34px * var(--lyrics-scale));
     flex-shrink: 0;
-    border-radius: calc(7px * var(--lyrics-scale));
+    border-radius: calc(6px * var(--lyrics-scale));
     object-fit: cover;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
   }
   .taskbar-pip__lines {
@@ -111,14 +120,14 @@ const PIP_STYLE = `
     font-size: calc(15px * var(--lyrics-scale));
     font-weight: 600;
     line-height: 1.22;
-    color: #fff;
+    color: #f6f7f8;
   }
   .taskbar-pip__active.has-sweep > span {
     background-image: linear-gradient(
       90deg,
-      #ffffff 0%,
-      #ffffff max(0%, calc(var(--sweep-pct) - 3%)),
-      rgba(255, 255, 255, 0.48) min(100%, calc(var(--sweep-pct) + 3%)),
+      #f6f7f8 0%,
+      #f6f7f8 max(0%, calc(var(--sweep-pct) - 2.5%)),
+      rgba(255, 255, 255, 0.48) min(100%, calc(var(--sweep-pct) + 2.5%)),
       rgba(255, 255, 255, 0.48) 100%
     );
     -webkit-background-clip: text;
@@ -133,28 +142,41 @@ const PIP_STYLE = `
     font-size: calc(12px * var(--lyrics-scale));
     font-weight: 400;
     line-height: 1.18;
-    color: rgba(226, 232, 240, 0.72);
+    color: #a9adb5;
   }
-  .taskbar-pip__tools {
+  .taskbar-pip__rail {
     position: absolute;
-    top: 6px;
+    top: 50%;
     right: 8px;
+    transform: translateY(-50%);
     display: flex;
-    gap: 4px;
+    align-items: center;
+    gap: 2px;
+    padding: 3px 4px;
+    border-radius: 10px;
+    background: rgba(36, 38, 42, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.09);
     opacity: 0;
     transition: opacity 0.15s ease;
   }
-  .taskbar-pip:hover .taskbar-pip__tools { opacity: 1; }
-  .taskbar-pip__btn {
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.10);
-    color: rgba(255, 255, 255, 0.88);
-    border-radius: 5px;
-    padding: 2px 6px;
-    font-size: 11px;
+  .taskbar-pip:hover .taskbar-pip__rail { opacity: 1; }
+  .taskbar-pip__icon-btn {
+    width: 28px;
+    height: 26px;
+    border: 0;
+    background: transparent;
+    color: #f6f7f8;
+    opacity: 0.84;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
+    padding: 0;
   }
-  .taskbar-pip__btn:hover { background: rgba(255, 255, 255, 0.22); color: #fff; }
+  .taskbar-pip__icon-btn:hover { opacity: 1; background: rgba(255, 255, 255, 0.09); }
+  .taskbar-pip__icon-btn.is-fav { color: #f24e6c; opacity: 0.96; }
+  .taskbar-pip__icon-btn.is-fav svg path { fill: #f24e6c; stroke: #f24e6c; }
 `;
 
 function notify(message: string, type: 'success' | 'error' = 'error') {
@@ -200,6 +222,8 @@ function DesktopLyricsContent({ song, pipDoc }: Props & { pipDoc: Document }) {
   const isPlaying = useRoomStore((s) => Boolean(s.room?.isPlaying));
   const pipAlign = useDesktopLyricsStore((s) => s.pipAlign);
   const togglePipAlign = useDesktopLyricsStore((s) => s.togglePipAlign);
+  const { isFavorite, toggleFavorite } = useFavorites();
+  const favorited = isFavorite(song);
   const trackKey = song ? getTrackKey(song) : '';
   const actualSource = useAudioStore((s) => (trackKey ? s.actualMediaByTrack[trackKey]?.source : undefined));
   const displaySource = actualSource || song?.source || 'netease';
@@ -276,18 +300,51 @@ function DesktopLyricsContent({ song, pipDoc }: Props & { pipDoc: Document }) {
         </div>
         {subText ? <div className="taskbar-pip__sub">{subText}</div> : null}
       </div>
-      <div className="taskbar-pip__tools">
-        <button type="button" className="taskbar-pip__btn" onClick={togglePipAlign}>
-          {pipAlign === 'left' ? '居中' : '靠左'}
+      <div className="taskbar-pip__rail" role="group" aria-label="歌词快捷操作">
+        <button
+          type="button"
+          className={`taskbar-pip__icon-btn ${favorited ? 'is-fav' : ''}`}
+          aria-label={favorited ? '取消收藏' : '收藏当前歌曲'}
+          onClick={() => { void toggleFavorite(song); }}
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="taskbar-pip__icon-btn"
+          aria-label={pipAlign === 'left' ? '切换居中对齐' : '切换左对齐'}
+          onClick={togglePipAlign}
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            {pipAlign === 'left' ? (
+              <>
+                <path d="M17 12H7" />
+                <path d="M19 6H5" />
+                <path d="M15 18H9" />
+              </>
+            ) : (
+              <>
+                <path d="M15 12H3" />
+                <path d="M21 6H3" />
+                <path d="M17 18H3" />
+              </>
+            )}
+          </svg>
         </button>
       </div>
     </main>
   );
 }
 
-function ElectronLyricsBridge({ song }: Props) {
+function ElectronLyricsBridge({ song, favorited }: Props & { favorited: boolean }) {
   const { displayLines, activeIndex, duration } = useDesktopLyricsState(song);
   const isPlaying = useRoomStore((s) => Boolean(s.room?.isPlaying));
+  const playMode = useRoomStore((s) => normalizePlayMode(s.room?.playMode));
+  const canControlPlayback = useRoomStore((s) => s.canControlPlayback);
+  const canPause = useRoomStore((s) => canPauseInRoom(s.room, s.canControlPlayback));
+  const canSeek = useRoomStore((s) => canSeekInRoom(s.room, s.canControlPlayback));
   const trackKey = song ? getTrackKey(song) : '';
   const actualSource = useAudioStore((s) => (trackKey ? s.actualMediaByTrack[trackKey]?.source : undefined));
   const displaySource = actualSource || song?.source || 'netease';
@@ -297,15 +354,21 @@ function ElectronLyricsBridge({ song }: Props) {
   const active = activeIndex >= 0 ? displayLines[activeIndex] : null;
   const next = activeIndex >= 0 ? displayLines[activeIndex + 1] : null;
   const lastProgressSentRef = useRef<number>(-1);
+  const lastElapsedSentRef = useRef<number>(-1);
 
   const emitSnapshot = useCallback((overrideRawTime?: number) => {
     if (!song) {
       lastProgressSentRef.current = -1;
+      lastElapsedSentRef.current = -1;
       api.updateLyrics(createElectronLyricsPayload({
         title: 'OpenMusic',
         artist: '',
         source: '',
         activeText: '暂无播放歌曲',
+        isPlaying: false,
+        elapsedSec: 0,
+        durationSec: 0,
+        favorited: false,
       }));
       return;
     }
@@ -313,11 +376,8 @@ function ElectronLyricsBridge({ song }: Props) {
     const progress = active
       ? computeLineSweepRatio(active, next?.time, duration, rawTime + LYRIC_SYNC_LEAD_SEC)
       : null;
-    if (progress !== null) {
-      lastProgressSentRef.current = progress;
-    } else {
-      lastProgressSentRef.current = -1;
-    }
+    lastProgressSentRef.current = progress ?? -1;
+    lastElapsedSentRef.current = rawTime;
     api.updateLyrics(createElectronLyricsPayload({
       title: song.name,
       artist: song.artist,
@@ -327,8 +387,33 @@ function ElectronLyricsBridge({ song }: Props) {
       translation: active?.translation,
       nextText: next?.text,
       progress,
+      isPlaying,
+      elapsedSec: rawTime,
+      durationSec: duration,
+      favorited,
+      playMode,
+      canPause,
+      canSkip: true,
+      canSeek,
+      canChangeMode: canControlPlayback,
     }));
-  }, [active, api, displayLines, displaySource, duration, next?.text, next?.time, signedCoverUrl, song]);
+  }, [
+    active,
+    api,
+    canControlPlayback,
+    canPause,
+    canSeek,
+    displayLines,
+    displaySource,
+    duration,
+    favorited,
+    isPlaying,
+    next?.text,
+    next?.time,
+    playMode,
+    signedCoverUrl,
+    song,
+  ]);
 
   useEffect(() => {
     emitSnapshot();
@@ -342,14 +427,17 @@ function ElectronLyricsBridge({ song }: Props) {
   );
 
   useEffect(() => {
-    if (!song || !active || !isPlaying) return;
+    if (!song || !isPlaying) return;
     const timer = window.setInterval(() => {
       const rawTime = readLocalPlaybackTime(song);
-      const nextProgress = computeLineSweepRatio(active, next?.time, duration, rawTime + LYRIC_SYNC_LEAD_SEC);
-      if (nextProgress === null) return;
-      if (Math.abs(nextProgress - lastProgressSentRef.current) < 0.012) return;
+      const nextProgress = active
+        ? computeLineSweepRatio(active, next?.time, duration, rawTime + LYRIC_SYNC_LEAD_SEC)
+        : null;
+      const progressMoved = nextProgress !== null && Math.abs(nextProgress - lastProgressSentRef.current) >= 0.012;
+      const elapsedMoved = Math.abs(rawTime - lastElapsedSentRef.current) >= 0.45;
+      if (!progressMoved && !elapsedMoved) return;
       emitSnapshot(rawTime);
-    }, 55);
+    }, 60);
     return () => window.clearInterval(timer);
   }, [active, duration, emitSnapshot, isPlaying, next?.time, song]);
 
@@ -361,20 +449,25 @@ function ElectronLyricsBridge({ song }: Props) {
  * 1) 进出沉浸模式或纯净模式隐藏底栏卸载 MiniPlayer 时，不中断已开启的桌面/任务栏歌词；
  * 2) 从 Electron 系统托盘直接打开任务栏歌词时，自动感知并推送实时歌词与逐字扫光进度。
  */
-export function DesktopLyricsHost({ song }: Props) {
+export function DesktopLyricsHost({ song, togglePlay, skipSong, onOpenPlayer }: HostProps) {
   const electron = isElectronRenderer();
   const electronOpen = useDesktopLyricsStore((s) => s.electronOpen);
   const pipWindow = useDesktopLyricsStore((s) => s.pipWindow);
   const setElectronOpen = useDesktopLyricsStore((s) => s.setElectronOpen);
   const setPipWindow = useDesktopLyricsStore((s) => s.setPipWindow);
   const { isFavorite, toggleFavorite } = useFavorites();
+  const { requestSkip, setRoomPlayMode } = useSocket();
+  const favorited = isFavorite(song);
+
   const songRef = useRef(song);
   const isFavoriteRef = useRef(isFavorite);
   const toggleFavoriteRef = useRef(toggleFavorite);
+  const controlsRef = useRef({ togglePlay, skipSong, requestSkip, setRoomPlayMode, onOpenPlayer });
   const globalFavoriteBusyRef = useRef(false);
   songRef.current = song;
   isFavoriteRef.current = isFavorite;
   toggleFavoriteRef.current = toggleFavorite;
+  controlsRef.current = { togglePlay, skipSong, requestSkip, setRoomPlayMode, onOpenPlayer };
 
   useEffect(() => {
     if (!electron) return;
@@ -405,11 +498,79 @@ export function DesktopLyricsHost({ song }: Props) {
         globalFavoriteBusyRef.current = false;
       });
     });
+    const offAction = api?.onLyricsAction?.((action) => {
+      if (!action?.type) return;
+      const roomState = useRoomStore.getState();
+      const room = roomState.room;
+      const currentSong = songRef.current;
+      if (action.type === 'open-app') {
+        controlsRef.current.onOpenPlayer?.();
+        return;
+      }
+      if (!currentSong || !room) return;
+      if (action.type === 'toggle-play') {
+        if (canPauseInRoom(room, roomState.canControlPlayback) && controlsRef.current.togglePlay) {
+          void controlsRef.current.togglePlay(!room.isPlaying);
+        } else {
+          window.electronAPI?.sendLyricsPulse?.({ kind: 'info', text: '当前房间仅房主/管理员可暂停或继续播放' });
+        }
+        return;
+      }
+      if (action.type === 'next') {
+        if (roomState.canControlPlayback && controlsRef.current.skipSong) {
+          void controlsRef.current.skipSong().then((res) => {
+            if (!res.success && res.error) {
+              window.electronAPI?.sendLyricsPulse?.({ kind: 'info', text: res.error });
+            }
+          });
+        } else {
+          void controlsRef.current.requestSkip().then((res) => {
+            window.electronAPI?.sendLyricsPulse?.({
+              kind: 'info',
+              text: res.success ? '已发起投票切歌' : (res.error || '切歌请求失败'),
+            });
+          });
+        }
+        return;
+      }
+      if (action.type === 'prev') {
+        if (canSeekInRoom(room, roomState.canControlPlayback)) {
+          const cur = readLocalPlaybackTime(currentSong);
+          useAudioStore.getState().seekPlayback?.(Math.max(0, cur - 10));
+        }
+        return;
+      }
+      if (action.type === 'seek') {
+        const target = Number(action.timeSec);
+        if (canSeekInRoom(room, roomState.canControlPlayback) && Number.isFinite(target) && target >= 0) {
+          useAudioStore.getState().seekPlayback?.(target);
+        }
+        return;
+      }
+      if (action.type === 'cycle-play-mode') {
+        if (!roomState.canControlPlayback) {
+          window.electronAPI?.sendLyricsPulse?.({ kind: 'info', text: '仅房主/管理员可切换房间播放顺序' });
+          return;
+        }
+        const currentMode = normalizePlayMode(room.playMode);
+        let nextMode = nextPlayMode(currentMode);
+        if (nextMode === 'artist-shuffle' && !room.artistShuffle) {
+          nextMode = nextPlayMode(nextMode);
+        }
+        void controlsRef.current.setRoomPlayMode(nextMode).then((res) => {
+          window.electronAPI?.sendLyricsPulse?.({
+            kind: 'info',
+            text: res.success ? `播放顺序：${PLAY_MODE_META[nextMode].label}` : (res.error || '切换失败'),
+          });
+        });
+      }
+    });
     return () => {
       disposed = true;
       offOpened?.();
       offClosed?.();
       offFav?.();
+      offAction?.();
     };
   }, [electron, setElectronOpen]);
 
@@ -435,7 +596,7 @@ export function DesktopLyricsHost({ song }: Props) {
 
   return (
     <>
-      {electron && electronOpen && <ElectronLyricsBridge song={song} />}
+      {electron && electronOpen && <ElectronLyricsBridge song={song} favorited={favorited} />}
       {!electron && pipWindow && !pipWindow.closed
         ? createPortal(<DesktopLyricsContent song={song} pipDoc={pipWindow.document} />, pipWindow.document.body)
         : null}

@@ -45,7 +45,7 @@ function normalizeLyricsStyle(value) {
   const mode = normalizeEnum(value?.mode, VALID_MODES, DEFAULT_LYRICS_STYLE.mode);
   const defaultActiveSize = mode === 'floating' ? 20 : DEFAULT_LYRICS_STYLE.activeFontSize;
   const defaultSubSize = mode === 'floating' ? 15 : DEFAULT_LYRICS_STYLE.translationFontSize;
-  const defaultWidth = mode === 'floating' ? 720 : DEFAULT_LYRICS_STYLE.width;
+  const defaultWidth = mode === 'floating' ? 548 : DEFAULT_LYRICS_STYLE.width;
   // 升级兼容：旧版默认 #a7ffb8 + 22px 且从未存过 mode 时，平滑迁移至 TaskbarLyrics 清爽默认样式
   const isLegacyUntouched = value
     && value.mode === undefined

@@ -2,6 +2,8 @@ const { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeTheme, screen, 
 const fs = require('node:fs');
 const path = require('node:path');
 const {
+  LYRICS_CONTROL_PANEL_BOUNDS,
+  computeControlPanelPosition,
   computeTaskbarSlotPosition,
   constrainBoundsToDisplay,
   lockLyricsBounds,
@@ -48,6 +50,7 @@ let mainWindowReadyForOAuth = false;
 let mainWindowReloadTimer = null;
 let mainWindowRetryCount = 0;
 let lyricsWindow;
+let lyricsControlWindow;
 let lyricsSettingsWindow;
 let lyricsStyle = { ...DEFAULT_LYRICS_STYLE };
 let lyricsLocked = false;
@@ -65,7 +68,28 @@ let lastLyrics = {
   translation: '',
   nextText: '',
   progress: null,
+  isPlaying: false,
+  elapsedSec: 0,
+  durationSec: 0,
+  favorited: false,
+  playMode: 'order',
+  canPause: true,
+  canSkip: true,
+  canSeek: false,
+  canChangeMode: true,
 };
+const VALID_PLAY_MODES = new Set([
+  'order',
+  'shuffle',
+  'user-round-robin',
+  'favorite-shuffle',
+  'room-blend',
+  'artist-shuffle',
+  'loop-one',
+  'loop-all',
+  'shuffle-loop',
+]);
+const VALID_LYRICS_ACTIONS = new Set(['open-app', 'toggle-play', 'prev', 'next', 'seek', 'toggle-favorite', 'cycle-play-mode']);
 const GLOBAL_FAVORITE_SHORTCUT = 'Alt+Shift+L';
 const PULSE_KINDS = new Set(['like', 'favorite', 'coincidence', 'info']);
 
@@ -362,6 +386,7 @@ function applyLyricsWindowGeometry(reposition = false) {
     ) {
       lyricsWindow.setBounds({ x: nextPos.x, y: nextPos.y, width: size.width, height: size.height });
     }
+    syncLyricsControlWindowPosition();
     applyLyricsWindowInteractivity();
   } finally {
     isAdjustingLyricsBounds = false;
@@ -385,10 +410,98 @@ function constrainLyricsWindow() {
 
 function setLyricsLocked(locked) {
   lyricsLocked = Boolean(locked);
+  if (lyricsLocked) closeLyricsControlPanel();
   applyLyricsWindowInteractivity();
   sendToWindow(lyricsWindow, 'lyrics-lock-update', lyricsLocked);
   refreshTrayMenu();
   saveLyricsPreferences();
+}
+
+function syncLyricsControlWindowPosition() {
+  if (!lyricsControlWindow || lyricsControlWindow.isDestroyed() || !lyricsWindow || lyricsWindow.isDestroyed()) return;
+  const bounds = lyricsWindow.getBounds();
+  const display = screen.getDisplayMatching(bounds);
+  const pos = computeControlPanelPosition(bounds, display);
+  lyricsControlWindow.setBounds({
+    x: pos.x,
+    y: pos.y,
+    width: LYRICS_CONTROL_PANEL_BOUNDS.width,
+    height: LYRICS_CONTROL_PANEL_BOUNDS.height,
+  });
+}
+
+function notifyControlPanelState() {
+  const open = Boolean(lyricsControlWindow && !lyricsControlWindow.isDestroyed() && lyricsControlWindow.isVisible());
+  sendToWindow(lyricsWindow, 'lyrics-control-state', open);
+}
+
+function closeLyricsControlPanel() {
+  if (lyricsControlWindow && !lyricsControlWindow.isDestroyed()) {
+    lyricsControlWindow.close();
+  }
+  lyricsControlWindow = undefined;
+  notifyControlPanelState();
+}
+
+function toggleLyricsControlPanel(explicitOpen) {
+  if (!lyricsWindow || lyricsWindow.isDestroyed() || lyricsLocked || lyricsStyle.mode === 'floating') {
+    closeLyricsControlPanel();
+    return false;
+  }
+  const currentlyOpen = Boolean(lyricsControlWindow && !lyricsControlWindow.isDestroyed() && lyricsControlWindow.isVisible());
+  const shouldOpen = typeof explicitOpen === 'boolean' ? explicitOpen : !currentlyOpen;
+  if (!shouldOpen) {
+    closeLyricsControlPanel();
+    return false;
+  }
+  if (lyricsControlWindow && !lyricsControlWindow.isDestroyed()) {
+    syncLyricsControlWindowPosition();
+    lyricsControlWindow.showInactive();
+    notifyControlPanelState();
+    return true;
+  }
+  const bounds = lyricsWindow.getBounds();
+  const display = screen.getDisplayMatching(bounds);
+  const pos = computeControlPanelPosition(bounds, display);
+  lyricsControlWindow = new BrowserWindow({
+    width: LYRICS_CONTROL_PANEL_BOUNDS.width,
+    height: LYRICS_CONTROL_PANEL_BOUNDS.height,
+    x: pos.x,
+    y: pos.y,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    movable: false,
+    focusable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    show: false,
+    title: 'TaskbarLyrics 播放控制',
+    webPreferences: {
+      preload: path.join(__dirname, 'lyrics-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  lyricsControlWindow.setAlwaysOnTop(true, 'screen-saver');
+  attachNavigationGuards(lyricsControlWindow, 'local-file');
+  lyricsControlWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  lyricsControlWindow.on('closed', () => {
+    lyricsControlWindow = undefined;
+    notifyControlPanelState();
+  });
+  void lyricsControlWindow.loadFile(path.join(__dirname, 'lyrics-control.html')).then(() => {
+    if (!lyricsControlWindow || lyricsControlWindow.isDestroyed()) return;
+    sendToWindow(lyricsControlWindow, 'lyrics-style-update', stylePayloadWithSystemTheme());
+    sendToWindow(lyricsControlWindow, 'lyrics-update', lastLyrics);
+    syncLyricsControlWindowPosition();
+    lyricsControlWindow.showInactive();
+    notifyControlPanelState();
+  });
+  return true;
 }
 
 function stylePayloadWithSystemTheme() {
@@ -401,18 +514,20 @@ function stylePayloadWithSystemTheme() {
 function broadcastLyricsStyle() {
   const payload = stylePayloadWithSystemTheme();
   sendToWindow(lyricsWindow, 'lyrics-style-update', payload);
+  sendToWindow(lyricsControlWindow, 'lyrics-style-update', payload);
   sendToWindow(lyricsSettingsWindow, 'lyrics-style-update', payload);
 }
 
 function toggleLyricsDisplayMode() {
   const nextMode = lyricsStyle.mode === 'floating' ? 'taskbar' : 'floating';
+  if (nextMode === 'floating') closeLyricsControlPanel();
   const patch = nextMode === 'floating'
     ? {
       mode: 'floating',
-      width: 720,
-      align: 'center',
+      width: 548,
+      align: 'left',
       activeFontSize: Math.max(18, lyricsStyle.activeFontSize),
-      translationFontSize: Math.max(14, lyricsStyle.translationFontSize),
+      translationFontSize: Math.max(13, lyricsStyle.translationFontSize),
     }
     : {
       mode: 'taskbar',
@@ -541,6 +656,7 @@ function createLyricsWindow() {
     lyricsDragOffset = null;
     if (saveLyricsPrefsTimer) saveLyricsPreferences();
     lyricsWindow = undefined;
+    closeLyricsControlPanel();
     if (lyricsSettingsWindow && !lyricsSettingsWindow.isDestroyed()) lyricsSettingsWindow.close();
     sendToWindow(mainWindow, 'lyrics-closed');
     refreshTrayMenu();
@@ -566,6 +682,7 @@ function createLyricsWindow() {
     const bounds = lyricsWindow.getBounds();
     if (!bounds) return;
     lyricsPosition = { x: bounds.x, y: bounds.y };
+    syncLyricsControlWindowPosition();
     if (lyricsStyle.mode !== 'floating' && lyricsStyle.taskbarSlot !== 'custom' && lyricsDragOffset) {
       lyricsStyle = normalizeLyricsStyle({ ...lyricsStyle, taskbarSlot: 'custom' });
       broadcastLyricsStyle();
@@ -597,6 +714,13 @@ function sanitizeLyrics(value) {
   const progress = typeof rawProgress === 'number' && Number.isFinite(rawProgress)
     ? Math.max(0, Math.min(1, rawProgress))
     : null;
+  const clampSec = (input) => {
+    const n = Number(input);
+    return Number.isFinite(n) && n >= 0 ? Math.min(86400, Math.round(n * 10) / 10) : 0;
+  };
+  const playMode = typeof value?.playMode === 'string' && VALID_PLAY_MODES.has(value.playMode)
+    ? value.playMode
+    : 'order';
   return {
     title: text(value?.title, 160),
     artist: text(value?.artist, 160),
@@ -606,6 +730,15 @@ function sanitizeLyrics(value) {
     translation: text(value?.translation, 500),
     nextText: text(value?.nextText, 500),
     progress,
+    isPlaying: Boolean(value?.isPlaying),
+    elapsedSec: clampSec(value?.elapsedSec),
+    durationSec: clampSec(value?.durationSec),
+    favorited: Boolean(value?.favorited),
+    playMode,
+    canPause: value?.canPause !== false,
+    canSkip: value?.canSkip !== false,
+    canSeek: Boolean(value?.canSeek),
+    canChangeMode: value?.canChangeMode !== false,
   };
 }
 
@@ -622,7 +755,7 @@ ipcMain.handle('lyrics-is-open', (event) => {
   return Boolean(lyricsWindow && !lyricsWindow.isDestroyed());
 });
 ipcMain.handle('lyrics-settings-open', (event) => {
-  if (!isTrustedIpcSender(event, [lyricsWindow])) return;
+  if (!isTrustedIpcSender(event, [lyricsWindow, lyricsControlWindow])) return;
   showLyricsSettings();
 });
 ipcMain.handle('lyrics-settings-close', (event) => {
@@ -630,14 +763,39 @@ ipcMain.handle('lyrics-settings-close', (event) => {
   if (lyricsSettingsWindow && !lyricsSettingsWindow.isDestroyed()) lyricsSettingsWindow.close();
 });
 ipcMain.handle('lyrics-lock-toggle', (event) => {
-  if (!isTrustedIpcSender(event, [lyricsWindow])) return lyricsLocked;
+  if (!isTrustedIpcSender(event, [lyricsWindow, lyricsControlWindow])) return lyricsLocked;
   setLyricsLocked(!lyricsLocked);
   return lyricsLocked;
 });
 ipcMain.handle('lyrics-mode-toggle', (event) => {
-  if (!isTrustedIpcSender(event, [lyricsWindow])) return lyricsStyle.mode;
+  if (!isTrustedIpcSender(event, [lyricsWindow, lyricsControlWindow])) return lyricsStyle.mode;
   toggleLyricsDisplayMode();
   return lyricsStyle.mode;
+});
+ipcMain.handle('lyrics-control-toggle', (event, explicitOpen) => {
+  if (!isTrustedIpcSender(event, [lyricsWindow, lyricsControlWindow, mainWindow])) return false;
+  return toggleLyricsControlPanel(typeof explicitOpen === 'boolean' ? explicitOpen : undefined);
+});
+ipcMain.on('lyrics-action', (event, rawAction) => {
+  if (!isTrustedIpcSender(event, [lyricsWindow, lyricsControlWindow])) return;
+  const type = typeof rawAction?.type === 'string' ? rawAction.type : '';
+  if (!VALID_LYRICS_ACTIONS.has(type)) return;
+  if (type === 'open-app') {
+    showMainWindow();
+    sendToWindow(mainWindow, 'lyrics-action', { type: 'open-app' });
+    return;
+  }
+  if (type === 'toggle-favorite') {
+    triggerGlobalFavorite();
+    return;
+  }
+  if (type === 'seek') {
+    const timeSec = Number(rawAction?.timeSec);
+    if (!Number.isFinite(timeSec) || timeSec < 0) return;
+    sendToWindow(mainWindow, 'lyrics-action', { type: 'seek', timeSec: Math.min(86400, Math.round(timeSec * 10) / 10) });
+    return;
+  }
+  sendToWindow(mainWindow, 'lyrics-action', { type });
 });
 ipcMain.on('lyrics-drag-start', (event) => {
   if (lyricsLocked || !lyricsWindow || lyricsWindow.isDestroyed() || !isTrustedIpcSender(event, [lyricsWindow])) return;
@@ -678,6 +836,7 @@ ipcMain.on('lyrics-update', (event, value) => {
   if (!isTrustedIpcSender(event, [mainWindow])) return;
   lastLyrics = sanitizeLyrics(value);
   sendToWindow(lyricsWindow, 'lyrics-update', lastLyrics);
+  sendToWindow(lyricsControlWindow, 'lyrics-update', lastLyrics);
 });
 ipcMain.on('lyrics-pulse', (event, value) => {
   if (!isTrustedIpcSender(event, [mainWindow])) return;
@@ -694,6 +853,7 @@ ipcMain.on('lyrics-style-set', (event, value) => {
   const prevSlot = lyricsStyle.taskbarSlot;
   const prevWidth = lyricsStyle.width;
   lyricsStyle = normalizeLyricsStyle({ ...lyricsStyle, ...value });
+  if (lyricsStyle.mode === 'floating') closeLyricsControlPanel();
   if (
     prevMode !== lyricsStyle.mode
     || prevSlot !== lyricsStyle.taskbarSlot

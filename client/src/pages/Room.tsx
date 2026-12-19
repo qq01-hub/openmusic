@@ -4643,7 +4643,12 @@ export default function Room() {
       ) : null}
 
       <AudioEngine />
-      <DesktopLyricsHost song={room.current} />
+      <DesktopLyricsHost
+        song={room.current}
+        togglePlay={togglePlay}
+        skipSong={skipSong}
+        onOpenPlayer={handleOpenPlayer}
+      />
 
       {shareCardSong && (
         <ShareSongCardModal

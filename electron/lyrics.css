@@ -1,98 +1,77 @@
 :root {
   color-scheme: dark;
-  font-family: "Segoe UI Variable Text", "Segoe UI", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-  --active-color: #ffffff;
+  font-family: "Source Han Sans SC", "Segoe UI Variable Text", "Segoe UI", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --active-color: #f6f7f8;
   --active-size: 14px;
-  --translation-color: #cbd5e1;
+  --translation-color: #a9adb5;
   --translation-size: 12px;
   --sweep-pct: 100%;
   --unsung-color: rgba(255, 255, 255, 0.50);
-  --subline-opacity: 0.78;
-  --text-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.62), 0 0 1px rgba(0, 0, 0, 0.45);
+  --subline-opacity: 0.86;
+  --text-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.55);
+  --panel-bg: rgba(36, 38, 42, 0.95);
+  --panel-border: rgba(255, 255, 255, 0.085);
+  --panel-fg: #f6f7f8;
+  --panel-subtle: #a9adb5;
+  --panel-line: #62656a;
+  --panel-btn: #eef1f5;
+  --panel-btn-text: #202124;
+  --rail-hover: rgba(255, 255, 255, 0.09);
+  --heart-active: #f24e6c;
 }
 
 .lyrics-shell.theme-light {
   color-scheme: light;
-  --unsung-color: rgba(15, 23, 42, 0.46);
+  --unsung-color: rgba(15, 23, 42, 0.45);
   --text-shadow: 0 1px 1.5px rgba(255, 255, 255, 0.65);
+  --panel-bg: rgba(246, 248, 251, 0.96);
+  --panel-border: rgba(15, 23, 42, 0.10);
+  --panel-fg: #181a1f;
+  --panel-subtle: #64748b;
+  --panel-line: rgba(100, 116, 139, 0.34);
+  --panel-btn: #181a1f;
+  --panel-btn-text: #f8fafc;
+  --rail-hover: rgba(15, 23, 42, 0.07);
 }
 
 * {
   box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 html, body {
   width: 100%;
   height: 100%;
-  margin: 0;
   overflow: hidden;
   background: transparent;
   -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
+  text-rendering: geometricPrecision;
 }
 
+/* ======================== 任务栏嵌入模式 (Taskbar Embedded) ======================== */
 .lyrics-shell {
   position: relative;
   width: 100%;
   height: 100%;
-  border: 1px solid transparent;
-  border-radius: 8px;
   background: transparent;
-  box-shadow: none;
-  cursor: grab;
-  transition: background 0.16s ease, border-color 0.18s ease, box-shadow 0.18s ease;
-  -webkit-app-region: no-drag;
 }
 
-.lyrics-shell:active:not(.is-locked) {
-  cursor: grabbing;
+.lyrics-shell.is-taskbar .floating-surface {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  background: transparent;
+  border: 0;
 }
 
-.lyrics-shell.is-floating {
-  border-radius: 12px;
-}
-
-.lyrics-shell.is-hovered:not(.is-locked) {
-  border-color: rgba(255, 255, 255, 0.22);
-  background: rgba(18, 20, 26, 0.72);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.10);
-}
-
-.lyrics-shell.theme-light.is-hovered:not(.is-locked) {
-  border-color: rgba(15, 23, 42, 0.16);
-  background: rgba(248, 250, 252, 0.84);
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.7);
-}
-
-.lyrics-pulse {
-  position: absolute;
-  top: 50%;
-  left: 8px;
-  transform: translateY(-50%);
-  z-index: 6;
-  max-width: calc(100% - 16px);
-  padding: 2px 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(14, 15, 20, 0.92);
-  color: rgba(255, 255, 255, 0.92);
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 18px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.18s cubic-bezier(0.2, 0.6, 0.35, 1);
-}
-
-.lyrics-pulse.is-visible {
-  opacity: 1;
-}
-
-.lyrics-pulse.is-accent {
-  border-color: rgba(255, 77, 85, 0.36);
+.lyrics-shell.is-taskbar .floating-corner,
+.lyrics-shell.is-taskbar .floating-deck,
+.lyrics-shell.is-taskbar .floating-rail {
+  display: none !important;
 }
 
 .lyrics-stage {
@@ -101,12 +80,17 @@ html, body {
   height: 100%;
   align-items: center;
   gap: 8px;
-  padding: 2px 8px;
-  user-select: none;
+  padding: 2px 6px;
+  cursor: grab;
 }
 
-.lyrics-shell.is-hovered:not(.is-locked) .lyrics-stage {
-  padding-right: 96px;
+.lyrics-Stage:active,
+.lyrics-stage:active {
+  cursor: grabbing;
+}
+
+.lyrics-shell.is-locked .lyrics-stage {
+  cursor: default;
 }
 
 .lyrics-shell.align-center .lyrics-stage {
@@ -117,28 +101,42 @@ html, body {
   flex-direction: row-reverse;
 }
 
+/* 封面与悬停展开播放面板遮罩（1:1 ANYNC/TaskbarLyrics） */
 .lyrics-cover-wrap {
-  width: 28px;
-  height: 28px;
+  position: relative;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   flex-shrink: 0;
   border-radius: 6px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
-  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: #202124;
+  color: #f6f7f8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.lyrics-shell.theme-light .lyrics-cover-wrap {
+  background: #f3f4f6;
+  color: #1c1d20;
+  border-color: rgba(15, 23, 42, 0.10);
 }
 
 .lyrics-cover-wrap[hidden] {
   display: none !important;
 }
 
-.lyrics-shell.is-floating .lyrics-cover-wrap {
-  width: 38px;
-  height: 38px;
-  border-radius: 8px;
+.cover-fallback {
+  font-size: 14px;
+  opacity: 0.78;
 }
 
 .lyrics-cover {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -146,17 +144,36 @@ html, body {
   pointer-events: none;
 }
 
+.lyrics-cover[hidden] {
+  display: none !important;
+}
+
+.cover-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(18, 19, 22, 0.56);
+  color: #ffffff;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+.lyrics-shell.is-taskbar:not(.is-locked) .lyrics-cover-wrap:hover .cover-overlay,
+.lyrics-shell.is-taskbar.is-panel-open .cover-overlay {
+  opacity: 1;
+}
+
+/* 歌词双行轨道与逐字柔化扫光 */
 .lyrics-lines {
   display: flex;
   min-width: 0;
   flex: 1;
   flex-direction: column;
   justify-content: center;
-  gap: 1px;
-}
-
-.lyrics-shell.is-floating .lyrics-lines {
-  gap: 3px;
+  gap: 1.5px;
 }
 
 .lyrics-shell.align-left .lyrics-lines {
@@ -187,28 +204,27 @@ html, body {
   color: var(--active-color);
   font-size: min(var(--active-size), 28px);
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.22;
   text-shadow: var(--text-shadow);
 }
 
 .lyrics-shell.is-taskbar .active {
-  font-size: min(var(--active-size), 17px);
-  line-height: 1.16;
+  font-size: min(var(--active-size), 16px);
+  line-height: 1.18;
 }
 
-/* TaskbarLyrics 丝滑逐字卡拉OK扫光高亮 */
 .lyrics-shell.has-sweep .active-text {
   background-image: linear-gradient(
     90deg,
     var(--active-color) 0%,
-    var(--active-color) max(0%, calc(var(--sweep-pct) - 3%)),
-    var(--unsung-color) min(100%, calc(var(--sweep-pct) + 3%)),
+    var(--active-color) max(0%, calc(var(--sweep-pct) - 2.5%)),
+    var(--unsung-color) min(100%, calc(var(--sweep-pct) + 2.5%)),
     var(--unsung-color) 100%
   );
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 1px 1.8px rgba(0, 0, 0, 0.52));
+  filter: drop-shadow(0 1px 1.6px rgba(0, 0, 0, 0.45));
 }
 
 .lyrics-shell.theme-light.has-sweep .active-text {
@@ -224,82 +240,343 @@ html, body {
   opacity: var(--subline-opacity);
   font-size: min(var(--translation-size), 20px);
   font-weight: 400;
-  line-height: 1.16;
+  line-height: 1.18;
   text-shadow: var(--text-shadow);
 }
 
 .lyrics-shell.is-taskbar .translation {
-  font-size: min(var(--translation-size), 13px);
-  line-height: 1.14;
+  font-size: min(var(--translation-size), 12.5px);
+  line-height: 1.15;
 }
 
 .translation[hidden] {
   display: none !important;
 }
 
-.lyrics-actions {
-  position: absolute;
-  top: 50%;
-  right: 6px;
-  display: flex;
-  gap: 3px;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-50%);
-  transition: opacity 0.15s ease;
+/* ======================== 独立悬浮模式 (1:1 TaskbarLyrics Floating Window) ======================== */
+.lyrics-shell.is-floating {
+  display: grid;
+  padding: 1px;
+  grid-template-columns: minmax(0, 1fr) 40px;
+  column-gap: 8px;
+  align-items: stretch;
 }
 
-.lyrics-shell.is-hovered:not(.is-locked) .lyrics-actions {
+.lyrics-shell.is-floating .floating-surface {
+  position: relative;
+  border-radius: 12px;
+  padding: 12px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: transparent;
+  border: 1px solid transparent;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.lyrics-shell.is-floating.is-hovered:not(.is-locked) .floating-surface {
+  background: var(--panel-bg);
+  border-color: var(--panel-border);
+}
+
+/* 右上角微斜角标识（1:1 对应原版悬浮窗右上角微缩三角） */
+.floating-corner {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 9px;
+  height: 9px;
+  background: linear-gradient(225deg, rgba(255, 255, 255, 0.24) 0 50%, transparent 50% 100%);
+  border-top-right-radius: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+
+.lyrics-shell.theme-light .floating-corner {
+  background: linear-gradient(225deg, rgba(15, 23, 42, 0.22) 0 50%, transparent 50% 100%);
+}
+
+.lyrics-shell.is-floating.is-hovered:not(.is-locked) .floating-corner {
+  opacity: 1;
+}
+
+.lyrics-shell.is-floating .lyrics-stage {
+  height: 54px;
+  padding: 0;
+  gap: 12px;
+}
+
+.lyrics-shell.is-floating .lyrics-cover-wrap {
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  cursor: grab;
+}
+
+.lyrics-shell.is-floating .lyrics-lines {
+  gap: 3px;
+}
+
+/* 悬浮窗下半部分播放控制区 */
+.floating-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+
+.lyrics-shell.is-floating.is-hovered:not(.is-locked) .floating-deck {
   opacity: 1;
   pointer-events: auto;
 }
 
-.lyrics-actions button {
+.deck-top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+}
+
+/* 2x4 拖拽握把圆点 (⋮⋮) */
+.deck-grip {
+  display: grid;
+  grid-template-columns: repeat(2, 3px);
+  grid-template-rows: repeat(4, 3px);
+  gap: 3px;
+  padding: 2px;
+  cursor: grab;
+  opacity: 0.62;
+}
+
+.deck-grip i {
+  display: block;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--panel-subtle);
+}
+
+.deck-meta {
+  min-width: 0;
+}
+
+.deck-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--panel-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.deck-sub {
+  margin-top: 1px;
+  font-size: 11.5px;
+  line-height: 15px;
+  color: var(--panel-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.deck-transport {
+  display: flex;
+  align-items: center;
+}
+
+.fl-media-btn {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--panel-fg);
   display: inline-flex;
-  width: 21px;
-  height: 21px;
   align-items: center;
   justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.14);
-  color: rgba(255, 255, 255, 0.92);
   cursor: pointer;
-  font-size: 12px;
-  line-height: 1;
-  transition: background 0.14s ease, color 0.14s ease;
+  transition: opacity 0.14s ease;
 }
 
-.lyrics-shell.theme-light .lyrics-actions button {
-  background: rgba(15, 23, 42, 0.09);
-  color: rgba(15, 23, 42, 0.86);
+.fl-media-btn:hover:not(:disabled) { opacity: 0.75; }
+.fl-media-btn:disabled { opacity: 0.38; cursor: default; }
+.fl-media-btn svg[hidden] { display: none !important; }
+
+.fl-media-btn--round {
+  width: 34px;
+  height: 34px;
+  margin: 0 5px;
+  border-radius: 17px;
+  background: var(--panel-btn);
+  color: var(--panel-btn-text);
 }
 
-.lyrics-actions button:hover {
-  background: rgba(255, 255, 255, 0.28);
-  color: #ffffff;
+.fl-media-btn--round:hover:not(:disabled) { opacity: 0.90; }
+
+.deck-bottom {
+  display: grid;
+  grid-template-rows: 13px 13px;
 }
 
-.lyrics-shell.theme-light .lyrics-actions button:hover {
-  background: rgba(15, 23, 42, 0.18);
-  color: #0f172a;
+.fl-seek {
+  position: relative;
+  height: 13px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  outline: none;
 }
 
-#close {
-  font-size: 18px;
-  font-weight: 300;
-}
-
-.lyrics-shell.is-locked,
-.lyrics-shell.is-locked .lyrics-stage {
+.fl-seek.is-disabled {
+  opacity: 0.45;
   cursor: default;
 }
 
+.fl-seek-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 1.5px;
+  background: var(--panel-line);
+  overflow: hidden;
+}
+
+.fl-seek-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 1.5px;
+  background: var(--panel-fg);
+}
+
+.fl-seek-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--panel-fg);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.fl-seek.is-disabled .fl-seek-thumb {
+  display: none;
+}
+
+.fl-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  line-height: 13px;
+  color: var(--panel-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 悬浮窗右侧独立毛玻璃扩展侧栏 (40px) */
+.floating-rail {
+  width: 40px;
+  border-radius: 12px;
+  padding: 8px 4px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+
+.lyrics-shell.is-floating.is-hovered:not(.is-locked) .floating-rail {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.rail-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.rail-btn {
+  width: 32px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--panel-fg);
+  opacity: 0.82;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.rail-btn:hover:not(:disabled) {
+  opacity: 1;
+  background: var(--rail-hover);
+}
+
+.rail-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.rail-btn.is-favorited {
+  opacity: 0.96;
+  color: var(--heart-active);
+}
+
+.rail-btn.is-favorited svg path {
+  fill: var(--heart-active);
+  stroke: var(--heart-active);
+}
+
+/* 轻提示气泡 */
+.lyrics-pulse {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  transform: translateY(-50%);
+  z-index: 6;
+  max-width: calc(100% - 16px);
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(20, 22, 26, 0.94);
+  color: #f6f7f8;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.lyrics-shell.is-floating .lyrics-pulse {
+  top: 26px;
+  left: 14px;
+}
+
+.lyrics-pulse.is-visible { opacity: 1; }
+.lyrics-pulse.is-accent { border-color: rgba(242, 78, 108, 0.42); }
+
 @media (prefers-reduced-motion: reduce) {
   .lyrics-pulse,
-  .lyrics-shell,
-  .lyrics-actions {
+  .floating-surface,
+  .floating-deck,
+  .floating-rail,
+  .cover-overlay {
     transition: none;
   }
 }
