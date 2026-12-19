@@ -72,6 +72,7 @@ import SongCover from '../components/SongCover';
 import { fileToRoomCoverDataUrl, isSupportedRoomCoverFile } from '../lib/roomCoverImage';
 
 import AudioEngine from '../components/AudioEngine';
+import { DesktopLyricsHost } from '../components/DesktopLyricsPiP';
 import NativeWebViewBridge from '../components/NativeWebViewBridge';
 
 import SourceBadge from '../components/SourceBadge';
@@ -185,7 +186,10 @@ let roomShellPreload: Promise<void> | null = null;
 let roomShellReadyLoaded = false;
 
 export function preloadRoomShell() {
-  if (roomShellReadyLoaded) return Promise.resolve();
+  const needsImmersivePreload = useImmersiveModeStore.getState().enabled;
+  if (roomShellReadyLoaded && (!needsImmersivePreload || RoomImmersiveShell.isLoaded())) {
+    return Promise.resolve();
+  }
   if (!roomShellPreload) {
     roomShellPreload = Promise.all([
       ChatPanel.preload(),
@@ -194,6 +198,13 @@ export function preloadRoomShell() {
       QueuePanel.preload(),
       RoomAmbientBackground.preload(),
       HotSongPanel.preload(),
+      ...(needsImmersivePreload
+        ? [
+          RoomImmersiveShell.preload(),
+          ImmersiveFxSettingsPanel.preload(),
+          ImmersiveTransitionOverlay.preload(),
+        ]
+        : []),
     ]).then((results) => {
       if (results.every(Boolean)) {
         roomShellReadyLoaded = true;
@@ -379,13 +390,14 @@ export default function Room() {
     [accountId, ignoreUrlPassword, joinPasswordOverride, roomId, statePassword, urlPassword],
   );
 
-  // 切换房间时重置密码输入与错误状态，避免残留上一个房间的密码/提示
+  // 切换房间时重置密码输入、错误状态与全屏歌词展开态，避免残留上一个房间的状态
   useEffect(() => {
     setPasswordDraft('');
     setJoinPasswordOverride(undefined);
     setNeedsPasswordPrompt(false);
     setIgnoreUrlPassword(false);
     setJoinError('');
+    useRoomStore.getState().setShowPlayer(false);
   }, [roomId]);
 
   // 分享链接带 ?pwd= 时立刻写入 sessionStorage 并清掉 URL，降低历史/Referer 泄露
@@ -698,6 +710,39 @@ export default function Room() {
   });
   const [visualFxOpen, setVisualFxOpen] = useState(false);
   const [visualFxDragging, setVisualFxDragging] = useState(false);
+  const [playerChunkReady, setPlayerChunkReady] = useState(() => PlayerPage.isLoaded());
+  const [immersiveShellReady, setImmersiveShellReady] = useState(() => RoomImmersiveShell.isLoaded());
+
+  useEffect(() => {
+    if (!showPlayer || playerChunkReady) return;
+    let cancelled = false;
+    void PlayerPage.preload().then((mod) => {
+      if (!cancelled && mod) setPlayerChunkReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [showPlayer, playerChunkReady]);
+
+  useEffect(() => {
+    if (!immersiveMode || immersiveShellReady) return;
+    let cancelled = false;
+    void Promise.all([
+      RoomImmersiveShell.preload(),
+      ImmersiveFxSettingsPanel.preload(),
+    ]).then(([shellMod]) => {
+      if (!cancelled && shellMod) setImmersiveShellReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [immersiveMode, immersiveShellReady]);
+
+  useEffect(() => {
+    if (!immersiveMode && !visualFxOpen && visualFxDragging) {
+      setVisualFxDragging(false);
+    }
+  }, [immersiveMode, visualFxOpen, visualFxDragging]);
   const isLgUp = useMediaQuery('(min-width: 1024px)');
   const isSmUp = useMediaQuery('(min-width: 640px)');
   const isTablet = useMediaQuery('(min-width: 768px) and (max-width: 1023px)');
@@ -1756,6 +1801,10 @@ export default function Room() {
     const timer = window.setTimeout(() => {
       warmRecommendPlaylistsModal();
       warmDjRadioModal();
+      void PlayerPage.preload().then((mod) => {
+        if (mod) setPlayerChunkReady(true);
+      });
+      void ImmersiveTransitionOverlay.preload();
     }, 1200);
     return () => window.clearTimeout(timer);
   }, [room?.id, warmRecommendPlaylistsModal, warmDjRadioModal]);
@@ -3349,7 +3398,7 @@ export default function Room() {
     setSharePayload(payload);
   };
 
-  const displayVisualMode: RoomVisualMode = pureMode ? 'off' : visualMode;
+  const displayVisualMode: RoomVisualMode = pureMode ? 'off' : (canUseImmersive ? visualMode : 'cover-bg');
   const ambientGlassClass = roomAmbientGlassClass(displayVisualMode);
   const ambientBackgroundRetained = roomVisualModeUsesTransparentChrome(displayVisualMode);
 
@@ -3376,7 +3425,7 @@ export default function Room() {
 
   const applyVisualMode = useCallback(
     (mode: RoomVisualMode, options?: { notifyProxyChange?: boolean; reloadAudio?: boolean }) => {
-      if (!canUseImmersive) return;
+      if (!canUseImmersive && mode !== 'cover-bg') return;
       const prevNeedsProxy = shouldProxySongPlaybackUrl(visualMode);
       const nextNeedsProxy = shouldProxySongPlaybackUrl(mode);
       setVisualMode(mode);
@@ -3493,6 +3542,7 @@ export default function Room() {
 
     const liveRoom = useRoomStore.getState().room;
     const currentSong = liveRoom?.current ?? null;
+    const prevVisualMode = visualMode;
     const targetMode: RoomVisualMode = visualMode === 'cover-bg' ? 'emily' : visualMode;
     const needsModeSwitch = visualMode === 'cover-bg';
     const currentAudio = getSharedAudio();
@@ -3540,6 +3590,7 @@ export default function Room() {
 
         setImmersiveTransition((prev) => (prev ? { ...prev, phase: 'reveal' } : prev));
         setImmersiveShellMotion('entering');
+        setImmersiveShellReady(true);
         setImmersiveModeEnabled(true);
         setVisualFxOpen(false);
         ensureGalaxyAudioOutputLazy();
@@ -3548,6 +3599,9 @@ export default function Room() {
         showToast('已进入沉浸模式', 'success');
       } catch (error) {
         console.error('Failed to enter immersive mode:', error);
+        if (needsModeSwitch) {
+          applyVisualMode(prevVisualMode, { notifyProxyChange: false, reloadAudio: false });
+        }
         setImmersiveQualityCapActive(false);
         refreshPlaybackUrlCacheForQuality();
         showToast('沉浸模式加载失败，请重试', 'error');
@@ -3768,7 +3822,7 @@ export default function Room() {
 
   }
 
-  if (!room || !shellReady) {
+  if (!room || !shellReady || room.id.toUpperCase() !== roomId?.toUpperCase()) {
 
     return (
 
@@ -4447,14 +4501,27 @@ export default function Room() {
       <RoomAmbientBackground
         song={room.current}
         visualMode={displayVisualMode}
-        isPlaying={Boolean(room.isPlaying) && !showPlayer}
-        occluded={Boolean(showPlayer && room.current)}
+        isPlaying={Boolean(room.isPlaying) && !(showPlayer && playerChunkReady)}
+        occluded={Boolean(showPlayer && room.current && playerChunkReady)}
         immersivePanelFocus={immersiveMode ? immersivePanelFocus : null}
       />
 
       {immersiveMode && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-40 flex items-start justify-end p-4 pointer-events-none">
+              <button
+                type="button"
+                onClick={() => setImmersiveModeEnabled(false)}
+                className="pointer-events-auto rounded-xl border border-white/15 bg-black/45 px-3 py-1.5 text-xs text-white/80 backdrop-blur-xl transition-colors hover:bg-black/65 hover:text-white"
+              >
+                退出沉浸
+              </button>
+            </div>
+          }
+        >
           <RoomImmersiveShell
+            hasCurrentSong={Boolean(room.current)}
             className={
               immersiveShellMotion === 'entering'
                 ? 'is-shell-entering'
@@ -4576,6 +4643,7 @@ export default function Room() {
       ) : null}
 
       <AudioEngine />
+      <DesktopLyricsHost song={room.current} />
 
       {shareCardSong && (
         <ShareSongCardModal
@@ -4745,14 +4813,14 @@ export default function Room() {
       ) : null}
 
       <div
-        aria-hidden={Boolean((showPlayer && room.current) || (immersiveMode && !immersiveTransition)) || undefined}
+        aria-hidden={Boolean((showPlayer && room.current && playerChunkReady) || (immersiveMode && immersiveShellReady && !immersiveTransition)) || undefined}
         style={
-          (showPlayer && room.current) || (immersiveMode && !immersiveTransition)
+          (showPlayer && room.current && playerChunkReady) || (immersiveMode && immersiveShellReady && !immersiveTransition)
             ? { contentVisibility: 'hidden' }
             : undefined
         }
         className={`room-page-chrome relative z-10 flex min-h-0 flex-1 flex-col transition-opacity duration-200 ${
-          immersiveMode || visualFxDragging ? 'pointer-events-none opacity-0' : ''
+          (immersiveMode && immersiveShellReady) || visualFxDragging ? 'pointer-events-none opacity-0' : ''
         }`}
       >
       <header className={`relative z-30 flex-shrink-0 border-b px-3 py-2 sm:px-4 sm:py-2.5 safe-top ${ambientGlassClass}`} data-guide="room-header">
@@ -6117,7 +6185,20 @@ export default function Room() {
         )}
 
       {showPlayer && room.current && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-[#09090b]/92 backdrop-blur-md">
+              <MusicLoading label="正在展开歌词页" compact />
+              <button
+                type="button"
+                onClick={handleClosePlayer}
+                className="rounded-full border border-white/15 bg-white/5 px-4 py-1.5 text-xs text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                返回房间
+              </button>
+            </div>
+          }
+        >
           <PlayerPage onClose={handleClosePlayer} />
         </Suspense>
       )}

@@ -1,4 +1,5 @@
 import { getCoverUrl } from '../api/music';
+import { preloadLazyChunk } from './lazyWithRetry';
 import { resolveSignedApiUrl } from './signedApiUrl';
 import { cacheCoverImage, getCachedCoverImage } from './coverImageCache';
 import { loadSharedCoverResource } from './sharedCoverResource';
@@ -24,7 +25,7 @@ import { useRoomStore } from '../stores/roomStore';
 import { ensureGalaxyAudioOutput } from '../components/galaxy/lib/galaxyAudio';
 
 const TRACK_READY_POLL_MS = 50;
-const TRACK_READY_TIMEOUT_MS = 20000;
+const TRACK_READY_TIMEOUT_MS = 5000;
 
 async function preloadImage(url: string): Promise<void> {
   if (!url) return;
@@ -53,24 +54,45 @@ async function preloadImage(url: string): Promise<void> {
 export { preloadImage };
 
 export function preloadGalaxyBackground(): Promise<unknown> {
-  return import('../components/galaxy/GalaxyBackground3D');
+  return Promise.all([
+    import('../components/galaxy/GalaxyBackground3D'),
+    preloadLazyChunk('GalaxyBackground3D'),
+  ]);
 }
 
 export function preloadSonicWorkshopBackground(): Promise<unknown> {
-  return import('../components/topography/SonicWorkshopBackground');
+  return Promise.all([
+    import('../components/topography/SonicWorkshopBackground'),
+    preloadLazyChunk('SonicWorkshopBackground'),
+  ]);
 }
 
 export function preloadImmersiveBackground(mode: RoomVisualMode): Promise<unknown> {
-  const shellPromise = import('../components/immersive/RoomImmersiveShell');
-  const settingsPromise = import('../components/immersive/ImmersiveFxSettingsPanel');
+  const shellPromise = Promise.all([
+    import('../components/immersive/RoomImmersiveShell'),
+    preloadLazyChunk('RoomImmersiveShell'),
+  ]);
+  const settingsPromise = Promise.all([
+    import('../components/immersive/ImmersiveFxSettingsPanel'),
+    preloadLazyChunk('ImmersiveFxSettingsPanel'),
+  ]);
+  const transitionPromise = preloadLazyChunk('ImmersiveTransitionOverlay');
   const stagePromise = mode === 'folia'
-    ? import('../components/immersive/FoliaBackground').then(module => module.preloadFoliaStage())
+    ? Promise.all([
+      import('../components/immersive/FoliaBackground').then(module => module.preloadFoliaStage()),
+      preloadLazyChunk('FoliaBackground'),
+    ])
     : mode === 'topography'
-      ? import('../components/topography/TopographyBackground3D')
+      ? Promise.all([
+        import('../components/topography/TopographyBackground3D'),
+        preloadLazyChunk('TopographyBackground3D'),
+      ])
       : mode === 'topography-we'
         ? preloadSonicWorkshopBackground()
-        : preloadGalaxyBackground();
-  return Promise.all([stagePromise, shellPromise, settingsPromise]);
+        : mode === 'cover-bg' || mode === 'off'
+          ? Promise.resolve()
+          : preloadGalaxyBackground();
+  return Promise.all([stagePromise, shellPromise, settingsPromise, transitionPromise]);
 }
 
 async function waitForCurrentTrackProxyReady(

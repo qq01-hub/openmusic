@@ -305,14 +305,20 @@ export default function RoomVisualFxSettingsBody({
     onDraggingChange?.(dragging);
   }, [dragging, onDraggingChange]);
 
+  useEffect(() => () => {
+    onDraggingChange?.(false);
+  }, [onDraggingChange]);
+
   useEffect(() => {
     if (!draggingKey) return;
     const end = () => setDraggingKey(null);
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', end);
+    window.addEventListener('blur', end);
     return () => {
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
+      window.removeEventListener('blur', end);
     };
   }, [draggingKey]);
 

@@ -61,6 +61,7 @@ function parseContentEncodings(headerValue) {
     if (token === 'identity') continue;
     if (token === 'gzip' || token === 'x-gzip' || token === 'br' || token === 'deflate') {
       encodings.push(token);
+      if (encodings.length > 2) return null;
       continue;
     }
     return null;

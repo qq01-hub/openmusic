@@ -214,11 +214,15 @@ export const useChatStore = create<ChatStore>((set, get) => ({
   },
 
   prependOlder: (messages, hasMoreOlder) => {
-    set((state) => ({
-      messages: prependMessages(state.messages, messages.filter((message) => message.timestamp >= state.chatClearedAt)),
-      hasMoreOlder,
-      loadingOlder: false,
-    }));
+    set((state) => {
+      const merged = prependMessages(state.messages, messages.filter((message) => message.timestamp >= state.chatClearedAt));
+      const capped = merged.length > 800 ? merged.slice(merged.length - 800) : merged;
+      return {
+        messages: capped,
+        hasMoreOlder: merged.length > 800 ? false : hasMoreOlder,
+        loadingOlder: false,
+      };
+    });
   },
 
   setLoadingOlder: (loadingOlder) => set({ loadingOlder }),

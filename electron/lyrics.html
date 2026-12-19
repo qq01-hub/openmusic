@@ -1,17 +1,28 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OpenMusic 桌面歌词</title><link rel="stylesheet" href="./lyrics.css"></head>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenMusic 任务栏歌词</title>
+  <link rel="stylesheet" href="./lyrics.css">
+</head>
 <body>
-  <main class="lyrics-shell" aria-live="polite" title="拖动可移动；右键打开歌词样式">
+  <main class="lyrics-shell is-taskbar align-left theme-dark" aria-live="polite" title="拖动可调整位置；右键打开任务栏歌词菜单">
     <div id="pulse" class="lyrics-pulse" hidden aria-live="polite"></div>
     <section class="lyrics-stage">
-      <div id="active" class="active">暂无歌词</div>
-      <div id="translation" class="translation" hidden></div>
+      <div id="cover-wrap" class="lyrics-cover-wrap" hidden>
+        <img id="cover" class="lyrics-cover" alt="" referrerpolicy="no-referrer">
+      </div>
+      <div class="lyrics-lines">
+        <div id="active" class="active"><span id="active-text" class="active-text">暂无歌词</span></div>
+        <div id="subline" class="translation" hidden></div>
+      </div>
     </section>
-    <div class="lyrics-actions" aria-label="桌面歌词操作">
-      <button id="lock" type="button" aria-label="锁定歌词位置">🔓</button>
-      <button id="settings" type="button" aria-label="歌词样式设置">⚙</button>
-      <button id="close" type="button" aria-label="关闭桌面歌词">×</button>
+    <div class="lyrics-actions" aria-label="歌词窗口操作">
+      <button id="mode-toggle" type="button" title="切换任务栏嵌入 / 桌面悬浮" aria-label="切换任务栏或悬浮模式">⬒</button>
+      <button id="lock" type="button" title="锁定并开启鼠标穿透" aria-label="锁定歌词并开启鼠标穿透">🔓</button>
+      <button id="settings" type="button" title="TaskbarLyrics 样式设置" aria-label="歌词样式设置">⚙</button>
+      <button id="close" type="button" title="关闭歌词" aria-label="关闭桌面歌词">×</button>
     </div>
   </main>
   <script src="./lyrics-renderer.js"></script>

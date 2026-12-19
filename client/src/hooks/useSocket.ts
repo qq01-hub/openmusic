@@ -1222,6 +1222,14 @@ export function useSocket() {
             ? payload.thoughtSteps.map((s) => String(s || '').trim()).filter(Boolean).slice(-30)
             : undefined,
         });
+        if (payload.status === 'error') {
+          window.setTimeout(() => {
+            const currentTask = useChatStore.getState().aiProcessing.find((item) => item.requestId === requestId);
+            if (currentTask?.status === 'error') {
+              useChatStore.getState().endAiProcessing(requestId);
+            }
+          }, 8000);
+        }
       } else if (payload.status === 'end') {
         store.endAiProcessing(requestId);
       }

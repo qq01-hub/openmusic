@@ -1,4 +1,11 @@
+import dns from 'node:dns';
 import { DeviceProofError, loginDeviceKey, normalizeDeviceKey } from './deviceProof.js';
+
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch {
+  // ignore
+}
 import { buildDeviceMismatchAuditDetail } from './deviceMismatch.js';
 import { verifyAccountDeviceRequest, bindAccountDeviceKey } from './accountAuth.js';
 import { createOAuthFailureReporter, oauthFailureDetails } from './oauthProvider.js';
@@ -288,7 +295,7 @@ import {
 } from './qiniuOss.js';
 import { enqueueRoomAiChat, isRoomAiReply, formatAiFastActionReply } from './roomAiAgent.js';
 import { createDeskPetRequester } from './roomAiDeskPet.js';
-import { getPublicRoomAiConfig, getAiModelConfig, isRoomAiEnabledForRoom, isAiModelEnabled, resolveRoomAiBotName, shouldTriggerRoomAi, stripAiTriggerPrefix } from './aiModelService.js';
+import { getPublicRoomAiConfig, getAiModelConfig, hasHealthyAiTextPool, isRoomAiEnabledForRoom, isAiModelEnabled, resolveRoomAiBotName, shouldTriggerRoomAi, stripAiTriggerPrefix } from './aiModelService.js';
 import { normalizeStructuredLyrics, readStructuredLyricResponse } from './structuredLyrics.js';
 import { createLyricTranslator } from './lyricTranslation.js';
 import {
@@ -1201,7 +1208,9 @@ async function resolveMetingMediaUrl(query, depth = 0) {
   const text = await response.text();
   const payload = parseMetingUrlPayload(text);
   const resolved = payload?.url || normalizeMetingResolvedUrl(text);
-  if (!resolved.startsWith('http')) throw new Error('Meting 未返回有效媒体地址');
+  if (!resolved.startsWith('http')) {
+    throw Object.assign(new Error('Meting 未返回有效媒体地址'), { status: response.status });
+  }
   if (isNeteaseOuterMediaUrl(resolved)) throw new Error('Meting 返回不可播外链');
 
   const nested = parseMetingMediaQuery(resolved);
@@ -1216,7 +1225,7 @@ const metingCoverCache = new Map();
 const metingCoverInflight = new Map();
 const METING_COVER_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const METING_QISHUI_COVER_CACHE_TTL_MS = 10 * 60 * 1000;
-const METING_COVER_MISS_TTL_MS = 5 * 60 * 1000;
+const METING_COVER_MISS_TTL_MS = 30 * 60 * 1000;
 const METING_COVER_CACHE_MAX = 2048;
 
 function isCacheableMetingCoverMiss(err) {
@@ -1277,12 +1286,38 @@ async function resolveCachedMetingCover(query) {
   return request;
 }
 
+function sanitizePublicHostHeader(rawHost) {
+  const host = String(rawHost || '').split(',')[0].trim();
+  if (!host || host.length > 255) return '';
+  if (/[\s/\\@?#]/.test(host)) return '';
+  try {
+    const parsed = new URL(`http://${host}`);
+    return parsed.host === host.toLowerCase() || parsed.hostname ? host : '';
+  } catch {
+    return '';
+  }
+}
+
+function sanitizeForwardedPrefix(rawPrefix) {
+  const trimmed = String(rawPrefix || '').split(',')[0].trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  return /^\/(?!\/)[A-Za-z0-9._~/-]*$/.test(trimmed) ? trimmed : '';
+}
+
 function requestPublicOrigin(req) {
-  const forwardedProto = String(req?.get?.('X-Forwarded-Proto') || '').split(',')[0].trim().toLowerCase();
-  const protocol = forwardedProto === 'https' ? 'https' : (req?.protocol || 'http');
-  const host = String(req?.get?.('X-Forwarded-Host') || req?.get?.('Host') || '').split(',')[0].trim();
+  const trustedProxy = isTrustedProxyPeer(req);
+  const forwardedProto = trustedProxy
+    ? String(req?.get?.('X-Forwarded-Proto') || '').split(',')[0].trim().toLowerCase()
+    : '';
+  const protocol = forwardedProto === 'https'
+    ? 'https'
+    : forwardedProto === 'http'
+      ? 'http'
+      : (req?.protocol === 'https' ? 'https' : 'http');
+  const rawHost = (trustedProxy && req?.get?.('X-Forwarded-Host')) || req?.get?.('Host') || '';
+  const host = sanitizePublicHostHeader(rawHost);
   if (!host) return '';
-  const prefix = String(req?.get?.('X-Forwarded-Prefix') || '').trim().replace(/\/$/, '');
+  const prefix = trustedProxy ? sanitizeForwardedPrefix(req?.get?.('X-Forwarded-Prefix')) : '';
   return `${protocol}://${host}${prefix}`;
 }
 
@@ -1522,7 +1557,7 @@ async function proxyMetingResponse(metingQuery, res, thumbPx = 0, metingType = '
         },
       );
     } catch (err) {
-      if (!err?.cachedMiss) {
+      if (!err?.cachedMiss && !isCacheableMetingCoverMiss(err)) {
         console.error('Meting pic resolve error:', err?.message || err);
       }
       return res.status(404).json({ error: 'no cover' });
@@ -2087,7 +2122,7 @@ app.post('/api/music/lyrics/translate', async (req, res) => {
   if (!isMusicSourceEnabled(source, getRuntimeConfig().musicSourcesEnabled)) {
     return res.status(503).json({ error: '该音源已关闭', code: 'LYRIC_SOURCE_DISABLED' });
   }
-  if (!isAiModelEnabled()) return res.json({ translations: [], source: 'unavailable' });
+  if (!isAiModelEnabled() || !hasHealthyAiTextPool()) return res.json({ translations: [], source: 'unavailable' });
   const rate = await distributedSocketRateLimiter.consume({
     scope: 'http:lyric-translation', principal: `account:${req.riskAccount.id}`, windowMs: 60_000, max: 6,
   });
@@ -2099,8 +2134,12 @@ app.post('/api/music/lyrics/translate', async (req, res) => {
   const started = performance.now();
   try {
     // 只根据服务端取回的歌词翻译，不接受客户端提交提示词或任意文本
-    const response = await fetchMetingApi({ server: source, id, type: 'lrc', format: 'json' },
-      { redirect: 'manual', maxResponseBytes: 4 * 1024 * 1024 }, 15000);
+    const lrcQuery = { server: source, id, type: 'lrc', format: 'json' };
+    const response = await fetchMetingApi(
+      lrcQuery,
+      { redirect: 'manual', maxResponseBytes: 4 * 1024 * 1024 },
+      resolveMetingRequestTimeoutMs(lrcQuery),
+    );
     if (!response.ok) throw new Error('lyric upstream unavailable');
     const lyrics = normalizeStructuredLyrics(await readStructuredLyricResponse(response));
     const translations = await translateLyrics(lyrics, {
@@ -2110,8 +2149,13 @@ app.post('/api/music/lyrics/translate', async (req, res) => {
     incrementMetric('lyric_translation_total', { result: translations.length ? 'success' : 'empty' });
     return res.json({ translations, source: 'supplement' });
   } catch (error) {
-    incrementMetric('lyric_translation_total', { result: String(error?.code || '').startsWith('RISK_') ? 'rejected' : 'failed' });
-    return res.status(503).json({ error: '歌词翻译暂不可用，继续显示原文', code: 'LYRIC_TRANSLATION_UNAVAILABLE' });
+    const isRiskRejected = String(error?.code || '').startsWith('RISK_');
+    incrementMetric('lyric_translation_total', { result: isRiskRejected ? 'rejected' : 'failed' });
+    if (isRiskRejected) {
+      return res.status(Number(error?.status) || 429).json({ error: '歌词翻译暂时受限，继续显示原文', code: error.code });
+    }
+    // 歌词补充翻译属非阻断增强能力，上游或 AI 网关暂不可用时优雅降级返回空译文，避免污染用户错误记录
+    return res.json({ translations: [], source: 'unavailable' });
   } finally {
     const elapsed = performance.now() - started;
     incrementMetric('lyric_translation_latency_total', { bucket: elapsed < 5000 ? 'under_5s' : elapsed < 15000 ? 'under_15s' : 'over_15s' });
@@ -7123,19 +7167,30 @@ function emitSystemChat(roomId, message) {
 }
 
 const FAVORITE_PULSE_COOLDOWN_MS = 60_000;
+const MAX_FAVORITE_PULSE_COOLDOWNS = 4096;
 const favoritePulseCooldowns = new Map();
+let lastFavoritePulseSweepAt = 0;
 
 function consumeFavoritePulseCooldown(roomId, userId, songKey) {
   const now = Date.now();
-  if (favoritePulseCooldowns.size > 1000) {
-    for (const [key, expiresAt] of favoritePulseCooldowns.entries()) {
-      if (expiresAt <= now) favoritePulseCooldowns.delete(key);
-    }
-  }
   const key = `${roomId}:${userId}:${songKey}`;
   const expiresAt = favoritePulseCooldowns.get(key) || 0;
   if (expiresAt > now) return false;
+  favoritePulseCooldowns.delete(key);
   favoritePulseCooldowns.set(key, now + FAVORITE_PULSE_COOLDOWN_MS);
+  if (favoritePulseCooldowns.size > 1000) {
+    if (now - lastFavoritePulseSweepAt >= 10_000) {
+      lastFavoritePulseSweepAt = now;
+      for (const [k, exp] of favoritePulseCooldowns.entries()) {
+        if (exp <= now) favoritePulseCooldowns.delete(k);
+      }
+    }
+    while (favoritePulseCooldowns.size > MAX_FAVORITE_PULSE_COOLDOWNS) {
+      const oldest = favoritePulseCooldowns.keys().next().value;
+      if (oldest === undefined) break;
+      favoritePulseCooldowns.delete(oldest);
+    }
+  }
   return true;
 }
 
@@ -7299,7 +7354,9 @@ function doBroadcastRoomUpdate(roomId, options = {}) {
       || payload.mutedUserIds != null
       || payload.userNicknames != null
       || payload.bannedSongs != null
-      || payload.forbiddenWords != null;
+      || payload.forbiddenWords != null
+      || payload.protectedFromDestroy !== undefined
+      || payload.permanentApplication !== undefined;
 
     if (needsPersonal) {
       personalized.push({ sid, payload });
@@ -9473,6 +9530,8 @@ io.on('connection', (socket) => {
       crossSourceFrom,
       loudness,
       duration,
+      reporterUserId: getSocketUserId(socket),
+      reporterSocketId: socket.id,
     });
     if (result.error) {
       callback?.({ success: false, error: result.error });
@@ -9844,41 +9903,41 @@ io.on('connection', (socket) => {
     const nickname = String(result.message?.nickname || '').trim() || '用户';
     const triggerText = String(result.message?.text || '').trim();
     const hasImage = Boolean(result.message?.imageUrl) && !result.message?.asSticker;
-    setImmediate(async () => {
-      const chatRoom = getRoomInternal(roomId);
-      if (!isRoomAiEnabledForRoom(chatRoom)) return;
-      const botName = resolveRoomAiBotName(chatRoom);
-      if (!shouldTriggerRoomAi(triggerText, botName, [], {
-        hasImage, isReplyToAi: isRoomAiReply(roomId, result.message),
-      })) return;
-      const aiRate = await consumeDistributedSocketRate(socket, 'room-ai', {
-        windowMs: 60_000,
-        max: 8,
-      });
-      if (!aiRate.allowed) {
-        incrementMetric('socket_rate_limit_rejected_total', { event: 'room_ai' });
-        const rateLimitLines = [
-          '慢点喊，我手还没停呢',
-          '别急别急，上一句还没喘口气',
-          '你连珠炮啊，等我两秒',
-          '耳朵要忙不过来了，缓一下再叫',
-          '一个个来，别催这么急嘛',
-          '打字太快啦，让我歇半口气',
-        ];
-        const posted = postBotChatMessage(roomId, {
-          text: rateLimitLines[Math.floor(Math.random() * rateLimitLines.length)],
-          replyTo: result.message,
+    setImmediate(() => {
+      void (async () => {
+        const chatRoom = getRoomInternal(roomId);
+        if (!isRoomAiEnabledForRoom(chatRoom)) return;
+        const botName = resolveRoomAiBotName(chatRoom);
+        if (!shouldTriggerRoomAi(triggerText, botName, [], {
+          hasImage, isReplyToAi: isRoomAiReply(roomId, result.message),
+        })) return;
+        const aiRate = await consumeDistributedSocketRate(socket, 'room-ai', {
+          windowMs: 60_000,
+          max: 8,
         });
-        if (posted.message) io.to(roomId).emit('chat_message', posted.message);
-        return;
-      }
-      if (!hasImage) {
-        const commandText = stripAiTriggerPrefix(triggerText, botName)
-          .replace(/[，,。.!！?？：:;；、\s]+$/g, '')
-          .trim();
-        const isDirectSkip = /^(?:切歌|下一首|下首|跳过(?:这首|当前歌曲)?|换一首|换首歌|skip)$/i.test(commandText);
-        if (isDirectSkip) {
-          void (async () => {
+        if (!aiRate.allowed) {
+          incrementMetric('socket_rate_limit_rejected_total', { event: 'room_ai' });
+          const rateLimitLines = [
+            '慢点喊，我手还没停呢',
+            '别急别急，上一句还没喘口气',
+            '你连珠炮啊，等我两秒',
+            '耳朵要忙不过来了，缓一下再叫',
+            '一个个来，别催这么急嘛',
+            '打字太快啦，让我歇半口气',
+          ];
+          const posted = postBotChatMessage(roomId, {
+            text: rateLimitLines[Math.floor(Math.random() * rateLimitLines.length)],
+            replyTo: result.message,
+          });
+          if (posted.message) io.to(roomId).emit('chat_message', posted.message);
+          return;
+        }
+        if (!hasImage) {
+          const commandText = stripAiTriggerPrefix(triggerText, botName)
+            .replace(/[，,。.!！?？：:;；、\s]+$/g, '')
+            .trim();
+          const isDirectSkip = /^(?:切歌|下一首|下首|跳过(?:这首|当前歌曲)?|换一首|换首歌|skip)$/i.test(commandText);
+          if (isDirectSkip) {
             const expectedQueueId = chatRoom?.current?.queueId || undefined;
             const direct = await skipSongOnBehalfOfUser(roomId, userId, {
               botName,
@@ -9898,53 +9957,55 @@ io.on('connection', (socket) => {
             if (!skipOutcome?.error) {
               emitRoomAndPlayback(roomId, skipOutcome.room);
             }
-          })();
-          return;
+            return;
+          }
         }
-      }
-      const requestId = `${result.message.id}:ai`;
-      enqueueRoomAiChat({
-        requestId,
-        roomId,
-        riskAccountId: socket.data.accountId,
-        triggerMessage: result.message,
-        userId,
-        userNickname: nickname,
-        requestDeskPet: createDeskPetRequester({
-          socket, roomId, userId,
-          isAvailable: () => {
-            const liveRoom = getRoomInternal(roomId);
-            return socket.connected && socketToRoom.get(socket.id) === roomId
-              && getSocketUserId(socket) === userId && liveRoom?.users.has(userId)
-              && liveRoom.roomAiDeskPetEnabled === true && isRoomAiEnabledForRoom(liveRoom);
-          },
-        }),
-        emitChat: (message) => {
-          if (message) io.to(roomId).emit('chat_message', message);
-        },
-        emitSystem: (message) => emitSystemChat(roomId, message),
-        broadcastRoom: () => emitRoomAndPlayback(roomId, getRoomInternal(roomId)),
-        resolveCloudOwner: (song) => resolveVerifiedCloudOwnerForAdd({
+        const requestId = `${result.message.id}:ai`;
+        enqueueRoomAiChat({
+          requestId,
           roomId,
+          riskAccountId: socket.data.accountId,
+          triggerMessage: result.message,
           userId,
-          accountId: String(socket.data?.accountId || '').trim(),
-          song,
-        }),
-      }, ({ status, queuePosition, pendingCount, attempt, maxAttempts, error, stepText, thoughtSteps }) => io.to(roomId).emit('room_ai_processing', {
-        status,
-        requestId,
-        sourceMessageId: result.message.id,
-        userId,
-        nickname,
-        queuePosition,
-        pendingCount,
-        attempt,
-        maxAttempts,
-        error,
-        stepText,
-        thoughtSteps,
-        startedAt: Date.now(),
-      }));
+          userNickname: nickname,
+          requestDeskPet: createDeskPetRequester({
+            socket, roomId, userId,
+            isAvailable: () => {
+              const liveRoom = getRoomInternal(roomId);
+              return socket.connected && socketToRoom.get(socket.id) === roomId
+                && getSocketUserId(socket) === userId && liveRoom?.users.has(userId)
+                && liveRoom.roomAiDeskPetEnabled === true && isRoomAiEnabledForRoom(liveRoom);
+            },
+          }),
+          emitChat: (message) => {
+            if (message) io.to(roomId).emit('chat_message', message);
+          },
+          emitSystem: (message) => emitSystemChat(roomId, message),
+          broadcastRoom: () => emitRoomAndPlayback(roomId, getRoomInternal(roomId)),
+          resolveCloudOwner: (song) => resolveVerifiedCloudOwnerForAdd({
+            roomId,
+            userId,
+            accountId: String(socket.data?.accountId || '').trim(),
+            song,
+          }),
+        }, ({ status, queuePosition, pendingCount, attempt, maxAttempts, error, stepText, thoughtSteps }) => io.to(roomId).emit('room_ai_processing', {
+          status,
+          requestId,
+          sourceMessageId: result.message.id,
+          userId,
+          nickname,
+          queuePosition,
+          pendingCount,
+          attempt,
+          maxAttempts,
+          error,
+          stepText,
+          thoughtSteps,
+          startedAt: Date.now(),
+        }));
+      })().catch((err) => {
+        console.error('room AI trigger error:', err?.message || err);
+      });
     });
   });
 
@@ -10397,7 +10458,23 @@ io.on('connection', (socket) => {
 
   socket.on('import_favorite_share', async (payload, callback) => {
     const { code, selectedIds } = socketPayload(payload);
-    if (rejectRateLimited(socket, limitSocketAction, 'import_favorites', callback)) return;
+    if (rejectRateLimited(socket, limitSocketAction, 'import_favorite_share', callback)) return;
+    const shareCodeDigest = createHash('sha256').update(String(code || '').trim()).digest('hex');
+    const codeRate = await distributedSocketRateLimiter.consume({
+      scope: 'favorite-share-preview',
+      principal: `share:${shareCodeDigest}`,
+      windowMs: 60_000,
+      max: 20,
+    });
+    if (!codeRate.allowed) {
+      incrementMetric(codeRate.unavailable ? 'favorite_share_rate_limit_unavailable_total' : 'favorite_share_rate_limit_rejected_total');
+      callback?.({
+        success: false,
+        error: codeRate.unavailable ? '服务繁忙，请稍后重试' : '分享码访问过于频繁，请稍后重试',
+        code: codeRate.unavailable ? 'RATE_LIMIT_UNAVAILABLE' : 'FAVORITE_SHARE_RATE_LIMITED',
+      });
+      return;
+    }
     const identity = resolveIdentityFromCookies(socket.handshake?.headers?.cookie || '');
     if (!identity?.userId) return callback?.({ success: false, error: '会话未就绪，请刷新页面后重试' });
     const result = await importFavoriteShare(identity.userId, code, selectedIds);
@@ -10667,4 +10744,8 @@ process.on('SIGTERM', () => {
 });
 process.on('SIGINT', () => {
   void gracefulShutdown('SIGINT');
+});
+process.on('unhandledRejection', (reason) => {
+  incrementMetric('process_unhandled_rejection_total');
+  console.error('Unhandled Promise Rejection:', reason instanceof Error ? (reason.stack || reason.message) : reason);
 });

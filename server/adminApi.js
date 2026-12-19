@@ -1408,8 +1408,11 @@ export function mountAdminApi(app, {
     const savedProvider = Array.isArray(runtimeCfg.aiProviders)
       ? runtimeCfg.aiProviders.find((p) => p.id === providerId)
       : null;
+    const savedBaseUrl = String(savedProvider?.apiBaseUrl || savedPool?.apiBaseUrl || '').trim().replace(/\/+$/, '');
+    const normalizedDraftBaseUrl = draftBaseUrl.replace(/\/+$/, '');
+    const canReuseSavedKey = !normalizedDraftBaseUrl || normalizedDraftBaseUrl === savedBaseUrl;
     const overrides = {
-      apiKey: draftKey || savedProvider?.apiKey || savedPool?.apiKey || undefined,
+      apiKey: draftKey || (canReuseSavedKey ? (savedProvider?.apiKey || savedPool?.apiKey) : undefined) || undefined,
       model: draftModel,
       apiBaseUrl: draftBaseUrl || savedProvider?.apiBaseUrl || savedPool?.apiBaseUrl || undefined,
       apiProtocol: draftProtocol || savedProvider?.apiProtocol || savedPool?.apiProtocol || undefined,

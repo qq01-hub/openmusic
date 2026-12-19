@@ -1028,9 +1028,12 @@ export function setRuntimeConfig(raw = {}) {
     next.aiProviders = raw.aiProviders.map((provider) => {
       const prev = existingProviderById.get(String(provider?.id || ''));
       const clearKey = provider?.clearApiKey === true;
+      const nextUrl = String(provider?.apiBaseUrl || '').trim().replace(/\/+$/, '');
+      const prevUrl = String(prev?.apiBaseUrl || '').trim().replace(/\/+$/, '');
+      const sameOriginUrl = Boolean(prev && (!nextUrl || nextUrl === prevUrl));
       return {
         ...provider,
-        apiKey: clearKey ? '' : (String(provider?.apiKey || '').trim() || prev?.apiKey || ''),
+        apiKey: clearKey ? '' : (String(provider?.apiKey || '').trim() || (sameOriginUrl ? (prev?.apiKey || '') : '')),
       };
     });
     next.aiModelPools = [];
@@ -1046,10 +1049,16 @@ export function setRuntimeConfig(raw = {}) {
         : `第 ${invalidIndex + 1} 个 AI 模型的模型 ID 不能为空` };
     }
     const existingById = new Map(current.aiModelPools.map((pool) => [pool.id, pool]));
-    next.aiModelPools = raw.aiModelPools.map((pool) => ({
-      ...pool,
-      apiKey: String(pool?.apiKey || '').trim() || existingById.get(String(pool?.id || ''))?.apiKey || '',
-    }));
+    next.aiModelPools = raw.aiModelPools.map((pool) => {
+      const prev = existingById.get(String(pool?.id || ''));
+      const nextUrl = String(pool?.apiBaseUrl || '').trim().replace(/\/+$/, '');
+      const prevUrl = String(prev?.apiBaseUrl || '').trim().replace(/\/+$/, '');
+      const sameOriginUrl = Boolean(prev && (!nextUrl || nextUrl === prevUrl));
+      return {
+        ...pool,
+        apiKey: String(pool?.apiKey || '').trim() || (sameOriginUrl ? (prev?.apiKey || '') : ''),
+      };
+    });
     next.aiProviders = migratePoolsToAiProviders(next.aiModelPools);
   }
 
@@ -1088,6 +1097,9 @@ export function setRuntimeConfig(raw = {}) {
     validateHttpUrl(normalized.seoCanonicalUrl, 'SEO 规范域名', { allowEmpty: true }),
     validateHttpUrl(normalized.seoAlternateOrigin, 'SEO 双站对端域名', { allowEmpty: true }),
     validateHttpUrl(normalized.aiApiBaseUrl, 'AI Base URL', { allowPrivate: true }),
+    validateHttpUrl(normalized.linuxdoAuthorizeUrl, 'LinuxDo 授权地址', { allowEmpty: true }),
+    validateHttpUrl(normalized.linuxdoTokenUrl, 'LinuxDo 令牌地址', { allowEmpty: true }),
+    validateHttpUrl(normalized.linuxdoUserInfoUrl, 'LinuxDo 用户信息地址', { allowEmpty: true }),
   ].filter(Boolean);
   if (urlChecks.length) return { success: false, error: urlChecks[0] };
 

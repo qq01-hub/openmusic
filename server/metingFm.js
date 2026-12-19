@@ -138,6 +138,7 @@ const FM_RETRY_BACKOFF_MS = 800;
 // 上游长期不可用时避免每个 tick 都重复请求
 const FM_FAILURE_COOLDOWN_MS = 30_000;
 const fmFailureCooldowns = new Map();
+const fmFailureWarnAt = new Map();
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -164,12 +165,6 @@ export async function fetchMetingFmSongs(fmMode = DEFAULT_FM_MODE, options = {})
   }
   const cooldownUntil = fmFailureCooldowns.get(cooldownKey) || 0;
   if (now < cooldownUntil) {
-    console.info('Meting FM skipped during cooldown', {
-      roomId,
-      source,
-      mode,
-      remainingMs: cooldownUntil - now,
-    });
     return [];
   }
   // 已保存的旧房间也必须遵守后台音源开关，避免关闭后仍被空队列预取触发上游请求。
@@ -239,7 +234,7 @@ export async function fetchMetingFmSongs(fmMode = DEFAULT_FM_MODE, options = {})
           roomName,
           usePublicMeting: true,
         },
-        () => fetchMetingApi(buildFmQuery(fmMode, source), {}, 12000),
+        () => fetchMetingApi(buildFmQuery(fmMode, source), {}),
       );
       if (!response.ok) {
         let failure;
@@ -277,14 +272,15 @@ export async function fetchMetingFmSongs(fmMode = DEFAULT_FM_MODE, options = {})
   }
 
   if (fmFailureCooldowns.size >= 2048) fmFailureCooldowns.delete(fmFailureCooldowns.keys().next().value);
-  fmFailureCooldowns.set(cooldownKey, Date.now() + FM_FAILURE_COOLDOWN_MS);
-  console.info('Meting FM empty or failed', {
-    roomId,
-    source,
-    mode,
-    cooldownMs: FM_FAILURE_COOLDOWN_MS,
-  });
-  console.error(`Meting FM 连续 ${MAX_FM_RETRIES} 次失败，${FM_FAILURE_COOLDOWN_MS / 1000}s 内暂停漫游预取`);
+  const failedAt = Date.now();
+  fmFailureCooldowns.set(cooldownKey, failedAt + FM_FAILURE_COOLDOWN_MS);
+  const warnKey = `${source}:${mode}`;
+  const lastWarnAt = fmFailureWarnAt.get(warnKey) || 0;
+  if (failedAt - lastWarnAt >= 60_000) {
+    if (fmFailureWarnAt.size >= 128) fmFailureWarnAt.clear();
+    fmFailureWarnAt.set(warnKey, failedAt);
+    console.warn(`Meting FM 连续 ${MAX_FM_RETRIES} 次失败（${source}/${mode}），${FM_FAILURE_COOLDOWN_MS / 1000}s 内暂停房间 ${roomId || '-'} 漫游预取`);
+  }
   return [];
 }
 

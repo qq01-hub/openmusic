@@ -93,19 +93,24 @@ function markAiPoolFailure(poolId, error) {
     : Math.min(AI_POOL_BACKOFF_BASE_MS * (2 ** (failures - 1)), AI_POOL_BACKOFF_MAX_MS);
   const normalizedId = String(poolId);
   const safeError = String(error?.message || '调用失败').slice(0, 200);
+  const lastLoggedAt = Number(previous.lastLoggedAt || 0);
+  const shouldLogEvent = failures <= 3 || now - lastLoggedAt >= 60_000;
   aiPoolHealth.delete(normalizedId);
   aiPoolHealth.set(normalizedId, {
     consecutiveFailures: failures,
     cooldownUntil: now + backoffMs,
     lastError: safeError,
+    lastLoggedAt: shouldLogEvent ? now : lastLoggedAt,
   });
-  recordRuntimeEvent({
-    level: 'error',
-    scope: 'ai',
-    code: String(error?.code || (error?.status ? `HTTP_${error.status}` : 'AI_POOL_FAIL')),
-    message: `AI 模型池 ${normalizedId} 调用失败（连续 ${failures} 次，退避 ${Math.ceil(backoffMs / 1000)}s）`,
-    detail: safeError,
-  });
+  if (shouldLogEvent) {
+    recordRuntimeEvent({
+      level: 'error',
+      scope: 'ai',
+      code: String(error?.code || (error?.status ? `HTTP_${error.status}` : 'AI_POOL_FAIL')),
+      message: `AI 模型池 ${normalizedId} 调用失败（连续 ${failures} 次，退避 ${Math.ceil(backoffMs / 1000)}s）`,
+      detail: safeError,
+    });
+  }
 }
 
 /** 管理后台手动清除 AI 模型池失败冷却退避（传空或 * 表示全量重置） */
@@ -705,6 +710,21 @@ export function isAiModelConfigured(config = getRuntimeConfig()) {
 export function isAiModelEnabled(config = getRuntimeConfig()) {
   const cfg = getAiModelConfig(config);
   return cfg.enabled && Boolean(cfg.apiKey && cfg.apiBaseUrl);
+}
+
+/**
+ * 供歌词补充翻译等非阻塞旁路功能判断：当所有已启用文本模型池均处于连续故障退避期时，
+ * 直接优雅跳过而不反复请求故障网关或返回 503。
+ */
+export function hasHealthyAiTextPool(config = getRuntimeConfig()) {
+  if (!isAiModelEnabled(config)) return false;
+  const pools = getAiModelPools('text', config);
+  if (!pools.length) return true;
+  const now = Date.now();
+  return pools.some((pool) => {
+    const health = getAiPoolHealth(pool.poolId);
+    return health.cooldownUntil <= now || (health.consecutiveFailures || 0) < 2;
+  });
 }
 
 function toResponsesContent(content) {
@@ -1487,12 +1507,20 @@ export async function testAiModelChat(message = '你好', overrides = {}) {
       };
     }
 
+    const lowEffortOptionalThinking = Boolean(
+      overrides.enableThinking
+      && !thinkingOutputDetected
+      && String(overrides.thinkingEffort || '').trim().toLowerCase() === 'low'
+      && text.length <= 16,
+    );
+
     return {
-      success: (!overrides.enableThinking || thinkingOutputDetected)
+      success: (!overrides.enableThinking || thinkingOutputDetected || lowEffortOptionalThinking)
         && (!testRun.network?.requested || testRun.network.verified === true),
-      error: overrides.enableThinking && !thinkingOutputDetected
+      error: overrides.enableThinking && !thinkingOutputDetected && !lowEffortOptionalThinking
         ? '对话成功，但上游未返回可验证的思考内容'
         : testRun.network?.requested && !testRun.network.verified ? testRun.network.detail : undefined,
+      ...(lowEffortOptionalThinking ? { warning: '对话成功（低推理强度下简短问候可能省略思考过程）' } : {}),
       reply,
       model: completion?.model || model,
       usage: completion?.usage || null,
@@ -1634,9 +1662,11 @@ export async function fetchAiProviderModels(options = {}) {
   const savedPool = Array.isArray(cfg.aiModelPools)
     ? cfg.aiModelPools.find((p) => p.id === providerId || p.providerId === providerId)
     : null;
-  const apiKey = String(options.apiKey || savedProvider?.apiKey || savedPool?.apiKey || cfg.aiApiKey || '').trim();
+  const savedBaseUrl = normalizeAiApiBaseUrl(savedProvider?.apiBaseUrl || savedPool?.apiBaseUrl || cfg.aiApiBaseUrl || '');
   const rawBaseUrl = String(options.apiBaseUrl || savedProvider?.apiBaseUrl || savedPool?.apiBaseUrl || cfg.aiApiBaseUrl || '').trim();
   const apiBaseUrl = normalizeAiApiBaseUrl(rawBaseUrl);
+  const canReuseSavedKey = !options.apiBaseUrl || apiBaseUrl === savedBaseUrl;
+  const apiKey = String(options.apiKey || (canReuseSavedKey ? (savedProvider?.apiKey || savedPool?.apiKey || cfg.aiApiKey) : '') || '').trim();
   if (!apiBaseUrl) {
     return { success: false, error: '请先填写有效的供应商 Base URL' };
   }
@@ -1657,7 +1687,8 @@ export async function fetchAiProviderModels(options = {}) {
       signal: controller.signal,
       timeoutMs: 20_000,
     });
-    const rawText = await response.text();
+    const rawBytes = await readBoundedBytes(response, 4 * 1024 * 1024);
+    const rawText = rawBytes.toString('utf8');
     let data = null;
     try {
       data = rawText ? JSON.parse(rawText) : null;
@@ -2346,6 +2377,28 @@ export function parseStickerVisionVerdict(rawText) {
   }
 }
 
+async function readBoundedBytes(res, maxBytes) {
+  if (!res.body) return Buffer.alloc(0);
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        void reader.cancel().catch(() => {});
+        throw new Error('response_too_large');
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function resolveStickerVisionInputUrl(rawUrl) {
   const url = String(rawUrl || '').trim();
   if (!url) return '';
@@ -2376,12 +2429,15 @@ async function resolveStickerVisionInputUrl(rawUrl) {
     const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
     if (!ALLOWED_STICKER_VISION_MIMES.has(mime)) return '';
     const contentLength = Number(res.headers.get('content-length') || 0);
-    if (contentLength > MAX_STICKER_VISION_BYTES) return '';
-    const buf = Buffer.from(await res.arrayBuffer());
+    if (contentLength > MAX_STICKER_VISION_BYTES) {
+      void res.body?.cancel?.().catch(() => {});
+      return '';
+    }
+    const buf = await readBoundedBytes(res, MAX_STICKER_VISION_BYTES);
     if (!buf.length || buf.length > MAX_STICKER_VISION_BYTES) return '';
     return `data:${mime};base64,${buf.toString('base64')}`;
   } catch {
-    return url;
+    return '';
   } finally {
     clearTimeout(timer);
   }

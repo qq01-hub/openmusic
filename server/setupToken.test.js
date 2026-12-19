@@ -1,15 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const tempSetupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openmusic-setup-token-test-'));
+test.after(() => {
+  try { fs.rmSync(tempSetupDir, { recursive: true, force: true }); } catch { /* ignore */ }
+});
+
 const TEST_TOKEN = 'test-setup-token-0123456789abcdef';
 process.env.SETUP_TOKEN = TEST_TOKEN;
+delete process.env.REDIS_URL;
+delete process.env.REDIS_HOST;
 
 const express = (await import('express')).default;
-const { mountSetupApi, setupTokensEqual, checkSetupAuthorization, extractSetupToken } = await import('./setupApi.js');
+const {
+  mountSetupApi,
+  setupTokensEqual,
+  checkSetupAuthorization,
+  extractSetupToken,
+  _setSetupPathsForTests,
+} = await import('./setupApi.js');
+
+_setSetupPathsForTests({
+  envPath: path.join(tempSetupDir, '.env'),
+  lockPath: path.join(tempSetupDir, 'setup.lock'),
+  installingLockPath: path.join(tempSetupDir, 'setup.installing.lock'),
+  runtimeConfigPath: path.join(tempSetupDir, 'runtimeConfig.json'),
+  setupTokenPath: path.join(tempSetupDir, 'setup.token'),
+});
 
 test('setupTokensEqual 只接受完全一致的令牌', () => {
   assert.equal(setupTokensEqual(TEST_TOKEN, TEST_TOKEN), true);
@@ -102,8 +122,8 @@ test('setup authorize：令牌换 HttpOnly Cookie 后向导请求可通过', asy
 });
 
 test('安装完成后 setup 接口保持关闭（404）', async () => {
-  const lockPath = path.join(__dirname, 'setup.lock');
-  assert.equal(fs.existsSync(lockPath), false, '测试前置：仓库内不应存在 setup.lock');
+  const lockPath = path.join(tempSetupDir, 'setup.lock');
+  assert.equal(fs.existsSync(lockPath), false, '测试前置：隔离目录内不应存在 setup.lock');
   fs.writeFileSync(lockPath, '{"installedAt":"test"}\n', 'utf8');
   try {
     await withSetupServer(async (base) => {

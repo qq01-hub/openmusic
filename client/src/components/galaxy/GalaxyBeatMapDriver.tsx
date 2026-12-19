@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { QueueItem } from '../../types';
-import { getSharedAudio } from '../../lib/audioElement';
+import { getSharedAudio, subscribeSharedAudioChange } from '../../lib/audioElement';
 import { isAudioBoundToQueue } from '../../lib/audioTrackBinding';
 import { isProxiedMediaUrl, isSameOriginMediaUrl, toProxiedMediaUrl } from '../../lib/mediaProxyUrl';
 import {
@@ -65,19 +65,34 @@ export default function GalaxyBeatMapDriver({ song, isPlaying }: Props) {
 
     attach();
 
-    const audio = getSharedAudio();
+    let currentAudio = getSharedAudio();
     const onAudioReady = () => {
       if (!isPlaying) return;
       attach();
     };
-    audio.addEventListener('loadeddata', onAudioReady);
-    audio.addEventListener('canplay', onAudioReady);
-    audio.addEventListener('playing', onAudioReady);
-
-    return () => {
+    const bindAudio = (audio: HTMLAudioElement) => {
+      audio.addEventListener('loadeddata', onAudioReady);
+      audio.addEventListener('canplay', onAudioReady);
+      audio.addEventListener('playing', onAudioReady);
+    };
+    const unbindAudio = (audio: HTMLAudioElement) => {
       audio.removeEventListener('loadeddata', onAudioReady);
       audio.removeEventListener('canplay', onAudioReady);
       audio.removeEventListener('playing', onAudioReady);
+    };
+    bindAudio(currentAudio);
+    const unsubscribeAudioSwap = subscribeSharedAudioChange(() => {
+      const nextAudio = getSharedAudio();
+      if (nextAudio === currentAudio) return;
+      unbindAudio(currentAudio);
+      currentAudio = nextAudio;
+      bindAudio(currentAudio);
+      if (isPlaying) attach();
+    });
+
+    return () => {
+      unsubscribeAudioSwap();
+      unbindAudio(currentAudio);
     };
   }, [queueId, songId, songSource, isPlaying]);
 

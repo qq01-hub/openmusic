@@ -39,6 +39,7 @@ interface Props {
   chatContent: ReactNode;
   settingsPanel: ReactNode;
   player: ReactNode;
+  hasCurrentSong?: boolean;
 }
 
 function EdgeHint({
@@ -87,6 +88,7 @@ export default function RoomImmersiveShell({
   chatContent,
   settingsPanel,
   player,
+  hasCurrentSong = true,
 }: Props) {
   const [openPanel, setOpenPanel] = useState<PanelId | null>(null);
   // 一旦某面板被打开过就保持内容挂载,收起时仅用 CSS 离屏隐藏,
@@ -467,7 +469,11 @@ export default function RoomImmersiveShell({
 
       <div
         className={`absolute right-4 top-4 z-[72] flex items-center gap-2 transition-opacity duration-500 ${
-          chromeIdle ? 'pointer-events-none opacity-0' : 'pointer-events-auto opacity-100'
+          chromeIdle
+            ? hasCurrentSong
+              ? 'pointer-events-none opacity-0'
+              : 'pointer-events-auto opacity-55 hover:opacity-100'
+            : 'pointer-events-auto opacity-100'
         }`}
         onMouseEnter={holdChrome}
         onMouseLeave={releaseChrome}

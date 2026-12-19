@@ -4,7 +4,7 @@ import { randomBytes } from 'crypto';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CONFIG_PATH = path.join(__dirname, 'adminConfig.json');
+let CONFIG_PATH = path.join(__dirname, 'adminConfig.json');
 const DEFAULT_ENTRY_PATH = '/admin';
 
 const RESERVED_PREFIXES = [
@@ -148,4 +148,14 @@ export function setAdminEntryPath(raw, opts = {}) {
 
 export function createRandomAdminEntryPath() {
   return `/${randomBytes(12).toString('base64url')}`;
+}
+
+export function _setAdminConfigPathForTests(nextPath) {
+  CONFIG_PATH = nextPath || path.join(__dirname, 'adminConfig.json');
+  cached = {
+    mtimeMs: -1,
+    checkedAt: 0,
+    entryPath: DEFAULT_ENTRY_PATH,
+    entryPathCustomized: false,
+  };
 }

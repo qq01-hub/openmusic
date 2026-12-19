@@ -11,6 +11,10 @@ const REASONS = {
   UPSTREAM_UNAVAILABLE: ['upstream', '音源上游暂不可用'],
   LYRIC_UPSTREAM_REDIRECT: ['upstream', '歌词上游返回不支持的重定向'],
   LYRIC_UPSTREAM_INVALID: ['upstream', '歌词上游响应无效'],
+  LYRIC_SOURCE_DISABLED: ['configuration', '音源已关闭'],
+  LYRIC_TRANSLATION_RATE_LIMITED: ['rate_limit', '歌词翻译请求过于频繁'],
+  LYRIC_TRANSLATION_UNAVAILABLE: ['unavailable', '歌词翻译暂不可用'],
+  MUSIC_SOURCE_DISABLED: ['configuration', '音源已关闭'],
   QISHUI_SESSION_INVALID: ['session', '汽水播放会话无效或过期'],
   QISHUI_DECRYPT_FAILED: ['upstream', '汽水解密取链失败'],
   PRIVATE_ADDRESS_DENIED: ['permission', '代理目标为内网地址'],
@@ -23,6 +27,8 @@ const REASONS = {
   MEDIA_TIMEOUT: ['upstream', '媒体代理请求上游超时'],
   MEDIA_REDIRECT_FAILED: ['upstream', '媒体代理上游重定向失败'],
   MEDIA_UPSTREAM_HTTP_ERROR: ['upstream', '上游媒体返回 HTTP 错误'],
+  MEDIA_UNSUPPORTED_TYPE: ['upstream', '上游未返回支持的媒体类型'],
+  MEDIA_TOO_LARGE: ['upstream', '上游媒体体积超出限制'],
   MEDIA_STREAM_FAILED: ['upstream', '媒体代理读取上游响应失败'],
   MEDIA_PROXY_FAILED: ['upstream', '媒体代理失败'],
 };
@@ -39,13 +45,14 @@ const MESSAGES = new Map([
 const STATUS_REASONS = {
   400: ['input', '请求参数无效'], 401: ['session', '登录或会话失效'], 403: ['permission', '请求被拒绝'],
   404: ['resource', '资源不存在'], 405: ['input', '请求方法不支持'], 408: ['input', '请求超时'],
-  409: ['conflict', '业务状态冲突'], 413: ['input', '请求内容过大'], 422: ['input', '请求内容不符合要求'],
+  409: ['conflict', '业务状态冲突'], 413: ['input', '请求内容过大'], 415: ['upstream', '上游未返回支持的媒体类型'], 422: ['input', '请求内容不符合要求'],
   429: ['rate_limit', '请求频率或额度受限'], 500: ['server', '服务端处理失败'],
   502: ['upstream', '上游服务请求失败'], 503: ['unavailable', '服务暂不可用'], 504: ['upstream', '上游服务超时'],
 };
 
 export function riskRequestOperation(path, type) {
   if (path === '/api/meting') return OPERATIONS.has(type) ? type : 'api';
+  if (path === '/api/music/lyrics/translate') return 'lrc';
   if (path === '/api/qishui-source') return 'source';
   if (path === '/api/media-proxy') return 'media';
   if (/^\/api\/rooms(?:\/|$)/u.test(path)) return 'rooms';

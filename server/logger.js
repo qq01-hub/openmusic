@@ -7,6 +7,7 @@ const LEVELS = Object.freeze({
 });
 
 const SENSITIVE_KEY_RE = /(?:authorization|cookie|password|secret|token|key|credential|session|sid)/i;
+const MAX_METRIC_SERIES = 4096;
 const metrics = new Map();
 
 function resolveLevel() {
@@ -69,6 +70,10 @@ export function incrementMetric(name, labels = {}) {
   const metric = String(name || '').trim();
   if (!metric) return 0;
   const key = JSON.stringify({ metric, labels: redactMeta(labels) || {} });
+  if (!metrics.has(key) && metrics.size >= MAX_METRIC_SERIES) {
+    const oldest = metrics.keys().next().value;
+    if (oldest !== undefined) metrics.delete(oldest);
+  }
   const next = (metrics.get(key) || 0) + 1;
   metrics.set(key, next);
   return next;

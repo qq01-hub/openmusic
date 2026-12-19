@@ -619,7 +619,6 @@ export default function GalaxyFloatingSongCard() {
         item.tag,
         item.meta,
         Math.round(item.progress * 100),
-        Math.round(item.bass * 20),
         accent,
         isHovered ? hoveredActionRef.current || '' : '',
         isCenter ? '1' : '0',
@@ -645,7 +644,7 @@ export default function GalaxyFloatingSongCard() {
       if (drawKey !== drawKeyRef.current[i]) {
         drawKeyRef.current[i] = drawKey;
         redraw();
-      } else if (isHovered && ((pulseRef.current[i] || 0) > 0.01 || hoveredActionRef.current)) {
+      } else if (isHovered && (pulseRef.current[i] || 0) > 0.01) {
         redraw();
       }
 

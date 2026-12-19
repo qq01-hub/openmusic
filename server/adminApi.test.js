@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { randomBytes, scrypt as scryptCallback } from 'node:crypto';
 import { promisify } from 'node:util';
+
+const tempAdminDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openmusic-admin-api-test-'));
+test.after(() => {
+  try { fs.rmSync(tempAdminDir, { recursive: true, force: true }); } catch { /* ignore */ }
+});
+const { _setAdminConfigPathForTests } = await import('./adminConfig.js');
+_setAdminConfigPathForTests(path.join(tempAdminDir, 'adminConfig.json'));
 
 const scrypt = promisify(scryptCallback);
 const ADMIN_USER = 'testadmin';

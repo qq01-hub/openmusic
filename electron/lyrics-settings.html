@@ -1,6 +1,94 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>歌词样式</title><link rel="stylesheet" href="./lyrics-settings.css"></head><body>
-<main class="settings"><header><h1>歌词样式</h1><button id="settings-close" type="button" aria-label="关闭歌词样式">×</button></header>
-<label>主歌词颜色 <input id="active-color" type="color"></label><label>主歌词大小 <input id="active-size" type="range" min="12" max="32"><output id="active-size-value"></output></label>
-<label>翻译歌词颜色 <input id="translation-color" type="color"></label><label>翻译歌词大小 <input id="translation-size" type="range" min="12" max="32"><output id="translation-size-value"></output></label>
-<p>锁定按钮可防止误拖动歌词条。</p></main><script src="./lyrics-settings-renderer.js"></script></body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TaskbarLyrics 歌词样式</title>
+  <link rel="stylesheet" href="./lyrics-settings.css">
+</head>
+<body>
+  <main class="settings">
+    <header>
+      <h1>桌面与任务栏歌词</h1>
+      <button id="settings-close" type="button" aria-label="关闭歌词样式">×</button>
+    </header>
+
+    <div class="row">
+      <span>展示形态</span>
+      <select id="mode">
+        <option value="taskbar">任务栏嵌入 (TaskbarLyrics)</option>
+        <option value="floating">桌面悬浮长条</option>
+      </select>
+    </div>
+
+    <div class="row" id="slot-row">
+      <span>任务栏槽位</span>
+      <select id="taskbar-slot">
+        <option value="left">左侧空白区</option>
+        <option value="right">右侧托盘旁</option>
+        <option value="custom">自由拖拽</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <span>对齐方式</span>
+      <select id="align">
+        <option value="left">左对齐</option>
+        <option value="center">居中对齐</option>
+        <option value="right">右对齐</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <span>副行内容</span>
+      <select id="subline-mode">
+        <option value="auto">智能（译文 / 下一句）</option>
+        <option value="translation">仅显示翻译</option>
+        <option value="next">显示下一句歌词</option>
+        <option value="off">单行模式</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <span>任务栏色调</span>
+      <select id="theme">
+        <option value="auto">跟随系统深浅色</option>
+        <option value="dark">深色任务栏（白字）</option>
+        <option value="light">浅色任务栏（深字）</option>
+      </select>
+    </div>
+
+    <div class="toggles">
+      <label class="check"><input id="show-cover" type="checkbox"> <span>迷你封面</span></label>
+      <label class="check"><input id="karaoke-sweep" type="checkbox"> <span>逐字扫光</span></label>
+    </div>
+
+    <label class="slider-row">
+      <span>区域宽度</span>
+      <input id="width" type="range" min="260" max="880" step="10">
+      <output id="width-value"></output>
+    </label>
+
+    <label class="color-row">
+      <span>主歌词颜色 / 字号</span>
+      <div class="inline-pair">
+        <input id="active-color" type="color">
+        <input id="active-size" type="range" min="11" max="28">
+        <output id="active-size-value"></output>
+      </div>
+    </label>
+
+    <label class="color-row">
+      <span>副歌词颜色 / 字号</span>
+      <div class="inline-pair">
+        <input id="translation-color" type="color">
+        <input id="translation-size" type="range" min="10" max="22">
+        <output id="translation-size-value"></output>
+      </div>
+    </label>
+
+    <p>锁定时自动开启鼠标点击穿透，不遮挡系统任务栏操作；随时可从托盘菜单解锁。</p>
+  </main>
+  <script src="./lyrics-settings-renderer.js"></script>
+</body>
+</html>

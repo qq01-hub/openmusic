@@ -157,14 +157,39 @@ function wrapText(
   for (let j = 0; j < lines.length; j++) ctx.fillText(lines[j], x, y + j * lineHeight);
 }
 
+const pendingCoverCallbacks = new Map<string, Set<() => void>>();
+
+function flushPendingCoverCallbacks(url: string, notify: boolean): void {
+  const callbacks = pendingCoverCallbacks.get(url);
+  pendingCoverCallbacks.delete(url);
+  if (!notify || !callbacks) return;
+  callbacks.forEach((cb) => {
+    try {
+      cb();
+    } catch {
+      // ignore individual card callback error
+    }
+  });
+}
+
 function requestCover(url: string, onReady: () => void): void {
   const cached = coverCache.get(url);
   if (cached instanceof HTMLImageElement) {
     onReady();
     return;
   }
-  if (cached === 'loading' || cached === 'failed') return;
+  if (cached === 'failed') return;
+  if (cached === 'loading') {
+    let waiters = pendingCoverCallbacks.get(url);
+    if (!waiters) {
+      waiters = new Set();
+      pendingCoverCallbacks.set(url, waiters);
+    }
+    waiters.add(onReady);
+    return;
+  }
   coverCache.set(url, 'loading');
+  pendingCoverCallbacks.set(url, new Set([onReady]));
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.decoding = 'async';
@@ -176,17 +201,23 @@ function requestCover(url: string, onReady: () => void): void {
       if (!oldest) break;
       coverCache.delete(oldest);
     }
-    onReady();
+    flushPendingCoverCallbacks(url, true);
   };
   img.onerror = () => {
     coverCache.set(url, 'failed');
+    flushPendingCoverCallbacks(url, false);
   };
   void (async () => {
-    let loadUrl = toProxiedMediaUrl(url);
-    if (needsApiSign(loadUrl)) {
-      loadUrl = await signApiUrl(loadUrl);
+    try {
+      let loadUrl = toProxiedMediaUrl(url);
+      if (needsApiSign(loadUrl)) {
+        loadUrl = await signApiUrl(loadUrl);
+      }
+      img.src = loadUrl;
+    } catch {
+      coverCache.set(url, 'failed');
+      flushPendingCoverCallbacks(url, false);
     }
-    img.src = loadUrl;
   })();
 }
 

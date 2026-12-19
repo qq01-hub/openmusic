@@ -104,14 +104,28 @@ export function parseKugouPlaylistId(input) {
   const text = String(input || '').trim();
   if (!text) return null;
   if (/^\d{4,}$/.test(text) || /^collection_\d+_\d+_\d+_\d+$/.test(text)) return text;
-  const url = extractUrlFromText(text);
-  if (!/kugou\.com/i.test(url)) return null;
+  const rawUrl = extractUrlFromText(text);
+  if (!rawUrl) return null;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  if (parsed.username || parsed.password) return null;
+  if (!/(?:^|\.)kugou\.com$/i.test(parsed.hostname)) return null;
 
+  const cleanUrl = parsed.toString();
   // Meting accepts Kugou gcid share links as the playlist id; do not reduce them to a numeric id.
-  if (/\/songlist\/gcid_[a-z0-9_-]+\/?(?:[?#]|$)/i.test(url)) return url;
+  if (/^\/songlist\/gcid_[a-z0-9_-]+\/?$/i.test(parsed.pathname)) return cleanUrl;
 
-  const match = url.match(/[?&](?:global_collection_id|specialid|id)=(\d{4,})/i)
-    || url.match(/\/(?:special|playlist|collection)\/(?:single\/)?(\d{4,})/i);
+  const queryId = parsed.searchParams.get('global_collection_id')
+    || parsed.searchParams.get('specialid')
+    || parsed.searchParams.get('id');
+  if (queryId && /^\d{4,}$/.test(queryId)) return queryId;
+
+  const match = parsed.pathname.match(/\/(?:special|playlist|collection)\/(?:single\/)?(\d{4,})/i);
   return match ? match[1] : null;
 }
 

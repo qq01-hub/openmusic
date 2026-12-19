@@ -76,6 +76,8 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
   const [chatUploadEnabled, setChatUploadEnabled] = useState(false);
   const [stickerSearchEnabled, setStickerSearchEnabled] = useState(false);
   const [pendingImage, setPendingImage] = useState<PendingChatImage | null>(null);
+  const pendingImageRef = useRef<PendingChatImage | null>(null);
+  pendingImageRef.current = pendingImage;
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const [chatScrollRoot, setChatScrollRoot] = useState<HTMLDivElement | null>(null);
   const [cardPendingKeys, setCardPendingKeys] = useState<Set<string>>(() => new Set());
@@ -90,6 +92,12 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
 
   const myUserId = mySocketId || getClientId();
   const chatMuted = chatRoomSlice ? isChatMutedForUser(chatRoomSlice, myUserId) : false;
+
+  useEffect(() => () => {
+    if (pendingImageRef.current?.previewUrl) {
+      URL.revokeObjectURL(pendingImageRef.current.previewUrl);
+    }
+  }, []);
 
   useEffect(() => {
     void fetchChatUploadEnabled().then(setChatUploadEnabled);

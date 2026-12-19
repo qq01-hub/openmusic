@@ -1359,6 +1359,7 @@ function clearSharedPlaybackMedia(room) {
   if (!room) return;
   room.sharedMediaUrl = "";
   room.sharedMediaTrackId = "";
+  room.sharedMediaTrusted = false;
   room.sharedMediaQualityLabel = "";
   room.sharedMediaCrossSource = false;
   room.sharedMediaCrossSourceFrom = "";
@@ -1428,19 +1429,44 @@ export function setSharedPlaybackMedia(roomId, payload = {}) {
   if (!isAllowedSharedPlaybackMediaUrl(url)) {
     return { error: "非法播放地址" };
   }
-  // 先到先得：当前曲已有未过期的共享链则不再覆盖
+  if (url.startsWith("/api/meting?") && !payload.crossSource) {
+    try {
+      const parsed = new URL(url, "https://openmusic.local");
+      const queryId = String(parsed.searchParams.get("id") || "").trim();
+      const currentId = String(room.current.id || "").trim();
+      if (currentId && queryId && queryId !== currentId) {
+        return { error: "上报曲目 ID 与当前播放曲目不一致" };
+      }
+    } catch {
+      return { error: "非法播放地址" };
+    }
+  }
+  const reporterUserId = String(payload.reporterUserId || "").trim();
+  const reporterSocketId = String(payload.reporterSocketId || "").trim();
+  const isTrustedReporter = payload.trustedReporter === true
+    || (reporterUserId && (
+      isControllerConnection(room, reporterUserId, reporterSocketId || null)
+      || (room.current.requestedById && room.current.requestedById === reporterUserId)
+    ));
+  // 禁止非控场普通成员在禁点歌房间上报未经同源核实的外部 CDN 直链
+  if (!isTrustedReporter && room.songRequestEnabled === false && !url.startsWith("/")) {
+    return { error: "无权上报外部播放地址" };
+  }
+  // 先到先得，但允许房主/管理员/点歌人的可信上报覆盖普通成员未授信的缓存链
   const sharedFresh = room.sharedMediaAt > 0 && (Date.now() - room.sharedMediaAt) < SHARED_MEDIA_TTL_MS;
   if (
     sharedFresh
     && room.sharedMediaTrackId === trackId
     && typeof room.sharedMediaUrl === "string"
     && room.sharedMediaUrl.trim()
+    && (room.sharedMediaTrusted || !isTrustedReporter)
   ) {
     return { updated: false, roomId: room.id };
   }
 
   room.sharedMediaUrl = url.slice(0, 2000);
   room.sharedMediaTrackId = trackId;
+  room.sharedMediaTrusted = Boolean(isTrustedReporter);
   room.sharedMediaQualityLabel = String(payload.qualityLabel || "").trim().slice(0, 40);
   room.sharedMediaCrossSource = Boolean(payload.crossSource);
   const from = String(payload.crossSourceFrom || "").trim();
@@ -1450,7 +1476,7 @@ export function setSharedPlaybackMedia(roomId, payload = {}) {
   const loudness = payload.loudness && typeof payload.loudness === "object"
     ? Object.fromEntries(
       [
-        ["gain", -40, 24],
+        ["gain", -40, 6],
         ["peak", 0, 10],
         ["lra", 0, 60],
       ]
@@ -6089,22 +6115,23 @@ async function playNextUnlocked(room, options = {}) {
       && matchesArtistShuffleSong(room.nextRandom, config) ? room.nextRandom : null;
     room.nextRandom = null;
     if (!song && room.artistShuffle === config && room.playMode === 'artist-shuffle') song = await fetchRandomForRoom(room);
-    if (room.artistShuffle !== config || room.playMode !== 'artist-shuffle') return;
-    if (song && !isSongBanned(room, song) && !isSongArtistBlocked(song, getRuntimeConfig().blockedArtistKeywords)) {
-      setCurrentSong(room, buildPendingRandomItem(song, '歌手随机'));
-      void ensureNextRandom(room);
+    if (room.artistShuffle === config && room.playMode === 'artist-shuffle') {
+      if (song && !isSongBanned(room, song) && !isSongArtistBlocked(song, getRuntimeConfig().blockedArtistKeywords)) {
+        setCurrentSong(room, buildPendingRandomItem(song, '歌手随机'));
+        void ensureNextRandom(room);
+        return;
+      }
+      clearNextRandom(room);
+      room.current = null;
+      room.isPlaying = false;
+      room.currentTime = 0;
+      room.startedAt = null;
+      room.randomLoading = false;
+      room.randomError = '该歌手暂无可播放歌曲，请更换歌手或播放模式';
+      clearSharedPlaybackMedia(room);
+      bumpPlaybackState(room);
       return;
     }
-    clearNextRandom(room);
-    room.current = null;
-    room.isPlaying = false;
-    room.currentTime = 0;
-    room.startedAt = null;
-    room.randomLoading = false;
-    room.randomError = '该歌手暂无可播放歌曲，请更换歌手或播放模式';
-    clearSharedPlaybackMedia(room);
-    bumpPlaybackState(room);
-    return;
   }
 
   if (room.queue.length > 0) {
@@ -6262,6 +6289,10 @@ export async function skipSong(roomId, socketId, connectionId = null, options = 
   const user = room.users.get(socketId);
   const currentSong = room.current;
   if (!currentSong) return { error: "当前没有正在播放的歌曲" };
+  const requestedQueueId = String(options.expectedQueueId || options.queueId || "").trim();
+  if (requestedQueueId && currentSong.queueId !== requestedQueueId) {
+    return { error: "歌曲已切换，请勿重复操作" };
+  }
   const songTitle = currentSong ? formatSongTitle(currentSong) : "";
   const reason = String(options.reason || "manual");
 
@@ -7113,6 +7144,7 @@ export function requestSkip(roomId, socketId) {
 
   room.skipRequests.push({
     id: generateId(),
+    queueId: room.current.queueId,
     songName: room.current.name,
     nickname: user?.nickname || "匿名",
     requestedBy: socketId,

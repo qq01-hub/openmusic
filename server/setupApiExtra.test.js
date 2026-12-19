@@ -1,17 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const tempSetupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openmusic-setup-extra-test-'));
+test.after(() => {
+  try { fs.rmSync(tempSetupDir, { recursive: true, force: true }); } catch { /* ignore */ }
+});
+
 const TEST_TOKEN = 'extra-setup-token-0123456789abcdef';
 process.env.SETUP_TOKEN = TEST_TOKEN;
+delete process.env.REDIS_URL;
+delete process.env.REDIS_HOST;
 
 const express = (await import('express')).default;
-const { mountSetupApi, updateEnvFile } = await import('./setupApi.js');
+const { mountSetupApi, updateEnvFile, _setSetupPathsForTests } = await import('./setupApi.js');
 
-const ENV_PATH = path.join(__dirname, '.env');
+const ENV_PATH = path.join(tempSetupDir, '.env');
+_setSetupPathsForTests({
+  envPath: ENV_PATH,
+  lockPath: path.join(tempSetupDir, 'setup.lock'),
+  installingLockPath: path.join(tempSetupDir, 'setup.installing.lock'),
+  runtimeConfigPath: path.join(tempSetupDir, 'runtimeConfig.json'),
+  setupTokenPath: path.join(tempSetupDir, 'setup.token'),
+});
 
 function withEnvFile(initialContent, run) {
   const backup = fs.existsSync(ENV_PATH) ? fs.readFileSync(ENV_PATH, 'utf8') : null;

@@ -1,4 +1,4 @@
-import { memo, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Component, memo, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { getCoverUrl } from '../api/music';
 import type { QueueItem } from '../types';
 import { ROOM_VISUAL_MODE_META, type RoomVisualMode } from '../lib/roomVisualPreset';
@@ -21,6 +21,33 @@ const GalaxyBackground = lazyWithRetry(() => import('./galaxy/GalaxyBackground3D
 const FoliaBackground = lazyWithRetry(() => import('./immersive/FoliaBackground'), 'FoliaBackground');
 const TopographyBackground = lazyWithRetry(() => import('./topography/TopographyBackground3D'), 'TopographyBackground3D');
 const SonicWorkshopBackground = lazyWithRetry(() => import('./topography/SonicWorkshopBackground'), 'SonicWorkshopBackground');
+
+class VisualStageErrorBoundary extends Component<
+  { resetKey: string; fallback: ReactNode; onErrorFallback?: () => void; children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  componentDidCatch(error: Error) {
+    console.warn('动态背景渲染异常，已自动回退为封面柔光背景：', error);
+    this.props.onErrorFallback?.();
+  }
+
+  render() {
+    if (this.state.hasError) return this.props.fallback;
+    return this.props.children;
+  }
+}
 
 interface Props {
   song: Pick<QueueItem, 'queueId' | 'id' | 'source' | 'name' | 'artist' | 'pic' | 'url' | 'duration'> | null | undefined;
@@ -87,8 +114,14 @@ export default memo(function RoomAmbientBackground({
     };
   });
   const [localMedia, setLocalMedia] = useState<{ url: string; type: string } | null>(null);
+  const [customMediaReady, setCustomMediaReady] = useState(false);
+  const [webglFallback, setWebglFallback] = useState(false);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const objectUrlRef = useRef('');
+
+  useEffect(() => {
+    setWebglFallback(false);
+  }, [effectiveVisualMode]);
 
   const revokeLocalMediaUrl = useCallback(() => {
     if (!objectUrlRef.current) return;
@@ -165,10 +198,50 @@ export default memo(function RoomAmbientBackground({
     return subscribeHostVisibility(syncVideoVisibility);
   }, [localMedia?.type, localMedia?.url, occluded]);
 
+  const resolvedCustomMediaUrl = bgStyle.media === LOCAL_BACKGROUND_MEDIA_REF
+    ? (localMedia?.url || '')
+    : (bgStyle.media || '');
+  const isCustomVideo = Boolean(localMedia?.type.startsWith('video/'));
+
+  useEffect(() => {
+    if (!resolvedCustomMediaUrl) {
+      setCustomMediaReady(false);
+      return;
+    }
+    if (isCustomVideo) {
+      setCustomMediaReady(false);
+      return;
+    }
+    let cancelled = false;
+    const probe = new Image();
+    probe.decoding = 'async';
+    probe.onload = () => {
+      if (!cancelled) setCustomMediaReady(true);
+    };
+    probe.onerror = () => {
+      if (!cancelled) setCustomMediaReady(false);
+    };
+    probe.src = resolvedCustomMediaUrl;
+    if (probe.complete && probe.naturalWidth > 0) {
+      setCustomMediaReady(true);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedCustomMediaUrl, isCustomVideo]);
+
   const showGalaxyShader = shaderPreset !== undefined;
-  const hasCustomMedia = Boolean(bgStyle.media && (localMedia?.url || bgStyle.media !== LOCAL_BACKGROUND_MEDIA_REF));
+  const hasCustomMedia = Boolean(resolvedCustomMediaUrl && customMediaReady);
   // 着色器清屏透明，让本机图片/视频作为底层背景透出
   const transparentShaderBg = hasCustomMedia;
+  const coverFallbackNode = (
+    <div className="absolute inset-0">
+      <AmbientCoverLayers coverUrl={coverUrl} />
+    </div>
+  );
+  const handleStageErrorFallback = useCallback(() => {
+    setWebglFallback(true);
+  }, []);
 
   useEffect(() => {
     if (!showGalaxyShader || occluded) {
@@ -187,24 +260,36 @@ export default memo(function RoomAmbientBackground({
       style={occluded ? { contentVisibility: 'hidden' } : undefined}
       aria-hidden={occluded || effectiveVisualMode !== 'folia' || undefined}
     >
-      {effectiveVisualMode === 'folia' ? <Suspense fallback={null}><FoliaBackground song={song} isPlaying={isPlaying} paused={occluded} /></Suspense> : null}
-      {localMedia?.type.startsWith('video/') ? (
+      {effectiveVisualMode === 'folia' ? (
+        <VisualStageErrorBoundary
+          resetKey={`folia:${effectiveVisualMode}`}
+          fallback={coverFallbackNode}
+          onErrorFallback={handleStageErrorFallback}
+        >
+          <Suspense fallback={coverFallbackNode}>
+            <FoliaBackground song={song} isPlaying={isPlaying} paused={occluded} />
+          </Suspense>
+        </VisualStageErrorBoundary>
+      ) : null}
+      {isCustomVideo && resolvedCustomMediaUrl ? (
         <video
           ref={localVideoRef}
           className="absolute inset-0 h-full w-full object-cover"
-          src={localMedia.url}
-          style={{ opacity: bgStyle.opacity }}
+          src={resolvedCustomMediaUrl}
+          style={{ opacity: customMediaReady ? bgStyle.opacity : 0 }}
+          onLoadedData={() => setCustomMediaReady(true)}
+          onError={() => setCustomMediaReady(false)}
           autoPlay={!occluded}
           loop
           muted
           playsInline
           preload="metadata"
         />
-      ) : bgStyle.media ? (
+      ) : resolvedCustomMediaUrl && customMediaReady ? (
         <div
           className="absolute inset-0 bg-cover bg-center"
           style={{
-            backgroundImage: `url("${localMedia?.url || bgStyle.media}")`,
+            backgroundImage: `url("${resolvedCustomMediaUrl}")`,
             opacity: bgStyle.opacity,
           }}
         />
@@ -218,43 +303,58 @@ export default memo(function RoomAmbientBackground({
         }}
       />
       {effectiveVisualMode === 'off' && !hasCustomMedia ? <div className="absolute inset-0 bg-[#08090b]" /> : null}
-      {showCoverUnderlay && !hasCustomMedia ? (
-        <div className="absolute inset-0">
-          <AmbientCoverLayers coverUrl={coverUrl} />
-        </div>
-      ) : null}
+      {(showCoverUnderlay || webglFallback) && !hasCustomMedia ? coverFallbackNode : null}
       {showShaderBackground ? (
-        <Suspense fallback={null}>
-          {isTopography ? (
-            <TopographyBackground
-              coverUrl={coverUrl}
-              isPlaying={isPlaying}
-              song={song}
-              transparentBg={transparentShaderBg}
-              paused={occluded}
-            />
-          ) : (
-            <GalaxyBackground
-              coverUrl={coverUrl}
-              preset={shaderPreset!}
-              isPlaying={isPlaying}
-              song={song}
-              immersivePanelFocus={immersivePanelFocus}
-              transparentBg={transparentShaderBg}
-              paused={occluded}
-            />
-          )}
-        </Suspense>
+        <VisualStageErrorBoundary
+          resetKey={`shader:${effectiveVisualMode}:${shaderPreset ?? 'none'}`}
+          fallback={coverFallbackNode}
+          onErrorFallback={handleStageErrorFallback}
+        >
+          <Suspense fallback={coverFallbackNode}>
+            {isTopography ? (
+              <TopographyBackground
+                coverUrl={coverUrl}
+                isPlaying={isPlaying}
+                song={song}
+                transparentBg={transparentShaderBg}
+                paused={occluded}
+                onWebglFallback={setWebglFallback}
+              />
+            ) : (
+              <GalaxyBackground
+                coverUrl={coverUrl}
+                preset={shaderPreset!}
+                isPlaying={isPlaying}
+                song={song}
+                immersivePanelFocus={immersivePanelFocus}
+                transparentBg={transparentShaderBg}
+                paused={occluded}
+                onWebglFallback={setWebglFallback}
+              />
+            )}
+          </Suspense>
+        </VisualStageErrorBoundary>
       ) : null}
       {isSonicWorkshop ? (
-        <Suspense fallback={null}>
-          <div
-            className="absolute inset-0"
-            style={hasCustomMedia ? { opacity: Math.max(0.55, 1 - (1 - bgStyle.opacity) * 0.55) } : undefined}
-          >
-            <SonicWorkshopBackground isPlaying={isPlaying} song={song} paused={occluded} />
-          </div>
-        </Suspense>
+        <VisualStageErrorBoundary
+          resetKey={`sonic:${effectiveVisualMode}`}
+          fallback={coverFallbackNode}
+          onErrorFallback={handleStageErrorFallback}
+        >
+          <Suspense fallback={coverFallbackNode}>
+            <div
+              className="absolute inset-0"
+              style={hasCustomMedia ? { opacity: Math.max(0.55, 1 - (1 - bgStyle.opacity) * 0.55) } : undefined}
+            >
+              <SonicWorkshopBackground
+                isPlaying={isPlaying}
+                song={song}
+                paused={occluded}
+                onWebglFallback={setWebglFallback}
+              />
+            </div>
+          </Suspense>
+        </VisualStageErrorBoundary>
       ) : null}
     </div>
   );

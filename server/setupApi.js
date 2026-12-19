@@ -13,18 +13,28 @@ import {
 
 const scrypt = promisify(scryptCallback);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ENV_PATH = path.join(__dirname, '.env');
-const LOCK_PATH = path.join(__dirname, 'setup.lock');
-const INSTALLING_LOCK_PATH = path.join(__dirname, 'setup.installing.lock');
+let ENV_PATH = path.join(__dirname, '.env');
+let LOCK_PATH = path.join(__dirname, 'setup.lock');
+let INSTALLING_LOCK_PATH = path.join(__dirname, 'setup.installing.lock');
 const INSTALLING_LOCK_STALE_MS = 30 * 60_000;
-const RUNTIME_CONFIG_PATH = path.join(__dirname, 'runtimeConfig.json');
+let RUNTIME_CONFIG_PATH = path.join(__dirname, 'runtimeConfig.json');
 const ADMIN_CREDENTIALS_KEY = 'openmusic:admin:credentials';
-const SETUP_TOKEN_PATH = path.join(__dirname, 'setup.token');
+let SETUP_TOKEN_PATH = path.join(__dirname, 'setup.token');
 const SETUP_TOKEN_COOKIE = 'openmusic_setup_token';
 let memorySetupToken = '';
 let setupTokenNoticeLogged = false;
 const attempts = new Map();
 const MAX_SETUP_ATTEMPT_ENTRIES = 2000;
+
+export function _setSetupPathsForTests(overrides = {}) {
+  ENV_PATH = overrides.envPath || path.join(__dirname, '.env');
+  LOCK_PATH = overrides.lockPath || path.join(__dirname, 'setup.lock');
+  INSTALLING_LOCK_PATH = overrides.installingLockPath || path.join(__dirname, 'setup.installing.lock');
+  RUNTIME_CONFIG_PATH = overrides.runtimeConfigPath || path.join(__dirname, 'runtimeConfig.json');
+  SETUP_TOKEN_PATH = overrides.setupTokenPath || path.join(__dirname, 'setup.token');
+  memorySetupToken = '';
+  attempts.clear();
+}
 
 function acquireSetupLease() {
   const openLease = () => {
@@ -200,9 +210,23 @@ export function extractSetupToken(req) {
   return '';
 }
 
+function isLoopbackAddress(raw) {
+  const ip = normalizeClientIp(raw || '');
+  return ip === '::1' || ip === '127.0.0.1' || ip.startsWith('127.');
+}
+
 export function isLoopbackRequest(req) {
-  const remote = normalizeClientIp(req.socket?.remoteAddress || req.ip || '');
-  return remote === '::1' || remote === '127.0.0.1' || remote.startsWith('127.');
+  const socketRemote = req?.socket?.remoteAddress || req?.ip || '';
+  if (!isLoopbackAddress(socketRemote)) return false;
+  const headers = req?.headers || {};
+  const hasProxyHeader = Boolean(headers['x-forwarded-for'] || headers['x-real-ip'] || headers.forwarded);
+  if (!hasProxyHeader) return true;
+  // 若携带本机反向代理转发头，真实客户端 IP（或首个 X-Forwarded-For）也必须为回环地址
+  const firstForwarded = String(headers['x-forwarded-for'] || headers['x-real-ip'] || '')
+    .split(',')[0]
+    .trim();
+  if (firstForwarded && !isLoopbackAddress(firstForwarded)) return false;
+  return req?.ip ? isLoopbackAddress(req.ip) : false;
 }
 
 /**

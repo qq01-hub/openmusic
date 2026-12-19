@@ -155,19 +155,31 @@ export function createFavoritePlatformSyncCoordinator({
     }
   }
 
+  let lastRateSweepAt = 0;
+
   function consumeRateLimit(userId, platform) {
     const ts = now();
     const key = `${userId}:${platform}`;
     const entries = (rateBuckets.get(key) || []).filter((t) => ts - t < rateWindowMs);
     if (entries.length >= rateMax) {
+      rateBuckets.delete(key);
       rateBuckets.set(key, entries);
       return false;
     }
     entries.push(ts);
+    rateBuckets.delete(key);
     rateBuckets.set(key, entries);
     if (rateBuckets.size > 4096) {
-      for (const [bucketKey, timestamps] of rateBuckets.entries()) {
-        if (!timestamps.some((t) => ts - t < rateWindowMs)) rateBuckets.delete(bucketKey);
+      if (ts - lastRateSweepAt >= 10_000) {
+        lastRateSweepAt = ts;
+        for (const [bucketKey, timestamps] of rateBuckets.entries()) {
+          if (!timestamps.some((t) => ts - t < rateWindowMs)) rateBuckets.delete(bucketKey);
+        }
+      }
+      while (rateBuckets.size > 4096) {
+        const oldest = rateBuckets.keys().next().value;
+        if (oldest === undefined) break;
+        rateBuckets.delete(oldest);
       }
     }
     return true;

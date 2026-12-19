@@ -75,10 +75,14 @@ const ACTION_EVENTS = new Set([
   'revoke_favorite_share',
   'toggle_play',
   'seek',
+  'adjust_room_lyrics',
+  'set_room_hide_ip_location',
 ]);
 
 const EXTRA_POLICIES = new Map([
   ['add_songs', { windowMs: 60_000, max: 6 }],
+  ['set_room_playlist_roaming', { windowMs: 60_000, max: 10 }],
+  ['import_favorite_share', { windowMs: 60_000, max: 15 }],
   ['restore_unfinished_songs', { windowMs: 60_000, max: 10 }],
   ['clear_unfinished_songs', { windowMs: 60_000, max: 10 }],
   ['destroy_room', { windowMs: 60_000, max: 3 }],

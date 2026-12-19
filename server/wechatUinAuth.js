@@ -98,6 +98,9 @@ export function createWechatUinStore({ redis, enabled } = {}) {
       if (!profile.roomId) await client.del(`${BIND_PREFIX}${profile.wechatUin}`);
     }
     await client.del(profileKey(id, rid));
+    if (!profile?.roomId) {
+      await client.del(profileKey(id, null));
+    }
     return true;
   }
 

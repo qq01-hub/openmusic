@@ -46,8 +46,22 @@ export function createOAuthFailureReporter({ audit, metric, log = console.error,
   };
 }
 
-// 授权码、客户端密钥和 Bearer 凭据不得跟随重定向，响应体也必须受总超时与大小限制
+import { isBlockedMediaHostname } from './mediaProxy.js';
+
+// 授权码、客户端密钥和 Bearer 凭据不得跟随重定向，且必须拦截内网/回环/元数据地址，响应体受总超时与大小限制
 export async function fetchOAuthJson(url, options = {}, timeoutMs = 10000) {
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(String(url || '').trim());
+  } catch {
+    throw oauthUpstreamError(400, 'OAUTH_URL_INVALID');
+  }
+  if ((parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') || parsedUrl.username || parsedUrl.password) {
+    throw oauthUpstreamError(400, 'OAUTH_URL_INVALID');
+  }
+  if (process.env.NODE_ENV === 'production' && isBlockedMediaHostname(parsedUrl.hostname)) {
+    throw oauthUpstreamError(400, 'OAUTH_URL_BLOCKED');
+  }
   const controller = new AbortController();
   let reader;
   let timer;
@@ -224,6 +238,9 @@ export function createOAuthProvider(opts) {
       if (!profile.roomId) await client.del(bindKey(profile[idField], null));
     }
     await client.del(profileKey(userId, rid));
+    if (!profile?.roomId) {
+      await client.del(profileKey(userId, null));
+    }
     return true;
   }
 

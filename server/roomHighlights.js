@@ -92,6 +92,20 @@ async function writeRoomHighlightEntries(normalizedRoomId, entries) {
   }
 }
 
+const highlightLocks = new Map();
+
+function withRoomHighlightLock(rid, fn) {
+  const prev = highlightLocks.get(rid) || Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  const tracked = next.finally(() => {
+    if (highlightLocks.get(rid) === tracked) {
+      highlightLocks.delete(rid);
+    }
+  });
+  highlightLocks.set(rid, tracked);
+  return next;
+}
+
 /**
  * 纯规则记录房间高光信号（0 Token，被动沉淀）。
  * signalType: 'complete' | 'like' | 'favorite' | 'dislike_skip'
@@ -103,60 +117,62 @@ export async function recordRoomHighlightSignal(roomId, song, signalType, actorI
   const key = favoriteSongKey(normalized);
   if (!key) return null;
 
-  const existing = await readRoomHighlightEntries(rid);
-  const list = existing.map((item) => ({ ...item }));
-  let target = list.find((item) => favoriteSongKey(item) === key);
-  const now = Date.now();
-  const uid = String(actorId || '').trim();
+  return withRoomHighlightLock(rid, async () => {
+    const existing = await readRoomHighlightEntries(rid);
+    const list = existing.map((item) => ({ ...item }));
+    let target = list.find((item) => favoriteSongKey(item) === key);
+    const now = Date.now();
+    const uid = String(actorId || '').trim();
 
-  if (!target) {
-    if (signalType === 'dislike_skip') return null;
-    target = {
-      ...normalized,
-      playCount: 0,
-      likeCount: 0,
-      favoriteCount: 0,
-      skipCount: 0,
-      likedUserIds: [],
-      favoritedUserIds: [],
-      score: 0,
-      lastSignalAt: now,
-    };
-    list.push(target);
-  } else {
-    Object.assign(target, normalized);
-    target.lastSignalAt = now;
-  }
-
-  if (signalType === 'complete') {
-    target.playCount = (Number(target.playCount) || 0) + 1;
-  } else if (signalType === 'like') {
-    const likedUsers = Array.isArray(target.likedUserIds) ? [...target.likedUserIds] : [];
-    if (uid && !likedUsers.includes(uid)) {
-      likedUsers.push(uid);
-      if (likedUsers.length > MAX_TRACKED_USERS_PER_SONG) likedUsers.shift();
-      target.likedUserIds = likedUsers;
-      target.likeCount = Math.max((Number(target.likeCount) || 0) + 1, likedUsers.length);
-    } else if (!uid) {
-      target.likeCount = (Number(target.likeCount) || 0) + 1;
+    if (!target) {
+      if (signalType === 'dislike_skip') return null;
+      target = {
+        ...normalized,
+        playCount: 0,
+        likeCount: 0,
+        favoriteCount: 0,
+        skipCount: 0,
+        likedUserIds: [],
+        favoritedUserIds: [],
+        score: 0,
+        lastSignalAt: now,
+      };
+      list.push(target);
+    } else {
+      Object.assign(target, normalized);
+      target.lastSignalAt = now;
     }
-  } else if (signalType === 'favorite') {
-    const favUsers = Array.isArray(target.favoritedUserIds) ? [...target.favoritedUserIds] : [];
-    if (uid && !favUsers.includes(uid)) {
-      favUsers.push(uid);
-      if (favUsers.length > MAX_TRACKED_USERS_PER_SONG) favUsers.shift();
-      target.favoritedUserIds = favUsers;
-      target.favoriteCount = Math.max((Number(target.favoriteCount) || 0) + 1, favUsers.length);
-    } else if (!uid) {
-      target.favoriteCount = (Number(target.favoriteCount) || 0) + 1;
-    }
-  } else if (signalType === 'dislike_skip') {
-    target.skipCount = (Number(target.skipCount) || 0) + 1;
-  }
 
-  const next = sortAndTrimEntries(list);
-  await writeRoomHighlightEntries(rid, next);
-  return next.find((item) => favoriteSongKey(item) === key) || null;
+    if (signalType === 'complete') {
+      target.playCount = (Number(target.playCount) || 0) + 1;
+    } else if (signalType === 'like') {
+      const likedUsers = Array.isArray(target.likedUserIds) ? [...target.likedUserIds] : [];
+      if (uid && !likedUsers.includes(uid)) {
+        likedUsers.push(uid);
+        if (likedUsers.length > MAX_TRACKED_USERS_PER_SONG) likedUsers.shift();
+        target.likedUserIds = likedUsers;
+        target.likeCount = Math.max((Number(target.likeCount) || 0) + 1, likedUsers.length);
+      } else if (!uid) {
+        target.likeCount = (Number(target.likeCount) || 0) + 1;
+      }
+    } else if (signalType === 'favorite') {
+      const favUsers = Array.isArray(target.favoritedUserIds) ? [...target.favoritedUserIds] : [];
+      if (uid && !favUsers.includes(uid)) {
+        favUsers.push(uid);
+        if (favUsers.length > MAX_TRACKED_USERS_PER_SONG) favUsers.shift();
+        target.favoritedUserIds = favUsers;
+        target.favoriteCount = Math.max((Number(target.favoriteCount) || 0) + 1, favUsers.length);
+      } else if (!uid) {
+        target.favoriteCount = (Number(target.favoriteCount) || 0) + 1;
+      }
+    } else if (signalType === 'dislike_skip') {
+      target.skipCount = (Number(target.skipCount) || 0) + 1;
+    }
+
+    const next = sortAndTrimEntries(list);
+    await writeRoomHighlightEntries(rid, next);
+    return next.find((item) => favoriteSongKey(item) === key) || null;
+  });
 }
 
 export function serializePublicRoomHighlight(entry) {

@@ -38,20 +38,31 @@ function applyNoCacheHeaders(res) {
   res.set('Surrogate-Control', 'no-store');
 }
 
+const ALLOWED_WX_HOSTS = new Set([
+  'weixin.qq.com',
+  'filehelper.weixin.qq.com',
+  'szfilehelper.weixin.qq.com',
+  'login.weixin.qq.com',
+  'webpush.weixin.qq.com',
+  'wx.qq.com',
+  'login.wx.qq.com',
+  'webpush.wx.qq.com',
+  'wx2.qq.com',
+  'login.wx2.qq.com',
+  'webpush.wx2.qq.com',
+  'wx8.qq.com',
+  'login.wx8.qq.com',
+  'webpush.wx8.qq.com',
+  'mmbiz.qpic.cn',
+  'wx.qlogo.cn',
+]);
+
 function isAllowedTarget(url) {
   if (url.protocol !== 'https:') return false;
   const host = String(url.hostname || '').toLowerCase();
-  // 禁止公网 IP 开放代理；仅允许微信文件助手及微信 Web 必要域名
+  // 禁止公网 IP 与宽泛通配子域开放代理；仅允许微信文件助手及微信扫码登录精确主机白名单
   if (!host || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return false;
-  return host === 'weixin.qq.com'
-    || host.endsWith('.weixin.qq.com')
-    || host === 'wx.qq.com'
-    || host.endsWith('.wx.qq.com')
-    || host === 'wx2.qq.com'
-    || host.endsWith('.wx2.qq.com')
-    || host === 'wx8.qq.com'
-    || host.endsWith('.wx8.qq.com')
-    || host === 'mmbiz.qpic.cn';
+  return ALLOWED_WX_HOSTS.has(host);
 }
 
 function parseProxyTarget(req) {
@@ -103,9 +114,13 @@ function proxyWrap(url) {
 function rewriteRedirect(location, fallbackOrigin) {
   if (!location) return location;
   if (location.includes(`${WX_PROXY_MOUNT}/https://`) || location.includes(`${WX_PROXY_MOUNT}/http://`)) {
-    return location.startsWith('http://') || location.startsWith('https://')
-      ? new URL(location).pathname + new URL(location).search
-      : location;
+    try {
+      return location.startsWith('http://') || location.startsWith('https://')
+        ? new URL(location).pathname + new URL(location).search
+        : location;
+    } catch {
+      return null;
+    }
   }
   if (location.startsWith(WX_PROXY_MOUNT)) return location;
   try {
@@ -651,6 +666,9 @@ async function forwardWxUpstream(fetchWithTimeout, req, res, targetUrl, errorLab
   appendUpstreamSetCookies(res, upstream, cookieOptions);
 
   res.set('X-OpenMusic-WxProxy', '1');
+  if (String(contentType || '').toLowerCase().includes('text/html')) {
+    res.set('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
+  }
   if (isNoCacheWxEndpoint(upstreamTarget)) applyNoCacheHeaders(res);
 
   const needsRewrite = shouldRewriteBody(contentType) && !shouldSkipBodyRewrite(upstreamTarget);
@@ -762,9 +780,15 @@ export function mountWechatFileHelperProxy(app, fetchWithTimeout, options = {}) 
   const handler = createWxIframeProxy(fetchWithTimeout, cookieOptions);
   const cgiHandler = createWxRootCgiProxy(fetchWithTimeout, cookieOptions);
 
-  const wrap = (next) => (req, res) => {
+  const wrap = (next) => (req, res, nextErr) => {
     if (requireAuth && !requireAuth(req, res)) return;
-    void next(req, res);
+    Promise.resolve(next(req, res)).catch((err) => {
+      if (!res.headersSent) {
+        res.status(502).type('text/plain; charset=utf-8').send('微信代理请求异常');
+        return;
+      }
+      if (typeof nextErr === 'function') nextErr(err);
+    });
   };
 
   app.use(WX_PROXY_MOUNT, wrap(handler));

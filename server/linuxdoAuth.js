@@ -14,6 +14,9 @@ export { isLinuxdoConfigured, sanitizeReturnPath };
 export function buildLinuxdoAuthorizeUrl(state) {
   const config = getRuntimeConfig();
   const url = new URL(config.linuxdoAuthorizeUrl);
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw oauthUpstreamError(400, 'OAUTH_CONFIG_INVALID');
+  }
   url.searchParams.set('client_id', config.linuxdoClientId);
   url.searchParams.set('redirect_uri', config.linuxdoRedirectUri);
   url.searchParams.set('response_type', 'code');

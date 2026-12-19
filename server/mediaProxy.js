@@ -29,6 +29,7 @@ const httpsMediaAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15_00
  * - 内存滑动窗口：仅流式下载进行中保留最近 2MB 热数据供实时跟读，下载完成后立即释放为 0 内存占用
  */
 const MAX_SHARED_AUDIO_FILE_BYTES = 48 * 1024 * 1024;
+const MAX_STREAMING_MEDIA_BYTES = 128 * 1024 * 1024;
 const MAX_SHARED_AUDIO_TOTAL_BYTES = 320 * 1024 * 1024;
 const MAX_SHARED_AUDIO_TRACKS = 32;
 const SHARED_AUDIO_MEM_TAIL_BYTES = 2 * 1024 * 1024;
@@ -426,8 +427,10 @@ export function preferHttpsMediaUrl(rawUrl) {
 
 function normalizeAudioContentType(contentType) {
   if (!contentType) return contentType;
-  // 网易封面 CDN 返回 image/jpg，统一为浏览器标准 JPEG 类型
-  if (contentType.split(';')[0].trim().toLowerCase() === 'image/jpg') return 'image/jpeg';
+  const baseType = contentType.split(';')[0].trim().toLowerCase();
+  // 部分封面 CDN 返回 image/jpg、image/pjpeg、image/x-png，统一为浏览器标准类型
+  if (baseType === 'image/jpg' || baseType === 'image/pjpeg') return 'image/jpeg';
+  if (baseType === 'image/x-png') return 'image/png';
   // 部分浏览器对 audio/x-flac 支持更差
   if (/^audio\/x-flac\b/i.test(contentType)) return 'audio/flac';
   return contentType;
@@ -549,6 +552,9 @@ function sendPinnedMediaRequest({ parsed, addresses }, headers, signal, timeoutM
         let stream = response;
         if (!(status >= 300 && status < 400)) {
           const encodings = (responseHeaders.get('content-encoding') || '').split(',').map((value) => value.trim().toLowerCase()).filter((value) => value && value !== 'identity');
+          if (encodings.length > 2) {
+            throw new Error('Too many content-encoding layers');
+          }
           const decoders = (noBody ? [] : encodings.reverse()).map((encoding) => {
             if (encoding === 'gzip' || encoding === 'x-gzip') return createGunzip();
             if (encoding === 'deflate') return createInflate();
@@ -1300,9 +1306,12 @@ export async function serveUpstreamMedia(rawUrl, res, fetchWithTimeout, options 
 async function serveConnectedMedia(rawUrl, res, fetchWithTimeout, options) {
   const fetchUrl = preferHttpsMediaUrl(rawUrl);
   const method = options.method === 'HEAD' ? 'HEAD' : 'GET';
+  const isImageHint = isLikelyImageMediaUrl(fetchUrl, options);
   const headers = {
     'User-Agent': DEFAULT_MEDIA_UA,
-    Accept: '*/*',
+    Accept: isImageHint
+      ? 'image/avif,image/webp,image/apng,image/jpeg,image/png,image/*,*/*;q=0.8'
+      : '*/*',
     // 避免上游错误地压缩音频流
     'Accept-Encoding': 'identity',
     Referer: options.referer || refererForMediaUrl(fetchUrl),
@@ -1506,12 +1515,12 @@ async function serveConnectedMedia(rawUrl, res, fetchWithTimeout, options) {
   const mediaType = rawType.split(';')[0].trim().toLowerCase();
   if (options.imageOnly && !mediaType.startsWith('image/')) {
     await cancelMediaBody(response);
-    if (!res.headersSent) res.status(415).json({ error: '上游未返回支持的图片类型' });
+    if (!res.headersSent) res.status(415).json({ error: '上游未返回支持的图片类型', code: 'MEDIA_UNSUPPORTED_TYPE' });
     return false;
   }
-  if (!/^(?:audio|video)\//u.test(mediaType) && !/^image\/(?:jpeg|png|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)$/u.test(mediaType) && !['application/octet-stream', 'application/ogg', 'application/vnd.apple.mpegurl', 'application/x-mpegurl'].includes(mediaType)) {
+  if (!/^(?:audio|video)\//u.test(mediaType) && !/^image\/(?:jpeg|png|gif|webp|avif|bmp|heic|heif|x-icon|vnd\.microsoft\.icon)$/u.test(mediaType) && !['application/octet-stream', 'application/ogg', 'application/vnd.apple.mpegurl', 'application/x-mpegurl'].includes(mediaType)) {
     await cancelMediaBody(response);
-    if (!res.headersSent) res.status(415).json({ error: '上游未返回支持的媒体类型' });
+    if (!res.headersSent) res.status(415).json({ error: '上游未返回支持的媒体类型', code: 'MEDIA_UNSUPPORTED_TYPE' });
     return false;
   }
   const contentType = rawType;
@@ -1556,7 +1565,7 @@ async function serveConnectedMedia(rawUrl, res, fetchWithTimeout, options) {
       const declaredLen = Number(response.headers.get('content-length') || 0);
       if (Number.isFinite(declaredLen) && declaredLen > maxBufferedBytes) {
         await cancelMediaBody(response);
-        if (clientStillConnected() && !res.headersSent) res.status(413).json({ error: '媒体过大' });
+        if (clientStillConnected() && !res.headersSent) res.status(413).json({ error: '媒体过大', code: 'MEDIA_TOO_LARGE' });
         return false;
       }
       const buffer = await readBoundedMediaResponse(response, maxBufferedBytes);
@@ -1611,6 +1620,13 @@ async function serveConnectedMedia(rawUrl, res, fetchWithTimeout, options) {
 
   const stream = response.body instanceof Readable ? response.body : Readable.fromWeb(response.body);
   let clientGone = false;
+  let streamedBytes = 0;
+  stream.on('data', (chunk) => {
+    streamedBytes += chunk.length;
+    if (streamedBytes > MAX_STREAMING_MEDIA_BYTES) {
+      stream.destroy(new Error('媒体流超出最大字节限制'));
+    }
+  });
   const onClose = () => {
     clientGone = true;
     stream.destroy();

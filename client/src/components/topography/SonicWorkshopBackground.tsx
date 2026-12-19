@@ -24,6 +24,7 @@ interface Props {
   song: Pick<QueueItem, 'id' | 'source' | 'name' | 'artist' | 'pic' | 'duration'> | null | undefined;
   isPlaying: boolean;
   paused?: boolean;
+  onWebglFallback?: (active: boolean) => void;
 }
 
 const THEME_COLORS = {
@@ -154,13 +155,25 @@ function fillAudioSamples(
   return target;
 }
 
-export default function SonicWorkshopBackground({ song, isPlaying, paused: occluded = false }: Props) {
+export default function SonicWorkshopBackground({ song, isPlaying, paused: occluded = false, onWebglFallback }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const audioSamplesRef = useRef<Float32Array>(new Float32Array(512));
   const [ready, setReady] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
+  const cleanupContextListenersRef = useRef<(() => void) | null>(null);
   const [revision, setRevision] = useState(0);
   const renderPolicy = useVisualRenderPolicy(isPlaying, occluded);
   const paused = !renderPolicy.mounted || renderPolicy.frameloop === 'never';
+
+  useEffect(() => {
+    onWebglFallback?.(contextLost);
+  }, [contextLost, onWebglFallback]);
+
+  useEffect(() => () => {
+    cleanupContextListenersRef.current?.();
+    cleanupContextListenersRef.current = null;
+    onWebglFallback?.(false);
+  }, [onWebglFallback]);
 
   useEffect(() => subscribeRoomVisualFx(() => setRevision((value) => value + 1)), []);
   useEffect(() => subscribeStageLyricPalette(() => setRevision((value) => value + 1)), []);
@@ -267,7 +280,26 @@ export default function SonicWorkshopBackground({ song, isPlaying, paused: occlu
           style={{ width: '100%', height: '100%', display: 'block', pointerEvents: 'auto' }}
           camera={{ fov: 45, near: 0.1, far: 200, position: [0, 1.1, TOPOGRAPHY_ORBIT_BASELINE.radius] }}
           gl={{ alpha: true, antialias: false, powerPreference: 'high-performance' }}
-          onCreated={({ gl }) => gl.setClearColor(0x000000, 0)}
+          onCreated={({ gl, invalidate }) => {
+            gl.setClearColor(0x000000, 0);
+            invalidate();
+            cleanupContextListenersRef.current?.();
+            const canvas = gl.domElement;
+            const onLost = (event: Event) => {
+              event.preventDefault();
+              setContextLost(true);
+            };
+            const onRestored = () => {
+              setContextLost(false);
+              invalidate();
+            };
+            canvas.addEventListener('webglcontextlost', onLost);
+            canvas.addEventListener('webglcontextrestored', onRestored);
+            cleanupContextListenersRef.current = () => {
+              canvas.removeEventListener('webglcontextlost', onLost);
+              canvas.removeEventListener('webglcontextrestored', onRestored);
+            };
+          }}
         >
           <VisualFrameScheduler fps={renderPolicy.targetFps} />
           <GalaxyOrbitControls preset={6} />

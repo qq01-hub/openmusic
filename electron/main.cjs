@@ -1,7 +1,13 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, Menu, screen, shell, Tray } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeTheme, screen, shell, Tray } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { TRAY_LYRICS_BOUNDS, lockLyricsBounds, shouldHideToTray } = require('./windowBehavior.cjs');
+const {
+  computeTaskbarSlotPosition,
+  constrainBoundsToDisplay,
+  lockLyricsBounds,
+  resolveLyricsWindowSize,
+  shouldHideToTray,
+} = require('./windowBehavior.cjs');
 const { DEFAULT_LYRICS_STYLE, normalizeLyricsStyle } = require('./lyrics-style.cjs');
 const { readLyricsPreferences, writeLyricsPreferences } = require('./lyrics-preferences.cjs');
 const {
@@ -33,11 +39,14 @@ const expectedAppOrigin = (() => {
 })();
 const appIcon = path.join(__dirname, 'openmusic.ico');
 Menu.setApplicationMenu(null);
+
 let mainWindow;
 let tray;
 let isQuitting = false;
 let pendingOAuthCallback = null;
 let mainWindowReadyForOAuth = false;
+let mainWindowReloadTimer = null;
+let mainWindowRetryCount = 0;
 let lyricsWindow;
 let lyricsSettingsWindow;
 let lyricsStyle = { ...DEFAULT_LYRICS_STYLE };
@@ -45,8 +54,18 @@ let lyricsLocked = false;
 let lyricsPosition = null;
 let lyricsPreferencesPath = '';
 let lyricsDragOffset = null;
+let isAdjustingLyricsBounds = false;
 let saveLyricsPrefsTimer = null;
-let lastLyrics = { title: 'OpenMusic', artist: '', source: '', pic: '', activeText: '暂无歌词', translation: '', nextText: '' };
+let lastLyrics = {
+  title: 'OpenMusic',
+  artist: '',
+  source: '',
+  pic: '',
+  activeText: '暂无歌词',
+  translation: '',
+  nextText: '',
+  progress: null,
+};
 const GLOBAL_FAVORITE_SHORTCUT = 'Alt+Shift+L';
 const PULSE_KINDS = new Set(['like', 'favorite', 'coincidence', 'info']);
 
@@ -74,6 +93,7 @@ function isSafeExternalUrl(rawUrl) {
 function isTrustedIpcSender(event, allowedWindows) {
   const sender = event?.sender;
   if (!sender || sender.isDestroyed()) return false;
+  if (event.senderFrame && sender.mainFrame && event.senderFrame !== sender.mainFrame) return false;
   const matched = allowedWindows.find((win) => win && !win.isDestroyed() && win.webContents === sender);
   if (!matched) return false;
   const frameUrl = String(event?.senderFrame?.url || sender.getURL?.() || '').trim();
@@ -102,15 +122,72 @@ function isMainWindowOnExpectedOrigin() {
   }
 }
 
+function attachNavigationGuards(win, allowedMode) {
+  if (!win || win.isDestroyed()) return;
+  const isAllowedTarget = (targetUrl) => {
+    const raw = String(targetUrl || '').trim();
+    if (!raw) return false;
+    if (allowedMode === 'local-file') {
+      return raw.startsWith('file://');
+    }
+    if (raw.startsWith('data:text/html')) return true;
+    if (!expectedAppOrigin) return false;
+    try {
+      return new URL(raw).origin === expectedAppOrigin;
+    } catch {
+      return false;
+    }
+  };
+  const guard = (event, targetUrl) => {
+    if (isAllowedTarget(targetUrl)) return;
+    event.preventDefault();
+    if (allowedMode === 'app-origin' && isSafeExternalUrl(targetUrl)) {
+      void shell.openExternal(String(targetUrl).trim());
+    }
+  };
+  win.webContents.on('will-navigate', guard);
+  win.webContents.on('will-redirect', guard);
+}
+
+function buildOfflineRecoveryDataUrl(reasonText) {
+  const safeReason = String(reasonText || '服务连接中断').replace(/[<>&"']/g, '');
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>OpenMusic 正在重连</title><style>
+    body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#09090b;color:#f4f4f5;font-family:"Microsoft YaHei UI",system-ui,sans-serif;user-select:none}
+    h1{margin:0;font-size:16px;font-weight:600}
+    p{margin:0;font-size:12.5px;color:#a1a1aa}
+  </style></head><body><h1>正在重新连接音乐空间…</h1><p>${safeReason}，即将自动重试</p></body></html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+function scheduleMainWindowReconnect(reasonText) {
+  if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindowReloadTimer) clearTimeout(mainWindowReloadTimer);
+  const delay = Math.min(15000, 1500 * (2 ** Math.min(mainWindowRetryCount++, 3)));
+  try {
+    void mainWindow.loadURL(buildOfflineRecoveryDataUrl(reasonText));
+    if (!mainWindow.isVisible()) mainWindow.show();
+  } catch {
+    // ignore fallback render error
+  }
+  mainWindowReloadTimer = setTimeout(() => {
+    mainWindowReloadTimer = null;
+    if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) {
+      void mainWindow.loadURL(appUrl);
+    }
+  }, delay);
+}
+
 function handleIncomingProtocolUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
   const parsed = parseOAuthCallbackUrl(rawUrl);
   if (!parsed && !isOAuthOpenUrl(rawUrl)) return false;
   showMainWindow();
   if (!parsed) return true;
-  pendingOAuthCallback = parsed;
   if (mainWindowReadyForOAuth && isMainWindowOnExpectedOrigin()) {
+    pendingOAuthCallback = null;
     sendToWindow(mainWindow, 'oauth-callback', parsed);
+  } else {
+    pendingOAuthCallback = parsed;
   }
   return true;
 }
@@ -139,13 +216,22 @@ function showMainWindow() {
 
 function createMainWindow() {
   mainWindow = new BrowserWindow({
-    width: 1600, height: 920, minWidth: 1080, minHeight: 700,
-    backgroundColor: '#09090b', icon: appIcon, show: false,
+    width: 1600,
+    height: 920,
+    minWidth: 1080,
+    minHeight: 700,
+    backgroundColor: '#09090b',
+    icon: appIcon,
+    show: false,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true,
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
       backgroundThrottling: false,
     },
   });
+  attachNavigationGuards(mainWindow, 'app-origin');
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isSafeExternalUrl(url)) void shell.openExternal(url);
     return { action: 'deny' };
@@ -156,20 +242,53 @@ function createMainWindow() {
   const notifyVisibility = (visible) => {
     sendToWindow(mainWindow, 'window-visibility-change', Boolean(visible));
   };
+  const syncActualVisibility = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    notifyVisibility(mainWindow.isVisible() && !mainWindow.isMinimized());
+  };
   mainWindow.on('hide', () => notifyVisibility(false));
   mainWindow.on('minimize', () => notifyVisibility(false));
   mainWindow.on('show', () => notifyVisibility(true));
   mainWindow.on('restore', () => notifyVisibility(true));
-  mainWindow.on('close', (event) => { if (shouldHideToTray(isQuitting)) { event.preventDefault(); mainWindow.hide(); } });
+  mainWindow.on('focus', syncActualVisibility);
+  mainWindow.on('close', (event) => {
+    if (shouldHideToTray(isQuitting)) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
   mainWindow.on('closed', () => {
+    if (mainWindowReloadTimer) {
+      clearTimeout(mainWindowReloadTimer);
+      mainWindowReloadTimer = null;
+    }
     mainWindowReadyForOAuth = false;
     mainWindow = undefined;
   });
   mainWindow.webContents.on('did-finish-load', () => {
-    mainWindowReadyForOAuth = isMainWindowOnExpectedOrigin();
-    if (mainWindowReadyForOAuth && pendingOAuthCallback) {
-      sendToWindow(mainWindow, 'oauth-callback', pendingOAuthCallback);
+    const onExpected = isMainWindowOnExpectedOrigin();
+    mainWindowReadyForOAuth = onExpected;
+    if (onExpected) {
+      mainWindowRetryCount = 0;
+      syncActualVisibility();
+      if (lyricsWindow && !lyricsWindow.isDestroyed()) {
+        sendToWindow(mainWindow, 'lyrics-opened');
+      }
+      if (pendingOAuthCallback) {
+        const callbackPayload = pendingOAuthCallback;
+        pendingOAuthCallback = null;
+        sendToWindow(mainWindow, 'oauth-callback', callbackPayload);
+      }
     }
+  });
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    if (String(validatedURL || '').startsWith('data:')) return;
+    scheduleMainWindowReconnect(errorDescription || `加载失败 (${errorCode})`);
+  });
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    if (isQuitting || details?.reason === 'clean-exit') return;
+    scheduleMainWindowReconnect('渲染引擎已自动重启');
   });
   void mainWindow.loadURL(appUrl);
 }
@@ -192,130 +311,302 @@ function scheduleSaveLyricsPreferences() {
   }, 300);
 }
 
-function setLyricsLocked(locked) {
-  lyricsLocked = Boolean(locked);
-  if (lyricsWindow && !lyricsWindow.isDestroyed()) lyricsWindow.setMovable(!lyricsLocked);
-  sendToWindow(lyricsWindow, 'lyrics-lock-update', lyricsLocked);
-  saveLyricsPreferences();
-}
-
-function lyricsWorkArea() {
-  const point = lyricsWindow && !lyricsWindow.isDestroyed() ? lyricsWindow.getBounds() : screen.getCursorScreenPoint();
-  return screen.getDisplayMatching(typeof point.width === 'number' && typeof point.height === 'number' ? point : { x: point.x, y: point.y, width: 1, height: 1 }).workArea;
-}
-
-function positionLyricsWindow() {
-  if (!lyricsWindow || lyricsWindow.isDestroyed()) return;
-  const workArea = lyricsWorkArea();
-  const [width, height] = lyricsWindow.getSize();
-  if (lyricsPosition) {
-    lyricsWindow.setPosition(lyricsPosition.x, lyricsPosition.y);
-    constrainLyricsWindow();
-    return;
+function currentLyricsDisplay() {
+  if (lyricsWindow && !lyricsWindow.isDestroyed()) {
+    return screen.getDisplayMatching(lyricsWindow.getBounds());
   }
-  lyricsWindow.setPosition(
-    Math.round(workArea.x + (workArea.width - width) / 2),
-    Math.max(workArea.y, workArea.y + workArea.height - height - 6),
-  );
+  const cursor = screen.getCursorScreenPoint();
+  return screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay();
+}
+
+function applyLyricsWindowInteractivity() {
+  if (!lyricsWindow || lyricsWindow.isDestroyed()) return;
+  const isTaskbar = lyricsStyle.mode !== 'floating';
+  lyricsWindow.setAlwaysOnTop(true, isTaskbar ? 'screen-saver' : 'floating');
+  lyricsWindow.setMovable(!lyricsLocked);
+  if (lyricsLocked) {
+    lyricsWindow.setIgnoreMouseEvents(true, { forward: true });
+  } else {
+    lyricsWindow.setIgnoreMouseEvents(false);
+  }
+}
+
+function applyLyricsWindowGeometry(reposition = false) {
+  if (!lyricsWindow || lyricsWindow.isDestroyed() || isAdjustingLyricsBounds) return;
+  isAdjustingLyricsBounds = true;
+  try {
+    const display = currentLyricsDisplay();
+    const size = resolveLyricsWindowSize(lyricsStyle, display);
+    lyricsWindow.setMinimumSize(size.width, size.height);
+    lyricsWindow.setMaximumSize(size.width, size.height);
+
+    let nextPos;
+    if (lyricsStyle.mode !== 'floating') {
+      nextPos = computeTaskbarSlotPosition(lyricsStyle, size, display, lyricsPosition);
+    } else if (!reposition && lyricsPosition) {
+      nextPos = constrainBoundsToDisplay({ ...lyricsPosition, ...size }, display, 'floating');
+    } else {
+      const workArea = display.workArea;
+      nextPos = {
+        x: Math.round(workArea.x + (workArea.width - size.width) / 2),
+        y: Math.max(workArea.y, workArea.y + workArea.height - size.height - 8),
+      };
+    }
+
+    const current = lyricsWindow.getBounds();
+    if (
+      Math.abs(current.x - nextPos.x) > 1
+      || Math.abs(current.y - nextPos.y) > 1
+      || current.width !== size.width
+      || current.height !== size.height
+    ) {
+      lyricsWindow.setBounds({ x: nextPos.x, y: nextPos.y, width: size.width, height: size.height });
+    }
+    applyLyricsWindowInteractivity();
+  } finally {
+    isAdjustingLyricsBounds = false;
+  }
 }
 
 function constrainLyricsWindow() {
-  if (!lyricsWindow || lyricsWindow.isDestroyed()) return;
-  const bounds = lyricsWindow.getBounds();
-  const workArea = screen.getDisplayMatching(bounds).workArea;
-  const maxX = workArea.x + workArea.width - bounds.width;
-  const maxY = workArea.y + workArea.height - bounds.height;
-  const x = Math.min(Math.max(bounds.x, workArea.x), maxX);
-  const y = Math.min(Math.max(bounds.y, workArea.y), maxY);
-  if (x !== bounds.x || y !== bounds.y) lyricsWindow.setPosition(x, y);
+  if (!lyricsWindow || lyricsWindow.isDestroyed() || isAdjustingLyricsBounds) return;
+  isAdjustingLyricsBounds = true;
+  try {
+    const bounds = lyricsWindow.getBounds();
+    const display = screen.getDisplayMatching(bounds);
+    const clamped = constrainBoundsToDisplay(bounds, display, lyricsStyle.mode);
+    if (Math.abs(clamped.x - bounds.x) > 1 || Math.abs(clamped.y - bounds.y) > 1) {
+      lyricsWindow.setPosition(clamped.x, clamped.y);
+    }
+  } finally {
+    isAdjustingLyricsBounds = false;
+  }
+}
+
+function setLyricsLocked(locked) {
+  lyricsLocked = Boolean(locked);
+  applyLyricsWindowInteractivity();
+  sendToWindow(lyricsWindow, 'lyrics-lock-update', lyricsLocked);
+  refreshTrayMenu();
+  saveLyricsPreferences();
+}
+
+function stylePayloadWithSystemTheme() {
+  return {
+    ...lyricsStyle,
+    systemDark: nativeTheme ? Boolean(nativeTheme.shouldUseDarkColors) : true,
+  };
+}
+
+function broadcastLyricsStyle() {
+  const payload = stylePayloadWithSystemTheme();
+  sendToWindow(lyricsWindow, 'lyrics-style-update', payload);
+  sendToWindow(lyricsSettingsWindow, 'lyrics-style-update', payload);
+}
+
+function toggleLyricsDisplayMode() {
+  const nextMode = lyricsStyle.mode === 'floating' ? 'taskbar' : 'floating';
+  const patch = nextMode === 'floating'
+    ? {
+      mode: 'floating',
+      width: 720,
+      align: 'center',
+      activeFontSize: Math.max(18, lyricsStyle.activeFontSize),
+      translationFontSize: Math.max(14, lyricsStyle.translationFontSize),
+    }
+    : {
+      mode: 'taskbar',
+      width: 440,
+      align: lyricsStyle.taskbarSlot === 'right' ? 'right' : 'left',
+      activeFontSize: Math.min(15, lyricsStyle.activeFontSize),
+      translationFontSize: Math.min(12, lyricsStyle.translationFontSize),
+    };
+  lyricsStyle = normalizeLyricsStyle({ ...lyricsStyle, ...patch });
+  applyLyricsWindowGeometry(true);
+  broadcastLyricsStyle();
+  refreshTrayMenu();
+  scheduleSaveLyricsPreferences();
 }
 
 function showLyricsSettings() {
+  if (!lyricsWindow || lyricsWindow.isDestroyed()) {
+    createLyricsWindow();
+  }
   if (!lyricsWindow || lyricsWindow.isDestroyed()) return;
-  if (lyricsSettingsWindow && !lyricsSettingsWindow.isDestroyed()) { lyricsSettingsWindow.show(); lyricsSettingsWindow.focus(); return; }
+  if (lyricsSettingsWindow && !lyricsSettingsWindow.isDestroyed()) {
+    lyricsSettingsWindow.show();
+    lyricsSettingsWindow.focus();
+    return;
+  }
   const parentBounds = lyricsWindow.getBounds();
-  const width = 266;
-  const height = 258;
+  const width = 302;
+  const height = 398;
   const workArea = screen.getDisplayMatching(parentBounds).workArea;
-  const x = Math.min(Math.max(parentBounds.x + parentBounds.width - width, workArea.x), workArea.x + workArea.width - width);
-  const y = Math.max(workArea.y, parentBounds.y - height - 8);
+  const x = Math.min(Math.max(parentBounds.x, workArea.x + 8), Math.max(workArea.x + 8, workArea.x + workArea.width - width - 8));
+  const y = Math.min(
+    Math.max(workArea.y + 8, parentBounds.y - height - 8),
+    Math.max(workArea.y + 8, workArea.y + workArea.height - height - 8),
+  );
   lyricsSettingsWindow = new BrowserWindow({
-    width, height, x, y, parent: lyricsWindow, frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true,
-    backgroundColor: '#151515', show: false,
-    webPreferences: { preload: path.join(__dirname, 'lyrics-settings-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    width,
+    height,
+    x,
+    y,
+    parent: lyricsWindow,
+    frame: false,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    backgroundColor: '#141519',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'lyrics-settings-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
   });
+  lyricsSettingsWindow.setAlwaysOnTop(true, 'screen-saver');
+  attachNavigationGuards(lyricsSettingsWindow, 'local-file');
+  lyricsSettingsWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   lyricsSettingsWindow.once('ready-to-show', () => lyricsSettingsWindow?.show());
-  lyricsSettingsWindow.on('closed', () => { lyricsSettingsWindow = undefined; });
+  lyricsSettingsWindow.on('closed', () => {
+    lyricsSettingsWindow = undefined;
+  });
   void lyricsSettingsWindow.loadFile(path.join(__dirname, 'lyrics-settings.html'));
 }
 
 function openLyricsContextMenu() {
   if (!lyricsWindow || lyricsWindow.isDestroyed()) return;
+  const isTaskbar = lyricsStyle.mode !== 'floating';
   const menu = Menu.buildFromTemplate([
-    { label: lyricsLocked ? '解锁歌词位置' : '锁定歌词位置', click: () => setLyricsLocked(!lyricsLocked) },
-    { label: '歌词样式…', click: showLyricsSettings },
+    {
+      label: isTaskbar ? '切换为桌面悬浮歌词' : '切换为任务栏嵌入 (TaskbarLyrics)',
+      click: toggleLyricsDisplayMode,
+    },
+    {
+      label: lyricsLocked ? '解锁歌词位置' : '锁定并开启鼠标穿透',
+      click: () => setLyricsLocked(!lyricsLocked),
+    },
+    { label: '歌词样式设置…', click: showLyricsSettings },
     { type: 'separator' },
-    { label: '关闭桌面歌词', click: () => { if (lyricsWindow && !lyricsWindow.isDestroyed()) lyricsWindow.close(); } },
+    {
+      label: '关闭任务栏/桌面歌词',
+      click: () => {
+        if (lyricsWindow && !lyricsWindow.isDestroyed()) lyricsWindow.close();
+      },
+    },
   ]);
   menu.popup({ window: lyricsWindow });
 }
 
 function createLyricsWindow() {
-  if (lyricsWindow && !lyricsWindow.isDestroyed()) { lyricsWindow.showInactive(); return; }
+  if (lyricsWindow && !lyricsWindow.isDestroyed()) {
+    lyricsWindow.showInactive();
+    applyLyricsWindowInteractivity();
+    sendToWindow(mainWindow, 'lyrics-opened');
+    refreshTrayMenu();
+    return;
+  }
+  const display = currentLyricsDisplay();
+  const initialSize = resolveLyricsWindowSize(lyricsStyle, display);
   lyricsWindow = new BrowserWindow({
-    width: TRAY_LYRICS_BOUNDS.width, height: TRAY_LYRICS_BOUNDS.height,
-    minWidth: TRAY_LYRICS_BOUNDS.width, minHeight: TRAY_LYRICS_BOUNDS.height,
-    maxWidth: TRAY_LYRICS_BOUNDS.width, maxHeight: TRAY_LYRICS_BOUNDS.height,
-    frame: false, transparent: true, backgroundColor: '#00000000', alwaysOnTop: true, focusable: false,
-    resizable: false, skipTaskbar: true, hasShadow: false, icon: appIcon, title: 'OpenMusic 桌面歌词',
-    webPreferences: { preload: path.join(__dirname, 'lyrics-preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+    width: initialSize.width,
+    height: initialSize.height,
+    minWidth: initialSize.width,
+    minHeight: initialSize.height,
+    maxWidth: initialSize.width,
+    maxHeight: initialSize.height,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    focusable: false,
+    resizable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    icon: appIcon,
+    title: 'OpenMusic 任务栏歌词',
+    webPreferences: {
+      preload: path.join(__dirname, 'lyrics-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
   });
-  lyricsWindow.setAlwaysOnTop(true, 'floating');
-  lyricsWindow.setMovable(!lyricsLocked);
+  attachNavigationGuards(lyricsWindow, 'local-file');
+  lyricsWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   lyricsWindow.on('closed', () => {
     lyricsDragOffset = null;
     if (saveLyricsPrefsTimer) saveLyricsPreferences();
     lyricsWindow = undefined;
     if (lyricsSettingsWindow && !lyricsSettingsWindow.isDestroyed()) lyricsSettingsWindow.close();
     sendToWindow(mainWindow, 'lyrics-closed');
+    refreshTrayMenu();
   });
-  lyricsWindow.on('will-resize', (event) => { event.preventDefault(); });
+  lyricsWindow.on('will-resize', (event) => {
+    event.preventDefault();
+  });
   lyricsWindow.on('resize', () => {
-    if (!lyricsWindow || lyricsWindow.isDestroyed()) return;
+    if (!lyricsWindow || lyricsWindow.isDestroyed() || isAdjustingLyricsBounds) return;
+    const size = resolveLyricsWindowSize(lyricsStyle, currentLyricsDisplay());
     const bounds = lyricsWindow.getBounds();
-    if (!bounds || (bounds.width === TRAY_LYRICS_BOUNDS.width && bounds.height === TRAY_LYRICS_BOUNDS.height)) return;
-    lyricsWindow.setBounds(lockLyricsBounds(bounds));
+    if (!bounds || (bounds.width === size.width && bounds.height === size.height)) return;
+    isAdjustingLyricsBounds = true;
+    try {
+      lyricsWindow.setBounds(lockLyricsBounds(bounds, size));
+    } finally {
+      isAdjustingLyricsBounds = false;
+    }
   });
   lyricsWindow.on('move', () => {
+    if (!lyricsWindow || lyricsWindow.isDestroyed() || isAdjustingLyricsBounds) return;
     constrainLyricsWindow();
-    if (!lyricsWindow || lyricsWindow.isDestroyed()) return;
     const bounds = lyricsWindow.getBounds();
     if (!bounds) return;
     lyricsPosition = { x: bounds.x, y: bounds.y };
+    if (lyricsStyle.mode !== 'floating' && lyricsStyle.taskbarSlot !== 'custom' && lyricsDragOffset) {
+      lyricsStyle = normalizeLyricsStyle({ ...lyricsStyle, taskbarSlot: 'custom' });
+      broadcastLyricsStyle();
+    }
     scheduleSaveLyricsPreferences();
   });
   lyricsWindow.webContents.on('context-menu', openLyricsContextMenu);
-  positionLyricsWindow();
-  lyricsWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  applyLyricsWindowGeometry(true);
+  sendToWindow(mainWindow, 'lyrics-opened');
+  refreshTrayMenu();
   void lyricsWindow.loadFile(path.join(__dirname, 'lyrics.html')).then(() => {
     sendToWindow(lyricsWindow, 'lyrics-update', lastLyrics);
-    sendToWindow(lyricsWindow, 'lyrics-style-update', lyricsStyle);
+    broadcastLyricsStyle();
     sendToWindow(lyricsWindow, 'lyrics-lock-update', lyricsLocked);
   });
 }
 
 function sanitizeLyrics(value) {
-  const text = (input, max) => typeof input === 'string' ? input.slice(0, max) : '';
+  const text = (input, max) => (typeof input === 'string' ? input.slice(0, max) : '');
   let pic = text(value?.pic, 2048);
   if (pic) {
-    try { pic = new URL(pic, appUrl).protocol.match(/^https?:$/) ? new URL(pic, appUrl).href : ''; } catch { pic = ''; }
+    try {
+      pic = new URL(pic, appUrl).protocol.match(/^https?:$/) ? new URL(pic, appUrl).href : '';
+    } catch {
+      pic = '';
+    }
   }
-  return { title: text(value?.title, 160), artist: text(value?.artist, 160), source: text(value?.source, 32), pic, activeText: text(value?.activeText, 500) || '暂无歌词', translation: text(value?.translation, 500), nextText: text(value?.nextText, 500) };
-}
-
-function broadcastLyricsStyle() {
-  sendToWindow(lyricsWindow, 'lyrics-style-update', lyricsStyle);
-  sendToWindow(lyricsSettingsWindow, 'lyrics-style-update', lyricsStyle);
+  const rawProgress = value?.progress;
+  const progress = typeof rawProgress === 'number' && Number.isFinite(rawProgress)
+    ? Math.max(0, Math.min(1, rawProgress))
+    : null;
+  return {
+    title: text(value?.title, 160),
+    artist: text(value?.artist, 160),
+    source: text(value?.source, 32),
+    pic,
+    activeText: text(value?.activeText, 500) || '暂无歌词',
+    translation: text(value?.translation, 500),
+    nextText: text(value?.nextText, 500),
+    progress,
+  };
 }
 
 ipcMain.handle('lyrics-open', (event) => {
@@ -325,6 +616,10 @@ ipcMain.handle('lyrics-open', (event) => {
 ipcMain.handle('lyrics-close', (event) => {
   if (!isTrustedIpcSender(event, [mainWindow, lyricsWindow])) return;
   if (lyricsWindow && !lyricsWindow.isDestroyed()) lyricsWindow.close();
+});
+ipcMain.handle('lyrics-is-open', (event) => {
+  if (!isTrustedIpcSender(event, [mainWindow])) return false;
+  return Boolean(lyricsWindow && !lyricsWindow.isDestroyed());
 });
 ipcMain.handle('lyrics-settings-open', (event) => {
   if (!isTrustedIpcSender(event, [lyricsWindow])) return;
@@ -339,6 +634,11 @@ ipcMain.handle('lyrics-lock-toggle', (event) => {
   setLyricsLocked(!lyricsLocked);
   return lyricsLocked;
 });
+ipcMain.handle('lyrics-mode-toggle', (event) => {
+  if (!isTrustedIpcSender(event, [lyricsWindow])) return lyricsStyle.mode;
+  toggleLyricsDisplayMode();
+  return lyricsStyle.mode;
+});
 ipcMain.on('lyrics-drag-start', (event) => {
   if (lyricsLocked || !lyricsWindow || lyricsWindow.isDestroyed() || !isTrustedIpcSender(event, [lyricsWindow])) return;
   const cursor = screen.getCursorScreenPoint();
@@ -348,6 +648,26 @@ ipcMain.on('lyrics-drag-start', (event) => {
 ipcMain.on('lyrics-drag-move', (event) => {
   if (!lyricsDragOffset || lyricsLocked || !lyricsWindow || lyricsWindow.isDestroyed() || !isTrustedIpcSender(event, [lyricsWindow])) return;
   const cursor = screen.getCursorScreenPoint();
+  const bounds = lyricsWindow.getBounds();
+  const display = screen.getDisplayMatching(bounds);
+  if (lyricsStyle.mode !== 'floating') {
+    // 任务栏模式下锁定纵向贴合任务栏，仅做丝滑横向拖拽微调
+    const size = resolveLyricsWindowSize(lyricsStyle, display);
+    const slotPos = computeTaskbarSlotPosition(
+      { ...lyricsStyle, taskbarSlot: 'custom' },
+      size,
+      display,
+      { x: cursor.x - lyricsDragOffset.x, y: bounds.y },
+    );
+    lyricsWindow.setPosition(slotPos.x, slotPos.y);
+    lyricsPosition = { x: slotPos.x, y: slotPos.y };
+    if (lyricsStyle.taskbarSlot !== 'custom') {
+      lyricsStyle = normalizeLyricsStyle({ ...lyricsStyle, taskbarSlot: 'custom' });
+      broadcastLyricsStyle();
+    }
+    scheduleSaveLyricsPreferences();
+    return;
+  }
   lyricsWindow.setPosition(cursor.x - lyricsDragOffset.x, cursor.y - lyricsDragOffset.y);
   constrainLyricsWindow();
 });
@@ -366,12 +686,23 @@ ipcMain.on('lyrics-pulse', (event, value) => {
   sendToWindow(lyricsWindow, 'lyrics-pulse', pulse);
 });
 ipcMain.handle('lyrics-style-get', (event) => (
-  isTrustedIpcSender(event, [lyricsSettingsWindow, lyricsWindow]) ? lyricsStyle : null
+  isTrustedIpcSender(event, [lyricsSettingsWindow, lyricsWindow]) ? stylePayloadWithSystemTheme() : null
 ));
 ipcMain.on('lyrics-style-set', (event, value) => {
   if (!isTrustedIpcSender(event, [lyricsSettingsWindow])) return;
+  const prevMode = lyricsStyle.mode;
+  const prevSlot = lyricsStyle.taskbarSlot;
+  const prevWidth = lyricsStyle.width;
   lyricsStyle = normalizeLyricsStyle({ ...lyricsStyle, ...value });
+  if (
+    prevMode !== lyricsStyle.mode
+    || prevSlot !== lyricsStyle.taskbarSlot
+    || prevWidth !== lyricsStyle.width
+  ) {
+    applyLyricsWindowGeometry(prevMode !== lyricsStyle.mode || prevSlot !== lyricsStyle.taskbarSlot);
+  }
   broadcastLyricsStyle();
+  refreshTrayMenu();
   scheduleSaveLyricsPreferences();
 });
 
@@ -397,16 +728,46 @@ ipcMain.handle('app-quit', (event) => {
   app.quit();
 });
 
+function refreshTrayMenu() {
+  if (!tray || tray.isDestroyed?.()) return;
+  const lyricsOpen = Boolean(lyricsWindow && !lyricsWindow.isDestroyed());
+  const isTaskbar = lyricsStyle.mode !== 'floating';
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '显示 OpenMusic', click: showMainWindow },
+    {
+      label: lyricsOpen ? '关闭任务栏/桌面歌词' : '打开任务栏歌词 (TaskbarLyrics)',
+      click: () => {
+        if (lyricsWindow && !lyricsWindow.isDestroyed()) lyricsWindow.close();
+        else createLyricsWindow();
+      },
+    },
+    {
+      label: lyricsLocked ? '解锁歌词位置（关闭穿透）' : '锁定歌词位置（鼠标穿透）',
+      enabled: lyricsOpen,
+      click: () => setLyricsLocked(!lyricsLocked),
+    },
+    {
+      label: isTaskbar ? '切换为桌面悬浮歌词' : '切换为任务栏嵌入歌词',
+      enabled: lyricsOpen,
+      click: toggleLyricsDisplayMode,
+    },
+    { label: '歌词样式设置…', click: showLyricsSettings },
+    { label: `收藏当前歌曲 (${GLOBAL_FAVORITE_SHORTCUT})`, click: triggerGlobalFavorite },
+    { type: 'separator' },
+    {
+      label: '退出 OpenMusic',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]));
+}
+
 function createTray() {
   tray = new Tray(appIcon);
   tray.setToolTip('OpenMusic');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '显示 OpenMusic', click: showMainWindow },
-    { label: '打开桌面歌词', click: createLyricsWindow },
-    { label: `收藏当前歌曲 (${GLOBAL_FAVORITE_SHORTCUT})`, click: triggerGlobalFavorite },
-    { type: 'separator' },
-    { label: '退出 OpenMusic', click: () => { isQuitting = true; app.quit(); } },
-  ]));
+  refreshTrayMenu();
   tray.on('double-click', showMainWindow);
 }
 
@@ -445,21 +806,39 @@ if (!gotSingleInstanceLock) {
     lyricsStyle = preferences.style;
     lyricsLocked = preferences.locked;
     lyricsPosition = preferences.position;
-    createMainWindow(); createTray();
+    createMainWindow();
+    createTray();
     try {
       globalShortcut.register(GLOBAL_FAVORITE_SHORTCUT, triggerGlobalFavorite);
     } catch {
       // 快捷键被其他程序占用时静默降级，仍可从托盘菜单触发
     }
-    screen.on('display-metrics-changed', () => constrainLyricsWindow());
-    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); else showMainWindow(); });
+    screen.on('display-metrics-changed', () => applyLyricsWindowGeometry(false));
+    nativeTheme?.on?.('updated', () => broadcastLyricsStyle());
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+      else showMainWindow();
+    });
   });
 }
+
 app.on('will-quit', () => {
-  try { globalShortcut.unregisterAll(); } catch { /* ignore */ }
+  try {
+    globalShortcut.unregisterAll();
+  } catch {
+    /* ignore */
+  }
 });
 app.on('before-quit', () => {
   isQuitting = true;
   if (saveLyricsPrefsTimer) saveLyricsPreferences();
+  try {
+    tray?.destroy();
+    tray = undefined;
+  } catch {
+    /* ignore */
+  }
 });
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

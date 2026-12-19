@@ -210,7 +210,7 @@ export default function TopographyMapScene() {
   
   // Wire up audio topographyEngine beat detection
   useEffect(() => {
-    topographyEngine.onFreqTrigger = (strength, mode, action) => {
+    const handler = (strength: number, mode: string, action: string) => {
        if (action === 'Meteor') {
           addMeteor(strength);
        } else if (action === 'Snare') {
@@ -238,7 +238,18 @@ export default function TopographyMapScene() {
           }
        }
     };
+    topographyEngine.onFreqTrigger = handler;
+    return () => {
+      if (topographyEngine.onFreqTrigger === handler) {
+        topographyEngine.onFreqTrigger = undefined;
+      }
+    };
   }, []);
+
+  useEffect(() => () => {
+    mapMaterial.dispose();
+    floatingBlockMaterial.dispose();
+  }, [mapMaterial, floatingBlockMaterial]);
 
   useFrame((state, rawDelta) => {
     // 长任务（切歌重建封面/歌词纹理）会让 delta 冲高，转盘按原值积分会瞬移一大段

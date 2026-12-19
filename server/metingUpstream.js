@@ -57,6 +57,7 @@ export function resolveMetingRequestTimeoutMs(query, explicitTimeoutMs) {
   if (type === 'lrc') {
     return String(query?.format || '').trim().toLowerCase() === 'json' ? 30_000 : 20_000;
   }
+  if (type === 'fm') return 20_000;
   if (type === 'url') {
     if (isPremiumMetingQuality(query?.quality)) return 25_000;
     if (isMultiStepMetingQuality(query?.quality)) return 18_000;
@@ -178,6 +179,9 @@ let upstreamSignature = '';
 
 let rrCursor = 0;
 
+const METING_RUNTIME_EVENT_THROTTLE_MS = 30_000;
+const lastMetingRuntimeEventAt = new Map();
+
 function pushRecentError(upstream, message, query = {}) {
   const ctx = getMetingRequestContext();
   const entry = {
@@ -199,13 +203,19 @@ function pushRecentError(upstream, message, query = {}) {
   }
   upstream.lastError = entry.message;
   upstream.lastErrorAt = entry.at;
-  recordRuntimeEvent({
-    level: 'warn',
-    scope: 'meting',
-    code: entry.type ? `METING_${entry.type.toUpperCase()}` : 'METING_ERR',
-    message: `Meting 上游 ${upstream.hostname || 'unknown'} 异常：${entry.message}`,
-    detail: [entry.server, entry.type, entry.roomId ? `房间 ${entry.roomId}` : ''].filter(Boolean).join(' · '),
-  });
+  const throttleKey = `${upstream.hostname || 'unknown'}|${entry.type}|${entry.message}`;
+  const prevEventAt = lastMetingRuntimeEventAt.get(throttleKey) || 0;
+  if (entry.at - prevEventAt >= METING_RUNTIME_EVENT_THROTTLE_MS) {
+    if (lastMetingRuntimeEventAt.size >= 256) lastMetingRuntimeEventAt.clear();
+    lastMetingRuntimeEventAt.set(throttleKey, entry.at);
+    recordRuntimeEvent({
+      level: 'warn',
+      scope: 'meting',
+      code: entry.type ? `METING_${entry.type.toUpperCase()}` : 'METING_ERR',
+      message: `Meting 上游 ${upstream.hostname || 'unknown'} 异常：${entry.message}`,
+      detail: [entry.server, entry.type, entry.roomId ? `房间 ${entry.roomId}` : ''].filter(Boolean).join(' · '),
+    });
+  }
 }
 
 function syncUpstreams() {
@@ -692,7 +702,16 @@ async function requestUpstream(upstream, query, options, timeoutMs) {
 
 function markFailure(upstream, err, query = {}, status = Number(err?.status || 0)) {
   upstream.failCount += 1;
-  upstream.cooldownUntil = Date.now() + FAIL_COOLDOWN_MS;
+  const singleEnabledUpstream = upstreams.filter((u) => !u.disabled).length <= 1;
+  if (isNonRetryableUpstreamError(err) && singleEnabledUpstream && upstreams.includes(upstream)) {
+    upstream.consecutiveTimeouts = (upstream.consecutiveTimeouts || 0) + 1;
+    if (upstream.consecutiveTimeouts >= 3) {
+      upstream.cooldownUntil = Date.now() + FAIL_COOLDOWN_MS;
+    }
+  } else {
+    upstream.consecutiveTimeouts = 0;
+    upstream.cooldownUntil = Date.now() + FAIL_COOLDOWN_MS;
+  }
   if (status === 500 && query.type === 'search' && getMetingRequestContext().musicSuggestions === true) return;
   const message = typeof err === 'string' ? err : formatMetingFetchError(err);
   pushRecentError(upstream, message, query);
@@ -705,6 +724,7 @@ function markSoftFailure(upstream, message, query = {}) {
 
 function markSuccess(upstream) {
   upstream.okCount += 1;
+  upstream.consecutiveTimeouts = 0;
   upstream.cooldownUntil = 0;
   // 保留 lastError / recentErrors，方便后台查看历史失败
 }
@@ -988,6 +1008,7 @@ async function probeUpstream(upstream) {
       return;
     }
     const wasUnhealthy = Date.now() < upstream.cooldownUntil;
+    upstream.consecutiveTimeouts = 0;
     upstream.cooldownUntil = 0;
     // 不清除 lastError / recentErrors，后台仍可查看历史失败
     upstream.lastProbeOk = true;

@@ -6,6 +6,8 @@ export interface ElectronLyricsPayload {
   activeText: string;
   translation?: string;
   nextText?: string;
+  /** 当前句逐字/平滑进度（0 ~ 1），用于 TaskbarLyrics 卡拉OK扫光 */
+  progress?: number | null;
 }
 
 export interface ElectronLyricsPulsePayload {
@@ -22,8 +24,10 @@ export interface ElectronOAuthCallbackPayload {
 export interface ElectronLyricsAPI {
   openLyrics: () => Promise<void>;
   closeLyrics: () => Promise<void>;
+  isLyricsOpen?: () => Promise<boolean>;
   updateLyrics: (payload: ElectronLyricsPayload) => void;
   sendLyricsPulse?: (payload: ElectronLyricsPulsePayload) => void;
+  onLyricsOpened?: (listener: () => void) => () => void;
   onLyricsClosed?: (listener: () => void) => () => void;
   onGlobalToggleFavorite?: (listener: () => void) => () => void;
   onWindowVisibilityChange?: (listener: (visible: boolean) => void) => () => void;
@@ -50,6 +54,10 @@ function isSafeLyricsImageUrl(value: string): boolean {
 }
 
 export function createElectronLyricsPayload(payload: ElectronLyricsPayload): ElectronLyricsPayload {
+  const rawProgress = payload.progress;
+  const progress = typeof rawProgress === 'number' && Number.isFinite(rawProgress)
+    ? Math.max(0, Math.min(1, Math.round(rawProgress * 1000) / 1000))
+    : undefined;
   return {
     title: String(payload.title || '').slice(0, 160),
     artist: String(payload.artist || '').slice(0, 160),
@@ -58,6 +66,7 @@ export function createElectronLyricsPayload(payload: ElectronLyricsPayload): Ele
     activeText: String(payload.activeText || '').slice(0, 500),
     ...(payload.translation ? { translation: String(payload.translation).slice(0, 500) } : {}),
     ...(payload.nextText ? { nextText: String(payload.nextText).slice(0, 500) } : {}),
+    ...(progress !== undefined ? { progress } : {}),
   };
 }
 

@@ -319,7 +319,8 @@ function pumpAiQueue() {
     })
     .catch((err) => {
       aiActiveTasks.delete(task.requestId);
-      if (task.attempt + 1 < AI_MAX_ATTEMPTS && isRoomEligibleForAi(task.roomId)) {
+      const nonRetryablePoolOutage = err?.code === 'ALL_AI_POOLS_UNAVAILABLE';
+      if (!nonRetryablePoolOutage && task.attempt + 1 < AI_MAX_ATTEMPTS && isRoomEligibleForAi(task.roomId)) {
         const nextAttempt = task.attempt + 1;
         const retryDelayMs = AI_RETRY_BACKOFF_MS[Math.min(task.attempt, AI_RETRY_BACKOFF_MS.length - 1)] || 5000;
         const timer = setTimeout(() => {
