@@ -174,16 +174,20 @@ export async function fetchMetingFmSongs(fmMode = DEFAULT_FM_MODE, options = {})
   const excludedIds = new Set(Array.isArray(options.excludeIds) ? options.excludeIds.map((id) => String(id).trim()).filter(Boolean) : []);
   const currentIds = new Set(options.currentSongId ? [String(options.currentSongId)] : []);
   for (const id of currentIds) excludedIds.add(id);
-  const normalizeSongs = (raw) => {
-    const songs = normalizeFmSongs(raw, source, excludedIds);
-    if (songs.length || source !== 'tencent') return songs;
-    // QQ 推荐批次耗尽时只重播最久远的一首，下次重新推荐，始终排除当前曲
+  const pickOldestRepeat = (raw) => {
     const repeats = new Map(normalizeFmSongs(raw, source, currentIds).map((song) => [song.id, song]));
     for (const id of excludedIds) {
       if (repeats.has(id)) return [repeats.get(id)];
     }
     return [];
   };
+  const normalizeSongs = (raw, { allowRepeatFallback = source === 'tencent' } = {}) => {
+    const songs = normalizeFmSongs(raw, source, excludedIds);
+    if (songs.length || !allowRepeatFallback) return songs;
+    // 推荐小池（如 QQ 默认批次或网易 FAMILIAR 熟悉模式）全部已播过时，重播最久远的一首并始终排除当前曲，避免房间漫游永久卡死
+    return pickOldestRepeat(raw);
+  };
+  let lastExhaustedPublicBatch = null;
 
   for (let i = 0; i < MAX_FM_RETRIES; i += 1) {
     if (i > 0) await sleep(FM_RETRY_BACKOFF_MS * i);
@@ -266,8 +270,40 @@ export async function fetchMetingFmSongs(fmMode = DEFAULT_FM_MODE, options = {})
         console.info('Meting FM success', { roomId, source, mode, count: songs.length });
         return songs;
       }
+      if (normalizeFmSongs(data, source, currentIds).length > 0) {
+        lastExhaustedPublicBatch = data;
+      }
     } catch (err) {
       console.error('Meting FM error:', { roomId, source, mode, code: err?.code || 'UPSTREAM_REQUEST_FAILED', error: formatMetingFetchError(err) });
+    }
+  }
+
+  // 子模式（如 FAMILIAR 熟悉模式）曲池较小全部命中已播去重时，回退一次 DEFAULT 漫游补充新曲，仍耗尽则重播最久远曲目
+  if (lastExhaustedPublicBatch) {
+    if (mode !== DEFAULT_FM_MODE && !['tencent', 'kugou'].includes(source)) {
+      try {
+        const fallbackRes = await runWithMetingRequestContext(
+          { userId: '', userNickname: '系统', roomId, roomName, usePublicMeting: true },
+          () => fetchMetingApi(buildFmQuery(DEFAULT_FM_MODE, source), {}),
+        );
+        if (fallbackRes.ok) {
+          const fallbackData = JSON.parse(await fallbackRes.text());
+          const fresh = normalizeSongs(fallbackData, { allowRepeatFallback: true });
+          if (fresh.length) {
+            fmFailureCooldowns.delete(cooldownKey);
+            console.info('Meting FM fallback DEFAULT success', { roomId, source, fromMode: mode, count: fresh.length });
+            return fresh;
+          }
+        }
+      } catch {
+        // DEFAULT 兜底失败时继续使用已拿到的熟悉曲池兜底
+      }
+    }
+    const repeated = pickOldestRepeat(lastExhaustedPublicBatch);
+    if (repeated.length) {
+      fmFailureCooldowns.delete(cooldownKey);
+      console.info('Meting FM repeat fallback', { roomId, source, mode, count: repeated.length });
+      return repeated;
     }
   }
 
