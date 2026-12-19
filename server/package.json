@@ -16,7 +16,6 @@
     "express": "^5.2.1",
     "nanoid": "^5.1.0",
     "nodemailer": "^10.0.14",
-    "openmusic": "file:..",
     "qiniu": "^7.15.2",
     "qrcode": "^1.5.4",
     "redis": "^6.0.0",
