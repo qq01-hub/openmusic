@@ -247,9 +247,12 @@ function QueueCurrentHeroCard({
           <span
             key={pulseSeq}
             aria-hidden="true"
-            className={`pointer-events-none absolute -inset-1.5 rounded-2xl bg-netease-red/35 blur-xl transition-opacity duration-500 ${
-              pulseSeq !== undefined ? 'om-hero-aura-pulse' : 'opacity-40'
+            className={`pointer-events-none absolute -inset-3 rounded-2xl transition-opacity duration-500 ${
+              pulseSeq !== undefined ? 'om-hero-aura-pulse' : 'opacity-65'
             }`}
+            style={{
+              background: 'radial-gradient(circle, rgba(236, 65, 65, 0.36) 0%, rgba(236, 65, 65, 0.12) 48%, transparent 72%)',
+            }}
           />
         )}
         <SongCover

@@ -2,12 +2,42 @@ import { getDeviceProbe, isWeakPlaybackDevice } from './weakPlaybackDevice';
 
 const SOFTWARE_GPU_PATTERN = /SwiftShader|llvmpipe|Software|Microsoft Basic Render Driver|VirtualBox|VMware|ANGLE \(Google, Vulkan.*SwiftShader/i;
 
+const FRAME_SAMPLE_WINDOW_MS = 1200;
+const FRAME_SAMPLE_INITIAL_DELAY_MS = 3200;
+const FRAME_SAMPLE_RETRY_DELAY_MS = 3500;
+const FRAME_SAMPLE_PERIODIC_MS = 25000;
+const FRAME_SAMPLE_MAX_ROUNDS = 4;
+const FRAME_SAMPLE_IGNORE_GAP_MS = 500;
+const FRAME_SAMPLE_SLOW_AVG_MS = 48; // < ~20.8 FPS
+const FRAME_SAMPLE_HEALTHY_AVG_MS = 34; // > ~29.4 FPS
+const FRAME_SAMPLE_SLOW_STRIKES = 2;
+
 let cachedSoftwareGpu: boolean | null = null;
 let cachedLowEndDevice: boolean | null = null;
 let perfLiteEnabled = false;
 const perfLiteListeners = new Set<(enabled: boolean) => void>();
 
-/** 检测是否为软件光栅化 GPU（SwiftShader / llvmpipe / 微软基础显示驱动等） */
+export type FrameSampleAssessment = 'slow' | 'healthy' | 'inconclusive';
+
+/**
+ * 评估一次短时 rAF 帧间隔采样的流畅度：
+ * - 自动过滤 >500ms 的休眠/切后台单帧跳变，避免切标签误触发；
+ * - 仅在有效样本充足且平均帧耗时 >=48ms（<21fps）时判为 slow。
+ */
+export function evaluateFrameSampleDeltas(deltasMs: readonly number[]): FrameSampleAssessment {
+  const valid = deltasMs.filter((d) => Number.isFinite(d) && d > 0 && d < FRAME_SAMPLE_IGNORE_GAP_MS);
+  if (valid.length < 4) return 'inconclusive';
+  const total = valid.reduce((sum, d) => sum + d, 0);
+  const avg = total / valid.length;
+  if (avg >= FRAME_SAMPLE_SLOW_AVG_MS) return 'slow';
+  if (avg <= FRAME_SAMPLE_HEALTHY_AVG_MS) return 'healthy';
+  return 'inconclusive';
+}
+
+/**
+ * 检测是否为软件光栅化或无硬件加速 GPU（SwiftShader / llvmpipe / 微软基础显示驱动，
+ * 以及浏览器 GPU 进程崩溃降级 `--use-gl=disabled` 或关闭图形加速导致 WebGL 完全不可用）。
+ */
 export function isSoftwareWebGlRenderer(): boolean {
   if (cachedSoftwareGpu !== null) return cachedSoftwareGpu;
   if (typeof document === 'undefined') {
@@ -23,9 +53,10 @@ export function isSoftwareWebGlRenderer(): boolean {
       || canvas.getContext('webgl', { powerPreference: 'low-power', failIfMajorPerformanceCaveat: false })
     ) as WebGLRenderingContext | WebGL2RenderingContext | null;
     if (!gl) {
-      // 策略禁用 WebGL 的硬件正常设备不应误判为软件光栅化 GPU，交由硬件指标与长任务守卫决定
-      cachedSoftwareGpu = false;
-      return false;
+      // Chromium/Edge 关闭图形加速或 GPU 连续崩溃回退 --use-gl=disabled 时 WebGL 为 null，
+      // 此时整页 CSS backdrop-filter 也退化为纯 CPU 软件合成，必须开启流畅护航。
+      cachedSoftwareGpu = true;
+      return true;
     }
     const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
     const renderer = String(
@@ -44,7 +75,13 @@ export function isSoftwareWebGlRenderer(): boolean {
   }
 }
 
-/** 检测明显低性能硬件或软件渲染环境（结果按会话缓存） */
+/** 测试用：重置设备能力缓存 */
+export function resetPerfGuardCachesForTest(): void {
+  cachedSoftwareGpu = null;
+  cachedLowEndDevice = null;
+}
+
+/** 检测明显低性能硬件或无 GPU 硬件加速环境（结果按会话缓存） */
 export function isLowEndVisualDevice(): boolean {
   if (cachedLowEndDevice !== null) return cachedLowEndDevice;
   if (typeof window === 'undefined' || typeof navigator === 'undefined') {
@@ -94,14 +131,123 @@ export function setPerfLiteActive(enabled: boolean): void {
   perfLiteListeners.forEach((fn) => fn(enabled));
 }
 
+/**
+ * 极轻量合成器帧率抽样守卫（弥补 LongTask 仅监测 JS 主线程、无法感知 GPU/Viz 合成线程掉帧的盲区）：
+ * 仅在页面可见时短暂抽样 1.2s，连续 2 轮低于 ~21 FPS 即切入流畅护航；正常设备抽样通过后自动休眠，平时 0 rAF 消耗。
+ */
+function installCompositorFrameRateProbe(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+    return;
+  }
+  let slowStrikes = 0;
+  let rounds = 0;
+  let timerId = 0;
+  let rafId = 0;
+  let stopped = false;
+
+  const stop = () => {
+    stopped = true;
+    if (timerId) {
+      window.clearTimeout(timerId);
+      timerId = 0;
+    }
+    if (rafId) {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+  };
+
+  const scheduleNext = (delayMs: number) => {
+    if (stopped || perfLiteEnabled) {
+      stop();
+      return;
+    }
+    if (timerId) window.clearTimeout(timerId);
+    timerId = window.setTimeout(runSample, delayMs);
+  };
+
+  const runSample = () => {
+    timerId = 0;
+    if (stopped || perfLiteEnabled) {
+      stop();
+      return;
+    }
+    if (document.hidden) return;
+
+    rounds += 1;
+    const deltas: number[] = [];
+    let lastTs = 0;
+    let startTs = 0;
+    let invalidatedByHidden = false;
+
+    const step = (ts: number) => {
+      rafId = 0;
+      if (stopped || perfLiteEnabled) {
+        stop();
+        return;
+      }
+      if (document.hidden) {
+        invalidatedByHidden = true;
+        return;
+      }
+      if (!startTs) {
+        startTs = ts;
+        lastTs = ts;
+        rafId = window.requestAnimationFrame(step);
+        return;
+      }
+      deltas.push(ts - lastTs);
+      lastTs = ts;
+      if (ts - startTs < FRAME_SAMPLE_WINDOW_MS) {
+        rafId = window.requestAnimationFrame(step);
+        return;
+      }
+      if (invalidatedByHidden) return;
+      const verdict = evaluateFrameSampleDeltas(deltas);
+      if (verdict === 'slow') {
+        slowStrikes += 1;
+        if (slowStrikes >= FRAME_SAMPLE_SLOW_STRIKES) {
+          setPerfLiteActive(true);
+          stop();
+          return;
+        }
+        scheduleNext(FRAME_SAMPLE_RETRY_DELAY_MS);
+        return;
+      }
+      slowStrikes = 0;
+      if (rounds >= FRAME_SAMPLE_MAX_ROUNDS || (verdict === 'healthy' && rounds >= 2)) {
+        stop();
+        return;
+      }
+      scheduleNext(FRAME_SAMPLE_PERIODIC_MS);
+    };
+
+    rafId = window.requestAnimationFrame(step);
+  };
+
+  const onVisibilityChange = () => {
+    if (stopped || perfLiteEnabled) {
+      stop();
+      return;
+    }
+    if (!document.hidden && !timerId && !rafId && rounds < FRAME_SAMPLE_MAX_ROUNDS) {
+      scheduleNext(FRAME_SAMPLE_RETRY_DELAY_MS);
+    }
+  };
+
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  scheduleNext(FRAME_SAMPLE_INITIAL_DELAY_MS);
+}
+
 let installed = false;
 
 /**
  * 安装轻量自适应流畅度护航：
- * 1. 低配硬件 / 软件渲染器启动即开启 `om-perf-lite`，用高质感半透明底色替代重型大半径 backdrop-filter，
- *    同时保持完整视觉层次与可操作性；
- * 2. 其他设备通过浏览器零开销 PerformanceObserver('longtask') 被动监听严重卡顿（0 rAF 消耗），
- *    仅在短时间内持续发生多次重度长任务时平滑介入降级，绝不干扰高配机。
+ * 1. 无 GPU 硬件加速（--use-gl=disabled / 软件光栅化）或低配硬件启动即开启 `om-perf-lite`，
+ *    利用已离线预烘焙的柔光封面底图配合随封面联动的半透明高光渐变磨砂，兼顾高级通透层次与高帧率；
+ * 2. 其他设备通过零开销 PerformanceObserver('longtask') + 短窗低帧率抽样双重护航，
+ *    既能捕获 JS 主线程阻塞，也能捕获 GPU/Viz 合成器掉帧，流畅设备自动休眠不占资源。
  */
 export function installPerfGuard(): void {
   if (installed || typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -112,7 +258,8 @@ export function installPerfGuard(): void {
     return;
   }
 
-  // 零 rAF 被动卡顿观测：仅依赖浏览器原生 LongTask 回调，平时 0 CPU 占用
+  installCompositorFrameRateProbe();
+
   if (typeof PerformanceObserver === 'undefined') return;
   try {
     const heavyTaskTimes: number[] = [];
@@ -120,16 +267,13 @@ export function installPerfGuard(): void {
       if (perfLiteEnabled || document.hidden) return;
       const now = performance.now();
       for (const entry of list.getEntries()) {
-        // 记录重度阻塞（>= 80ms），1x 正常设备全程为 0 不会误触发
         if (entry.duration >= 80) {
           heavyTaskTimes.push(now);
         }
       }
-      // 保留近 6 秒窗口
       while (heavyTaskTimes.length > 0 && now - heavyTaskTimes[0] > 6000) {
         heavyTaskTimes.shift();
       }
-      // 6 秒内连续发生 3 次以上 >= 80ms 重度主线程阻塞时自动切入流畅护航
       if (heavyTaskTimes.length >= 3) {
         setPerfLiteActive(true);
         observer.disconnect();

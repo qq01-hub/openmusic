@@ -1420,22 +1420,20 @@ body {
   position: absolute;
   inset: 0;
   border-radius: inherit;
+  /* 徽章本身位于毛玻璃顶栏/队列/聊天面板内，不再做嵌套 backdrop-filter 避免逐条触发模糊重采样 */
   background: linear-gradient(
     160deg,
-    color-mix(in srgb, white 18%, var(--member-badge-color)) 0%,
-    color-mix(in srgb, var(--member-badge-color) 28%, transparent) 26%,
-    color-mix(in srgb, var(--member-badge-color) 16%, transparent) 68%,
-    color-mix(in srgb, black 18%, var(--member-badge-color)) 100%
+    color-mix(in srgb, white 22%, var(--member-badge-color)) 0%,
+    color-mix(in srgb, var(--member-badge-color) 36%, rgba(16, 18, 24, 0.36)) 28%,
+    color-mix(in srgb, var(--member-badge-color) 24%, rgba(14, 15, 20, 0.44)) 70%,
+    color-mix(in srgb, black 20%, var(--member-badge-color)) 100%
   );
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   box-shadow:
     inset 0 0 0 0.75px color-mix(in srgb, var(--member-badge-color) 62%, rgba(255, 255, 255, 0.3)),
     inset 0 1px 0 rgba(255, 255, 255, 0.42),
     inset 0 -1px 0 color-mix(in srgb, black 32%, transparent),
-    inset 0 0 12px color-mix(in srgb, var(--member-badge-color) 16%, transparent),
-    0 1px 2px color-mix(in srgb, black 38%, transparent),
-    0 0 8px color-mix(in srgb, var(--member-badge-color) 16%, transparent);
+    inset 0 0 10px color-mix(in srgb, var(--member-badge-color) 16%, transparent),
+    0 1px 2px color-mix(in srgb, black 38%, transparent);
   z-index: 0;
   pointer-events: none;
 }
@@ -1537,14 +1535,35 @@ body {
   gap: 0.125rem;
 }
 
+/* 聊天历史流中不并行运行几十个无限循环扫光动画，改为精致静态斜光（悬停消息或徽章时仍可轻柔扫过） */
+.chat-scroll-root {
+  contain: layout style paint;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+.chat-scroll-root .member-badge-shine::after {
+  animation: none;
+  opacity: 0.24;
+  transform: translateX(35%) skewX(-18deg);
+}
+
+.chat-scroll-root .member-badge-shine:hover::after {
+  opacity: 0.44;
+  transform: translateX(-100%);
+  animation: member-badge-shine-sweep 1.35s ease-in-out 1;
+}
+
+/* 尊贵入房欢迎卡片嵌于毛玻璃聊天面板内，采用多层高光渐变玻璃卡面，避免嵌套 backdrop-filter 逐条重复卷积 */
 .welcome-chat-card {
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 54%, rgba(16, 18, 26, 0.24) 100%),
+    linear-gradient(180deg, rgb(var(--room-surface-tint-rgb) / 0.22) 0%, rgba(12, 13, 18, 0.34) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.20);
   box-shadow:
-    0 4px 20px rgba(0, 0, 0, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(16px) saturate(1.25);
-  -webkit-backdrop-filter: blur(16px) saturate(1.25);
+    0 6px 20px rgba(0, 0, 0, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.14);
 }
 
 .image-viewer-root .image-viewer-mask {
@@ -4582,6 +4601,28 @@ body.immersive-mode #hand-canvas {
   -webkit-backdrop-filter: var(--room-chrome-filter);
 }
 
+/* 顶栏毛玻璃剥离至静态 ::before 合成层，避免顶栏内脉冲状态点与徽章动画每帧标脏整条 100% 宽度的模糊层 */
+header.room-chrome-bar:not(.room-chrome-bar--ambient) {
+  isolation: isolate;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+header.room-chrome-bar:not(.room-chrome-bar--ambient)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--room-chrome-bg);
+  backdrop-filter: var(--room-chrome-filter);
+  -webkit-backdrop-filter: var(--room-chrome-filter);
+  pointer-events: none;
+  z-index: -1;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
 .room-switcher-menu:not(.om-glass-popover) {
   border-color: rgba(255, 255, 255, 0.14);
   background: #151518;
@@ -4745,17 +4786,32 @@ body.immersive-mode #hand-canvas {
   backface-visibility: hidden;
 }
 
+/* 底栏内部存在 60fps 进度条与逐字歌词更新；将静态毛玻璃剥离至 ::before 独立底层，避免每帧触发全宽模糊重算 */
 .room-player-bar:not(.room-chrome-bar--ambient) {
   border-color: rgba(255, 255, 255, 0.10);
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow:
+    0 -8px 24px rgba(0, 0, 0, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.room-player-bar:not(.room-chrome-bar--ambient)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   background:
     linear-gradient(180deg, rgb(var(--room-glow-primary-rgb) / 0.08) 0%, transparent 22px),
     linear-gradient(180deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.02) 100%),
     linear-gradient(180deg, rgb(var(--room-surface-tint-rgb) / 0.28), rgba(14, 14, 18, 0.34));
   backdrop-filter: blur(20px) saturate(1.48) brightness(1.03);
   -webkit-backdrop-filter: blur(20px) saturate(1.48) brightness(1.03);
-  box-shadow:
-    0 -8px 24px rgba(0, 0, 0, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+  z-index: -1;
+  transform: translateZ(0);
+  backface-visibility: hidden;
 }
 
 /* iOS 26 / HyperOS 风格：手机窄屏底部播放栏浮起为圆润液态药丸 Dock（不加 overflow:hidden，保留音量浮层弹出） */
@@ -4814,7 +4870,7 @@ body.immersive-mode #hand-canvas {
     --room-chrome-filter: blur(14px) saturate(1.40) brightness(1.02);
   }
 
-  .room-player-bar:not(.room-chrome-bar--ambient) {
+  .room-player-bar:not(.room-chrome-bar--ambient)::before {
     backdrop-filter: blur(16px) saturate(1.42) brightness(1.02);
     -webkit-backdrop-filter: blur(16px) saturate(1.42) brightness(1.02);
   }
@@ -5768,10 +5824,16 @@ html.om-glass-reduced .mineradio-glass-panel.room-feature-dialog {
 
 html.om-glass-reduced .room-player-bar:not(.room-chrome-bar--ambient) {
   border-color: rgba(255, 255, 255, 0.1) !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: 0 -1px 0 rgba(255, 255, 255, 0.04) !important;
+}
+
+html.om-glass-reduced .room-player-bar:not(.room-chrome-bar--ambient)::before {
   background: rgba(0, 0, 0, 0.2) !important;
   backdrop-filter: blur(24px) !important;
   -webkit-backdrop-filter: blur(24px) !important;
-  box-shadow: 0 -1px 0 rgba(255, 255, 255, 0.04) !important;
 }
 
 @media (max-width: 639px) {
@@ -7527,9 +7589,9 @@ html.om-glass-reduced .om-glass-toast {
 
 /* ============================================================================
  * 自适应流畅度护航（html.om-perf-lite）：
- * 仅在低配硬件、软件光栅化 GPU 或运行期连续重度卡顿时自动生效，
- * 用高质感半透明深色磨砂替代大面积高半径 backdrop-filter 卷积与主线程循环动画，
- * 在保持精致深色层次的前提下，确保 500 首队列、聊天与首页滚屏稳定流畅。
+ * 在无 GPU 硬件加速（--use-gl=disabled / 软件光栅化）、低配硬件或持续低帧率时自动生效。
+ * 底层 AmbientCoverLayers 已离线预烘焙 96×96 柔光封面底图，上层面板采用随封面主色联动的
+ * 半透明高光渐变磨砂，无需实时大半径 backdrop-filter 卷积即可保持通透玻璃层次与 45~60fps 流畅度。
  * ============================================================================ */
 html.om-perf-lite {
   --room-panel-filter: none;
@@ -7546,6 +7608,10 @@ html.om-perf-lite .room-main-panel--hot,
 html.om-perf-lite .room-main-panel--chat,
 html.om-perf-lite .room-glass-bar,
 html.om-perf-lite .room-chrome-bar,
+html.om-perf-lite .room-player-bar,
+html.om-perf-lite .room-player-bar::before,
+html.om-perf-lite header.room-chrome-bar::before,
+html.om-perf-lite .welcome-chat-card,
 html.om-perf-lite .home-liquid-header,
 html.om-perf-lite .home-liquid-console,
 html.om-perf-lite .om-command-bar,
@@ -7558,33 +7624,56 @@ html.om-perf-lite .om-glass-popover:not(.overflow-y-auto)::before,
 html.om-perf-lite .om-glass-toast-success,
 html.om-perf-lite .om-glass-toast-error,
 html.om-perf-lite .om-glass-donation,
-html.om-perf-lite .om-player-footer-glass {
+html.om-perf-lite .om-player-footer-glass,
+html.om-perf-lite .room-switcher-menu {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
+/* 三栏面板与弹框：透出底层预烘焙柔光封面并叠加封面主题色与顶部玻璃高光边，保持通透层次 */
 html.om-perf-lite .room-main-panel--queue::before,
 html.om-perf-lite .room-main-panel--hot::before,
 html.om-perf-lite .room-main-panel--chat::before,
 html.om-perf-lite .home-liquid-header::before,
 html.om-perf-lite .home-liquid-console::before,
-html.om-perf-lite .om-command-bar::before,
+html.om-perf-lite .om-command-bar::before {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.018) 28%, transparent 100%),
+    linear-gradient(168deg, rgb(var(--room-surface-tint-rgb, 24 25 34) / 0.68) 0%, rgba(13, 14, 20, 0.78) 100%) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.13) !important;
+}
+
 html.om-perf-lite .room-feature-dialog:not(.overflow-y-auto)::before,
 html.om-perf-lite .room-modal-panel.room-feature-dialog:not(.overflow-y-auto)::before,
 html.om-perf-lite .mineradio-glass-panel.room-feature-dialog:not(.overflow-y-auto)::before {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  background: linear-gradient(168deg, rgba(22, 23, 30, 0.88) 0%, rgba(14, 15, 20, 0.90) 100%) !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, transparent 26%),
+    linear-gradient(168deg, rgba(22, 23, 30, 0.90) 0%, rgba(14, 15, 20, 0.94) 100%) !important;
+}
+
+html.om-perf-lite header.room-chrome-bar:not(.room-chrome-bar--ambient)::before,
+html.om-perf-lite .room-player-bar:not(.room-chrome-bar--ambient)::before {
+  background:
+    linear-gradient(180deg, rgb(var(--room-glow-primary-rgb, 236 65 65) / 0.10) 0%, transparent 26px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.02) 100%),
+    linear-gradient(180deg, rgb(var(--room-surface-tint-rgb, 22 23 30) / 0.72) 0%, rgba(12, 13, 19, 0.84) 100%) !important;
 }
 
 html.om-perf-lite .room-glass-bar,
-html.om-perf-lite .room-chrome-bar,
+html.om-perf-lite .room-chrome-bar:not(header):not(.room-player-bar),
 html.om-perf-lite .home-liquid-header,
 html.om-perf-lite .home-liquid-console,
 html.om-perf-lite .om-glass-popover.overflow-y-auto,
 html.om-perf-lite .om-glass-popover:not(.overflow-y-auto)::before,
-html.om-perf-lite .om-player-footer-glass {
-  background: rgba(16, 17, 23, 0.88) !important;
+html.om-perf-lite .om-player-footer-glass,
+html.om-perf-lite .room-switcher-menu {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, transparent 32%),
+    rgba(16, 17, 23, 0.86) !important;
 }
 
 html.om-perf-lite .rb-gradient-text-flow,
@@ -7593,6 +7682,7 @@ html.om-perf-lite .animate-ping,
 html.om-perf-lite .home-card-anim,
 html.om-perf-lite .om-home-play-ring,
 html.om-perf-lite .om-header-playing-pulse,
-html.om-perf-lite .om-scroll-jelly-in {
+html.om-perf-lite .om-scroll-jelly-in,
+html.om-perf-lite .member-badge-shine::after {
   animation: none !important;
 }

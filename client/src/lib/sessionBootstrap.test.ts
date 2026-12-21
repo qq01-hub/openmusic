@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   ensureSessionBootstrap,
+  isSessionBootstrapBackingOff,
   isSessionBootstrapLoginRequired,
   requireSessionBootstrap,
   resetSessionBootstrap,
@@ -218,6 +219,46 @@ test('loginRequired 状态下 GitHub 与 Linux.do 公开登录入口不被本地
     }
     Object.defineProperty(globalThis, 'indexedDB', { value: originalIndexedDb, configurable: true, writable: true });
     forgetAccountAccess();
+    resetSessionBootstrap({ clearBackoff: true });
+  }
+});
+
+test('bootstrap 连续网络断连失败后自动进入指数退避冷却，避免重连风暴', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWindow = (globalThis as { window?: unknown }).window;
+  let calls = 0;
+  (globalThis as { window?: unknown }).window = {
+    location: { origin: 'https://openmusic.test' },
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    dispatchEvent: () => true,
+  };
+  globalThis.fetch = (async () => {
+    calls += 1;
+    throw new TypeError('Failed to fetch');
+  }) as typeof fetch;
+
+  try {
+    resetSessionBootstrap({ clearBackoff: true });
+    await assert.rejects(() => requireSessionBootstrap(true));
+    assert.equal(calls, 2, '单次 requireSessionBootstrap 最多仅尝试 2 次，不再 6 连发');
+    assert.equal(isSessionBootstrapBackingOff(), true);
+
+    // 即使重连逻辑触发 resetSessionBootstrap() + requireSessionBootstrap(true)，冷却期内也不应继续轰炸
     resetSessionBootstrap();
+    await assert.rejects(() => requireSessionBootstrap(true));
+    assert.equal(calls, 2, '冷却期内应直接拦截重试');
+
+    // 显式清空冷却（如账号切换登录）后可立即恢复发起请求
+    resetSessionBootstrap({ clearBackoff: true });
+    assert.equal(isSessionBootstrapBackingOff(), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = originalWindow;
+    }
+    resetSessionBootstrap({ clearBackoff: true });
   }
 });

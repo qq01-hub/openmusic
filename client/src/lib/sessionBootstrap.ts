@@ -16,6 +16,10 @@ let bootstrapReadyGeneration = -1;
 let bootstrapLoginRequiredGeneration = -1;
 let lastBootstrapError = '';
 let bootstrapGeneration = 0;
+let bootstrapConsecutiveFailures = 0;
+let bootstrapBackoffUntilMs = 0;
+
+const BOOTSTRAP_FAILURE_BACKOFF_MS = [2000, 5000, 15000, 30000, 60000] as const;
 
 export function getLastBootstrapError(): string {
   return lastBootstrapError;
@@ -27,6 +31,21 @@ export function hasSessionBootstrapReady(): boolean {
 
 export function isSessionBootstrapLoginRequired(): boolean {
   return bootstrapLoginRequiredGeneration === bootstrapGeneration && !isSiteAccessBlocked();
+}
+
+export function isSessionBootstrapBackingOff(now = Date.now()): boolean {
+  return bootstrapBackoffUntilMs > now;
+}
+
+function recordBootstrapFailure(): void {
+  const idx = Math.min(bootstrapConsecutiveFailures, BOOTSTRAP_FAILURE_BACKOFF_MS.length - 1);
+  bootstrapConsecutiveFailures += 1;
+  bootstrapBackoffUntilMs = Date.now() + BOOTSTRAP_FAILURE_BACKOFF_MS[idx];
+}
+
+function clearBootstrapFailureBackoff(): void {
+  bootstrapConsecutiveFailures = 0;
+  bootstrapBackoffUntilMs = 0;
 }
 
 function createAuthRequiredError(): Error & { code: string; status: number } {
@@ -86,6 +105,7 @@ async function requestSessionBootstrap(generation: number): Promise<string | nul
   applySiteFeatures(data.features);
   if (data.loginRequired === true || (data.authenticated === false && !data.clientId)) {
     bootstrapLoginRequiredGeneration = generation;
+    clearBootstrapFailureBackoff();
     lastBootstrapError = '请先登录账户';
     return null;
   }
@@ -93,6 +113,7 @@ async function requestSessionBootstrap(generation: number): Promise<string | nul
     rememberClientId(data.clientId);
     bootstrapReadyGeneration = generation;
     bootstrapLoginRequiredGeneration = -1;
+    clearBootstrapFailureBackoff();
   }
   lastBootstrapError = '';
   return data.clientId || null;
@@ -101,6 +122,9 @@ async function requestSessionBootstrap(generation: number): Promise<string | nul
 /** 通过 HttpOnly Cookie 建立会话，不在 WebSocket 中传递身份令牌 */
 export function ensureSessionBootstrap(force = false): Promise<string | null> {
   if (isSiteAccessBlocked()) return Promise.resolve(null);
+  if (!bootstrapPromise && isSessionBootstrapBackingOff()) {
+    return Promise.resolve(null);
+  }
   if (force) {
     bootstrapPromise = null;
     bootstrapReadyGeneration = -1;
@@ -109,7 +133,7 @@ export function ensureSessionBootstrap(force = false): Promise<string | null> {
   if (!bootstrapPromise) {
     const generation = bootstrapGeneration;
     const pending = (async () => {
-      for (let attempt = 0; attempt < 3; attempt += 1) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
         if (generation !== bootstrapGeneration) return null;
         if (isSiteAccessBlocked()) return null;
         try {
@@ -117,11 +141,14 @@ export function ensureSessionBootstrap(force = false): Promise<string | null> {
           if (clientId) return clientId;
           if (isSiteAccessBlocked() || bootstrapLoginRequiredGeneration === generation) return null;
         } catch {
-          // retry
+          // 网络断连或 WAF 444 时最多短重试 1 次，避免雪崩
         }
-        if (attempt < 2) {
-          await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+        if (attempt < 1) {
+          await new Promise((resolve) => setTimeout(resolve, 350));
         }
+      }
+      if (generation === bootstrapGeneration && !isSiteAccessBlocked() && bootstrapLoginRequiredGeneration !== generation) {
+        recordBootstrapFailure();
       }
       return null;
     })();
@@ -140,18 +167,11 @@ export async function requireSessionBootstrap(force = false): Promise<string> {
   if (isSiteAccessBlocked()) {
     throw new Error(softBlockMessage(SOFT_BLOCK_CODES.SITE_BAN));
   }
-  let clientId = await ensureSessionBootstrap(force);
+  const clientId = await ensureSessionBootstrap(force);
   if (!clientId) {
     if (isSiteAccessBlocked()) {
       throw new Error(softBlockMessage(SOFT_BLOCK_CODES.SITE_BAN));
     }
-    if (isSessionBootstrapLoginRequired()) {
-      throw createAuthRequiredError();
-    }
-    resetSessionBootstrap();
-    clientId = await ensureSessionBootstrap(true);
-  }
-  if (!clientId) {
     if (isSessionBootstrapLoginRequired()) {
       throw createAuthRequiredError();
     }
@@ -165,20 +185,23 @@ export async function requireSessionBootstrap(force = false): Promise<string> {
   return clientId;
 }
 
-export function resetSessionBootstrap(): void {
+export function resetSessionBootstrap(options?: { clearBackoff?: boolean }): void {
   if (isSiteAccessBlocked()) return;
   bootstrapGeneration += 1;
   bootstrapReadyGeneration = -1;
   bootstrapLoginRequiredGeneration = -1;
   bootstrapPromise = null;
+  if (options?.clearBackoff) {
+    clearBootstrapFailureBackoff();
+  }
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('openmusic:account-session-changed', resetSessionBootstrap);
+  window.addEventListener('openmusic:account-session-changed', () => resetSessionBootstrap({ clearBackoff: true }));
   window.addEventListener('openmusic:account-token-refreshed', () => {
-    if (isSessionBootstrapLoginRequired()) resetSessionBootstrap();
+    if (isSessionBootstrapLoginRequired()) resetSessionBootstrap({ clearBackoff: true });
   });
   window.addEventListener('storage', (event) => {
-    if (isAccountSessionRevisionEvent(event)) resetSessionBootstrap();
+    if (isAccountSessionRevisionEvent(event)) resetSessionBootstrap({ clearBackoff: true });
   });
 }
