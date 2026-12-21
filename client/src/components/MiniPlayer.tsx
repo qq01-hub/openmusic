@@ -312,10 +312,10 @@ export default memo(function MiniPlayer({
   }
 
   const playerBarClass = barClassName
-    ? `room-player-bar fixed bottom-0 left-0 right-0 z-40 pb-[env(safe-area-inset-bottom,0px)] ${barClassName}`
+    ? `room-player-bar fixed bottom-0 left-0 right-0 z-40 pb-[var(--om-safe-bottom,env(safe-area-inset-bottom,0px))] ${barClassName}`
     : transparentBar
-      ? 'room-player-bar fixed bottom-0 left-0 right-0 z-40 bg-black/25 pb-[env(safe-area-inset-bottom,0px)]'
-      : 'room-player-bar fixed bottom-0 left-0 right-0 z-40 glass pb-[env(safe-area-inset-bottom,0px)]';
+      ? 'room-player-bar fixed bottom-0 left-0 right-0 z-40 bg-black/25 pb-[var(--om-safe-bottom,env(safe-area-inset-bottom,0px))]'
+      : 'room-player-bar fixed bottom-0 left-0 right-0 z-40 glass pb-[var(--om-safe-bottom,env(safe-area-inset-bottom,0px))]';
 
   if (fmLoading || fmError) {
     return (

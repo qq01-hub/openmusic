@@ -1475,9 +1475,12 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
       local latest = redis.call('ZREVRANGE', KEYS[2], 0, 0, 'WITHSCORES')
       local latestIp = latest[1] or ''
       if latestIp == 'unknown' then latestIp = '' end
-      redis.call('HSET', KEYS[1], 'status', 'normal', 'score', 0, 'scoreAt', ARGV[1], 'scoreResetAt', ARGV[1], 'decisionAt', ARGV[1])
+      redis.call('HSET', KEYS[1], 'status', 'normal', 'score', 0, 'scoreAt', ARGV[1], 'scoreResetAt', ARGV[1], 'decisionAt', ARGV[1], 'humanTriggers', 0)
       if latestIp ~= '' then redis.call('HSET', KEYS[1], 'lastNetworkIp', latestIp, 'lastRequestIp', latestIp) end
       redis.call('HDEL', KEYS[1], 'blockedUntil', 'humanPending', 'humanCooldownUntil', 'lastHumanVerifiedAt')
+      -- 同步清零当日历史突发/拒绝/异常计数与 10 分钟切换滑窗，避免在线用户重置后下一请求立即反弹回高风险或自动转 watch
+      redis.call('HDEL', KEYS[11], 'denied', 'minutePeak', 'musicMinutePeak', 'urlIpMinutePeak', 'errors', 'clientErrors', 'authFailures', 'sessionShared', 'untrustedForwarded', 'automationClientRequests')
+      redis.call('DEL', KEYS[12], KEYS[13])
       redis.call('ZREM', KEYS[5], ARGV[2])
       redis.call('ZREM', KEYS[6], ARGV[2])
       redis.call('ZADD', KEYS[3], 0, ARGV[2])
@@ -1491,7 +1494,7 @@ export function createRiskControl({ getStore = getRedisClient, prefix = 'openmus
       redis.call('LTRIM', KEYS[8], 0, 99)
       redis.call('EXPIRE', KEYS[8], 7776000)
       return cjson.encode({ found = 1, latestIp = latestIp })
-    `, { keys: [profileKey(id), `${prefix}ips:${id}`, `${prefix}main-scores`, `${prefix}main-recent`, `${prefix}blocked-scores`, `${prefix}blocked-recent`, `${prefix}status:`, `${prefix}decisions:${id}`, `${prefix}scores`, `${prefix}day-scores:${dateKey(timestamp)}`], arguments: [String(timestamp), id, previousStatus, reason] }));
+    `, { keys: [profileKey(id), `${prefix}ips:${id}`, `${prefix}main-scores`, `${prefix}main-recent`, `${prefix}blocked-scores`, `${prefix}blocked-recent`, `${prefix}status:`, `${prefix}decisions:${id}`, `${prefix}scores`, `${prefix}day-scores:${dateKey(timestamp)}`, dailyKey(id, timestamp), `${prefix}music-ips:${id}`, `${prefix}music-ip-changes:${id}`], arguments: [String(timestamp), id, previousStatus, reason] }));
     const parsed = safeJsonParse(result, {});
     if (!parsed?.found) throw new RiskControlError('RISK_ACCOUNT_NOT_FOUND', '尚无账户风控记录', 404);
     return { ok: true, status: 'normal', score: 0, latestIp: parsed.latestIp || '', resetAt: timestamp };

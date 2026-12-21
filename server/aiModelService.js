@@ -1133,7 +1133,10 @@ export async function aiChatCompletions(options = {}) {
       return completion;
     } catch (error) {
       if (!isAiPoolFailoverError(error)) throw error;
-      markAiPoolFailure(pool.poolId, error);
+      // 本地上下文/思考预算超限允许回退到更大窗口的备用池，但不应把健康的模型池打入全局冷却或刷出模型池故障红警
+      if (!['AI_CONTEXT_BUDGET_EXCEEDED', 'AI_THINKING_BUDGET_INSUFFICIENT'].includes(error?.code)) {
+        markAiPoolFailure(pool.poolId, error);
+      }
       failures.push({ pool, error });
     }
   }

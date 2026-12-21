@@ -690,7 +690,7 @@ export default function AccountMusicLibraryDrawer({
     : 'border border-white/10 bg-white/[0.04] focus:border-white/25';
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center px-3 pt-[calc(var(--om-safe-top,env(safe-area-inset-top,0px))+0.75rem)] pb-[calc(var(--om-safe-bottom,env(safe-area-inset-bottom,0px))+1rem)] sm:p-4">
       <button
         type="button"
         className="absolute inset-0 room-feature-scrim"
@@ -701,7 +701,7 @@ export default function AccountMusicLibraryDrawer({
         role="dialog"
         aria-modal="true"
         aria-label="个人歌单与我喜欢"
-        className={`room-modal-panel om-scroll-dialog room-feature-dialog relative z-10 flex min-h-0 h-[min(86vh,760px)] w-full max-w-3xl flex-col overflow-hidden shadow-2xl animate-fade-in ${
+        className={`room-modal-panel om-scroll-dialog room-feature-dialog relative z-10 flex min-h-0 h-[min(86vh,760px)] max-h-[calc(100dvh-var(--om-safe-top,env(safe-area-inset-top,0px))-var(--om-safe-bottom,env(safe-area-inset-bottom,0px))-1.75rem)] sm:max-h-[min(86vh,760px)] w-full max-w-3xl flex-col overflow-hidden shadow-2xl animate-fade-in ${
           immersive ? immersiveGlassModal : 'rounded-2xl border border-white/10'
         }`}
         onClick={(event) => event.stopPropagation()}

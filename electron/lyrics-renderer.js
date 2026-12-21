@@ -25,7 +25,11 @@ const modeToggle = document.querySelector('#mode-toggle');
 const flFav = document.querySelector('#fl-fav');
 const flOrder = document.querySelector('#fl-order');
 const flOrderSvg = document.querySelector('#fl-order-svg');
+const flLock = document.querySelector('#fl-lock');
 const settingsBtn = document.querySelector('#settings');
+const lockedUnlockBtn = document.querySelector('#locked-unlock');
+const lockedControlBtn = document.querySelector('#locked-control');
+const lockedSettingsBtn = document.querySelector('#locked-settings');
 
 let dragging = false;
 let pulseHideTimer = null;
@@ -345,7 +349,21 @@ modeToggle?.addEventListener('contextmenu', (event) => {
 });
 flFav?.addEventListener('click', () => window.lyricsAPI.sendAction?.({ type: 'toggle-favorite' }));
 flOrder?.addEventListener('click', () => window.lyricsAPI.sendAction?.({ type: 'cycle-play-mode' }));
+flLock?.addEventListener('click', () => void window.lyricsAPI.toggleLock?.());
 settingsBtn?.addEventListener('click', () => void window.lyricsAPI.openSettings());
+
+lockedUnlockBtn?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  void window.lyricsAPI.toggleLock?.();
+});
+lockedControlBtn?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  void window.lyricsAPI.toggleControlPanel?.();
+});
+lockedSettingsBtn?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  void window.lyricsAPI.openSettings?.();
+});
 
 window.lyricsAPI.onUpdate(updateText);
 window.lyricsAPI.onPulse?.(showPulse);
@@ -354,6 +372,10 @@ window.lyricsAPI.onControlPanelState?.((open) => {
   shell.classList.toggle('is-panel-open', Boolean(open));
 });
 window.lyricsAPI.onLockUpdate((locked) => {
-  shell.classList.toggle('is-locked', locked);
+  shell.classList.toggle('is-locked', Boolean(locked));
   if (locked) shell.classList.remove('is-hovered');
+  else shell.classList.remove('is-locked-hover');
+});
+window.lyricsAPI.onLockedHover?.((hovering) => {
+  shell.classList.toggle('is-locked-hover', Boolean(hovering));
 });

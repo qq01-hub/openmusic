@@ -188,3 +188,8 @@ Socket 每次握手前恢复账户会话及身份 Cookie，服务重启或网络
 - 支持回调能力的客户端在发起 GitHub / Linux.do OAuth（含 `account-login`、`account-bind`、房主 `bind` 与 `recover`）时向 `/api/auth/{github|linuxdo}/start` 携带 `client=app|desktop` 与 `responseMode=json`，由系统浏览器打开授权页；服务端回调页不向外部浏览器写入业务会话 Cookie，仅生成绑定原客户端 HttpOnly 挑战 Cookie 的一次性短时 Redis 票据（180 秒过期），通过 `openmusic://auth/callback?provider=...&purpose=...&ticket=...` 唤回客户端（URL 不携带任何会话令牌或私钥）。
 - 客户端校验协议与票据格式后向可信顶层页面派发 `omNativeOAuthCallback`（或 Electron `onOAuthCallback`），网页携带本机 HttpOnly 挑战 Cookie 及既有 `X-OpenMusic-Device` 签名调用 `POST /api/auth/{github|linuxdo}/client-exchange` 原子核验并消费票据、签发客户端内 HttpOnly 会话 Cookie。旧版未注入回调能力标记的移动端壳自动回退至既有站内顶层跳转登录，普通网页浏览器保持原 `client=web` 流程不变。
 - 房主房间销毁（空房自动销毁、房主手动解散、管理员后台销毁以及空闲自建房复用清理）时，服务端将未播完的用户点播歌曲（当前曲若非自动漫游曲 + 待播队列，按 `source:id` 去重，上限 200 首）写入 Redis 键 `openmusic:owner:unfinished_songs:v1:<ownerKey>`（保留上限 15 天）；该房主下次开新房并进入房间时，`join_room` 响应追加可选字段 `unfinishedSongsPrompt`，网页仅向房主展示恢复确认弹窗，选择恢复调用 Socket `restore_unfinished_songs` 将歌曲重新加入队列并清除缓存，选择不恢复调用 `clear_unfinished_songs` 直接清除缓存；旧客户端忽略可选字段，无新增原生桥接命令。
+
+### 移动端底部安全区避让兼容
+
+- 新版移动端壳将 `SafeArea` 设为 `top: true, bottom: true` 以物理避开 Android 三键导航栏与全面屏手势区，并在可信顶层页面注入非凭据只读布尔标记 `window.__OPENMUSIC_NATIVE_SAFE_BOTTOM__ = true`；网页检测到该标记后将 `--om-safe-bottom` 置为 `0px`，避免叠加双倍底部留白。
+- 已安装的旧版 Android 壳（未注入 `__OPENMUSIC_NATIVE_SAFE_BOTTOM__`）在 WebView 返回 `env(safe-area-inset-bottom) = 0px` 时，由网页自动设置 `--om-safe-bottom: 48px` 兜底，使「我的收藏」分页条、个人歌单及底栏播放条无需重装 APK 即可避开底部三键导航栏；普通手机浏览器继续沿用系统 `env(safe-area-inset-bottom, 0px)`，原生桥接命令与协议无变化。

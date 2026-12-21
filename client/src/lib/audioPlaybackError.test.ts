@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyMediaPlaybackError } from './audioPlaybackError';
+import {
+  classifyMediaPlaybackError,
+  classifySongUrlFetchError,
+  getRateLimitRetryAfterSec,
+  isRateLimitPlaybackError,
+} from './audioPlaybackError';
 import { forgetAccountAccess, updateAccountAccess } from './accountAccessSession';
 import { resetSessionBootstrap } from './sessionBootstrap';
 
@@ -131,4 +136,19 @@ test('同源明确账户 401 续期成功后按临时故障重试且不触发掉
   } finally {
     env.restore();
   }
+});
+
+test('HTTP 429 与 ACCOUNT_RATE_LIMITED 归类为 temporary，绝不误判为 service 触发自动切歌', () => {
+  const rateLimitErr = Object.assign(new Error('请求额度已用尽，请稍后重试'), {
+    status: 429,
+    code: 'ACCOUNT_RATE_LIMITED',
+    retryAfterSec: 18,
+  });
+  assert.equal(isRateLimitPlaybackError(rateLimitErr), true);
+  assert.equal(getRateLimitRetryAfterSec(rateLimitErr), 18);
+  assert.equal(classifySongUrlFetchError(rateLimitErr), 'temporary');
+
+  const textOnlyErr = new Error('请求额度已用尽，请稍后重试');
+  assert.equal(isRateLimitPlaybackError(textOnlyErr), true);
+  assert.equal(classifySongUrlFetchError(textOnlyErr), 'temporary');
 });

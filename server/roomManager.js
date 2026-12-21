@@ -790,6 +790,9 @@ function destroyRoomNow(roomId) {
   void saveUnfinishedSongsForRoom(room, "auto_destroy").catch((err) => {
     console.error(`保存房间 ${id} 未播完歌曲失败:`, err?.message || err);
   });
+  void clearPermanentApplicationForRoom(id).catch((err) => {
+    console.error(`清理房间 ${id} 常驻申请失败:`, err?.message || err);
+  });
   rooms.delete(id);
   invalidateRoomsListCache();
   void deleteRoomChatImages(id).catch((err) => {

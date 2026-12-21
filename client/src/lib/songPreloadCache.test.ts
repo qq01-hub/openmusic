@@ -8,12 +8,17 @@ import {
   clearTrackCrossSource,
   getTrackCrossSourceFrom,
   isTrackCrossSource,
+  isTrackSourceError,
   markTrackCrossSource,
   rememberSongUrl,
+  resetUrlRateLimitCooldown,
+  resolveSongUrl,
   seedSharedSongUrl,
   syncActualQualityFromCache,
 } from './songPreloadCache';
 import { getTrackKey } from '../api/music';
+import { setAnonymousAccess } from './accountAccessSession';
+import { resetSessionBootstrap } from './sessionBootstrap';
 import type { QueueItem } from '../types';
 
 function makeNeteaseTrack(queueId: string, id = '518686034'): QueueItem {
@@ -155,4 +160,77 @@ test('首次注入跨源 QQ 共享链时自动过滤错配的网易音质标签�
 
   useAudioStore.getState().setActualMedia(key, { qualityLabel: null, source: null });
   clearSongUrlCache();
+});
+
+test('取链命中 HTTP 429 时进入冷却，不触发跨源搜歌或将歌曲标成源异常跳过', async () => {
+  clearSongUrlCache();
+  resetUrlRateLimitCooldown();
+  resetSessionBootstrap();
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      location: { origin: 'https://openmusic.test', href: 'https://openmusic.test/room/TEST' },
+      setTimeout,
+      clearTimeout,
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() { return true; },
+    },
+  });
+  setAnonymousAccess(true);
+
+  let metingUrlCount = 0;
+  let otherMetingCount = 0;
+  globalThis.fetch = (async (input) => {
+    const url = String(input);
+    if (url.includes('/api/session/bootstrap')) {
+      return new Response(JSON.stringify({ clientId: 'user_rate_limit_test' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/api/meting') && url.includes('type=url')) {
+      metingUrlCount += 1;
+      return new Response(JSON.stringify({
+        error: '请求额度已用尽，请稍后重试',
+        code: 'ACCOUNT_RATE_LIMITED',
+      }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json', 'Retry-After': '20' },
+      });
+    }
+    if (url.includes('/api/meting')) {
+      otherMetingCount += 1;
+    }
+    return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+
+  const song = makeNeteaseTrack('q-rate-limit-1', '99887766');
+  try {
+    await assert.rejects(
+      () => resolveSongUrl(song, { refresh: true }),
+      (err: unknown) => err instanceof TypeError,
+    );
+    // 命中 429 后仅发起 1 次 url 请求，绝不降级音质或发起跨源搜歌/拉歌词
+    assert.equal(metingUrlCount, 1);
+    assert.equal(otherMetingCount, 0);
+    assert.equal(isTrackSourceError(song), false);
+
+    // 冷却期内再次调用 resolveSongUrl 直接本地退避，不继续发网络请求
+    await assert.rejects(
+      () => resolveSongUrl(makeNeteaseTrack('q-rate-limit-2', '99887767'), { refresh: true }),
+      (err: unknown) => err instanceof TypeError,
+    );
+    assert.equal(metingUrlCount, 1);
+    assert.equal(otherMetingCount, 0);
+  } finally {
+    setAnonymousAccess(false);
+    resetSessionBootstrap();
+    globalThis.fetch = originalFetch;
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+    resetUrlRateLimitCooldown();
+    clearSongUrlCache();
+  }
 });

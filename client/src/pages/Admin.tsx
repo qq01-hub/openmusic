@@ -93,6 +93,7 @@ import {
   type AdminRoomStatusFilter,
 } from './admin/utils';
 import { SOFT_BLOCK_CODE_HELP } from '../lib/softBlock';
+import { sanitizeAnnouncementImageUrl } from '../lib/siteAnnouncement';
 import './admin/AdminShell.css';
 
 const RuntimeConfigPanel = lazy(() => import('./admin/RuntimeConfigPanel'));
@@ -243,6 +244,7 @@ function AdminPage() {
   const [annEnabled, setAnnEnabled] = useState(false);
   const [annTitle, setAnnTitle] = useState('站点公告');
   const [annText, setAnnText] = useState('');
+  const [annImageUrl, setAnnImageUrl] = useState('');
   const [annBumpId, setAnnBumpId] = useState(false);
   const [annSaving, setAnnSaving] = useState(false);
   const [donations, setDonations] = useState<DonationEntry[]>([]);
@@ -486,6 +488,7 @@ function AdminPage() {
         setAnnEnabled(res.announcement.enabled);
         setAnnTitle(res.announcement.title || '站点公告');
         setAnnText(res.announcement.text || '');
+        setAnnImageUrl(res.announcement.imageUrl || '');
       } catch {
         // 拉取失败不阻塞面板，保存时仍可覆盖
       }
@@ -578,12 +581,14 @@ function AdminPage() {
           enabled: annEnabled,
           title: annTitle.trim(),
           text: annText.trim(),
+          imageUrl: annImageUrl.trim(),
           bumpId: annBumpId,
         }),
       });
       setAnnEnabled(res.announcement.enabled);
       setAnnTitle(res.announcement.title);
       setAnnText(res.announcement.text);
+      setAnnImageUrl(res.announcement.imageUrl || '');
       setAnnBumpId(false);
       const hint = res.announcement.enabled
         ? (annBumpId ? '已保存并作为新公告发布（所有用户重新弹窗）' : '已保存')
@@ -594,7 +599,7 @@ function AdminPage() {
     } finally {
       setAnnSaving(false);
     }
-  }, [annBumpId, annEnabled, annSaving, annText, annTitle, message]);
+  }, [annBumpId, annEnabled, annImageUrl, annSaving, annText, annTitle, message]);
 
   const dissolveRoom = useCallback(async (room: AdminRoom) => {
     setDeletingId(room.id);
@@ -2351,7 +2356,10 @@ function AdminPage() {
                               <Input value={annTitle} onChange={(e) => setAnnTitle(e.target.value)} maxLength={40} />
                             </Form.Item>
                             <Form.Item label="公告内容">
-                              <Input.TextArea value={annText} onChange={(e) => setAnnText(e.target.value)} maxLength={4000} rows={6} placeholder="支持多行文本，留空且启用时无法保存" />
+                              <Input.TextArea value={annText} onChange={(e) => setAnnText(e.target.value)} maxLength={4000} rows={6} placeholder="支持多行文本、### 标题、- 列表与 **加粗**" />
+                            </Form.Item>
+                            <Form.Item label="公告配图地址（可选）" extra="支持站内路径（如 /announcement-alipay-redpacket.jpg）或 HTTPS 图片链接，留空则不显示图片">
+                              <Input value={annImageUrl} onChange={(e) => setAnnImageUrl(e.target.value)} maxLength={512} allowClear placeholder="/announcement-alipay-redpacket.jpg" />
                             </Form.Item>
                             <Space wrap style={{ justifyContent: 'space-between', width: '100%' }}>
                               <Checkbox checked={annBumpId} onChange={(e) => setAnnBumpId(e.target.checked)}>
@@ -2360,7 +2368,7 @@ function AdminPage() {
                               <Button
                                 type="primary"
                                 loading={annSaving}
-                                disabled={annEnabled && !annText.trim()}
+                                disabled={annEnabled && !annText.trim() && !annImageUrl.trim()}
                                 onClick={() => void saveAnnouncement()}
                               >
                                 保存公告
@@ -2379,7 +2387,17 @@ function AdminPage() {
                               </Tag>
                             </div>
                             <div className="admin-ann-preview__body">
-                              {annText.trim() ? annText : '在左侧输入公告内容后，这里会实时展示用户进入首页时看到的弹窗正文排版。'}
+                              {annText.trim()
+                                ? annText
+                                : (!annImageUrl.trim() ? '在左侧输入公告内容或配图地址后，这里会实时展示用户进入首页时看到的弹窗排版。' : null)}
+                              {(() => {
+                                const previewImg = sanitizeAnnouncementImageUrl(annImageUrl);
+                                return previewImg ? (
+                                  <div className="admin-ann-preview__image">
+                                    <img src={previewImg} alt="公告配图预览" />
+                                  </div>
+                                ) : null;
+                              })()}
                             </div>
                             <div className="admin-ann-preview__footer">
                               <span>我知道了</span>

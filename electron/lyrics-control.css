@@ -287,7 +287,7 @@ html, body {
 .extension-rail {
   width: 40px;
   height: 100%;
-  padding: 6px 4px;
+  padding: 5px 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -304,9 +304,9 @@ html, body {
 
 .rail-btn {
   width: 32px;
-  height: 28px;
+  height: 22px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--panel-fg);
   opacity: 0.82;
@@ -315,6 +315,15 @@ html, body {
   justify-content: center;
   cursor: pointer;
   transition: opacity 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.rail-btn.is-locked-active {
+  opacity: 1;
+  color: #f5a524;
+}
+
+.control-ensemble.theme-light .rail-btn.is-locked-active {
+  color: #d97706;
 }
 
 .rail-btn:hover:not(:disabled) {

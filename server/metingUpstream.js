@@ -179,7 +179,7 @@ let upstreamSignature = '';
 
 let rrCursor = 0;
 
-const METING_RUNTIME_EVENT_THROTTLE_MS = 30_000;
+const METING_RUNTIME_EVENT_THROTTLE_MS = 120_000;
 const lastMetingRuntimeEventAt = new Map();
 
 function pushRecentError(upstream, message, query = {}) {
@@ -700,16 +700,23 @@ async function requestUpstream(upstream, query, options, timeoutMs) {
   throw lastError || new Error('音源请求失败');
 }
 
-function markFailure(upstream, err, query = {}, status = Number(err?.status || 0)) {
+const TRANSIENT_PLATFORM_UPSTREAM_CODES = new Set(['UPSTREAM_REQUEST_FAILED', 'UPSTREAM_TIMEOUT']);
+
+function markFailure(upstream, err, query = {}, status = Number(err?.status || 0), failureCode = '') {
   upstream.failCount += 1;
   const singleEnabledUpstream = upstreams.filter((u) => !u.disabled).length <= 1;
-  if (isNonRetryableUpstreamError(err) && singleEnabledUpstream && upstreams.includes(upstream)) {
-    upstream.consecutiveTimeouts = (upstream.consecutiveTimeouts || 0) + 1;
-    if (upstream.consecutiveTimeouts >= 3) {
-      upstream.cooldownUntil = Date.now() + FAIL_COOLDOWN_MS;
+  const code = String(failureCode || err?.code || '').trim();
+  if (singleEnabledUpstream && upstreams.includes(upstream)) {
+    // 单节点部署时，Meting 自身仍在线且返回结构化平台级上游波动（如 QQ 搜索偶发 502）不熔断全站节点；
+    // 真实超时或 5xx/网络断开需连续 3 次才进入冷却，避免单次抖动导致运维诊断红警和全平台停摆。
+    if (!TRANSIENT_PLATFORM_UPSTREAM_CODES.has(code)) {
+      upstream.consecutiveFailures = (upstream.consecutiveFailures || 0) + 1;
+      if (upstream.consecutiveFailures >= 3) {
+        upstream.cooldownUntil = Date.now() + FAIL_COOLDOWN_MS;
+      }
     }
   } else {
-    upstream.consecutiveTimeouts = 0;
+    upstream.consecutiveFailures = 0;
     upstream.cooldownUntil = Date.now() + FAIL_COOLDOWN_MS;
   }
   if (status === 500 && query.type === 'search' && getMetingRequestContext().musicSuggestions === true) return;
@@ -724,7 +731,7 @@ function markSoftFailure(upstream, message, query = {}) {
 
 function markSuccess(upstream) {
   upstream.okCount += 1;
-  upstream.consecutiveTimeouts = 0;
+  upstream.consecutiveFailures = 0;
   upstream.cooldownUntil = 0;
   // 保留 lastError / recentErrors，方便后台查看历史失败
 }
@@ -822,7 +829,7 @@ async function fetchMetingApiUncached(query, options = {}, timeoutMs = 10000) {
           businessFailureResponse = response;
           continue;
         }
-        markFailure(upstream, `${failure.code}：${failure.error}`, query, response.status);
+        markFailure(upstream, `${failure.code}：${failure.error}`, query, response.status, failure.code);
         lastError = Object.assign(new Error(failure.error), failure);
         continue;
       }
@@ -835,7 +842,7 @@ async function fetchMetingApiUncached(query, options = {}, timeoutMs = 10000) {
         if (isMetingBusinessFailure(failure.code)) {
           markSoftFailure(upstream, failure.error, query);
         } else {
-          markFailure(upstream, `${failure.code}：${failure.error}`, query, failure.status);
+          markFailure(upstream, `${failure.code}：${failure.error}`, query, failure.status, failure.code);
         }
         lastError = Object.assign(new Error(failure.error), failure);
         continue;
@@ -1008,7 +1015,7 @@ async function probeUpstream(upstream) {
       return;
     }
     const wasUnhealthy = Date.now() < upstream.cooldownUntil;
-    upstream.consecutiveTimeouts = 0;
+    upstream.consecutiveFailures = 0;
     upstream.cooldownUntil = 0;
     // 不清除 lastError / recentErrors，后台仍可查看历史失败
     upstream.lastProbeOk = true;

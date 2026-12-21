@@ -1,11 +1,13 @@
 import { Fragment, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Megaphone, X } from 'lucide-react';
+import { sanitizeAnnouncementImageUrl } from '../lib/siteAnnouncement';
 
 interface Props {
   open: boolean;
   title?: string;
   text: string;
+  imageUrl?: string;
   onClose: () => void;
 }
 
@@ -92,11 +94,13 @@ function renderAnnouncementBody(text: string): ReactNode {
   return <div className="space-y-2">{blocks}</div>;
 }
 
-export default function SiteAnnouncementPopup({ open, title = '站点公告', text, onClose }: Props) {
-  if (!open || !text.trim()) return null;
+export default function SiteAnnouncementPopup({ open, title = '站点公告', text, imageUrl, onClose }: Props) {
+  const safeImageUrl = sanitizeAnnouncementImageUrl(imageUrl);
+  const hasText = Boolean(text.trim());
+  if (!open || (!hasText && !safeImageUrl)) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 pb-[calc(1rem+var(--om-safe-bottom,env(safe-area-inset-bottom,0px)))]">
       <button
         type="button"
         className="absolute inset-0 room-feature-scrim"
@@ -121,8 +125,20 @@ export default function SiteAnnouncementPopup({ open, title = '站点公告', te
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="max-h-[min(62vh,460px)] overflow-y-auto pr-1">
-          {renderAnnouncementBody(text)}
+        <div className="max-h-[min(68vh,520px)] space-y-4 overflow-y-auto pr-1">
+          {hasText && renderAnnouncementBody(text)}
+          {safeImageUrl && (
+            <div className="rounded-xl border border-white/10 bg-black/25 p-2.5 text-center">
+              <img
+                src={safeImageUrl}
+                alt={`${title} 配图`}
+                loading="eager"
+                decoding="async"
+                className="mx-auto max-h-[min(46vh,360px)] w-auto max-w-full rounded-lg object-contain shadow-lg"
+              />
+              <p className="mt-2 text-[11px] text-white/55">手机端可长按保存图片后扫码</p>
+            </div>
+          )}
         </div>
         <button
           type="button"

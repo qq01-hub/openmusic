@@ -539,6 +539,69 @@ html, body {
   stroke: var(--heart-active);
 }
 
+/* 锁定穿透态悬停浮出的快捷解锁/控播/设置胶囊 */
+.lock-dock {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 4px;
+  border-radius: 999px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.lyrics-shell.is-floating .lock-dock {
+  top: 6px;
+  right: 6px;
+  transform: none;
+}
+
+.lyrics-shell.is-floating .lock-dock-btn--control {
+  display: none;
+}
+
+.lyrics-shell.is-locked.is-locked-hover .lock-dock {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.lock-dock-btn {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--panel-fg);
+  opacity: 0.88;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+
+.lock-dock-btn:hover {
+  opacity: 1;
+  background: var(--rail-hover);
+}
+
+.lock-dock-btn--unlock {
+  color: #f5a524;
+}
+
+.lyrics-shell.theme-light .lock-dock-btn--unlock {
+  color: #d97706;
+}
+
 /* 轻提示气泡 */
 .lyrics-pulse {
   position: absolute;

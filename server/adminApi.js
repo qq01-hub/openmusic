@@ -1632,6 +1632,7 @@ export function mountAdminApi(app, {
       enabled: Boolean(req.body?.enabled),
       title: req.body?.title,
       text: req.body?.text,
+      imageUrl: req.body?.imageUrl,
       bumpId: Boolean(req.body?.bumpId),
     });
     if (!result.success) {
@@ -1640,6 +1641,7 @@ export function mountAdminApi(app, {
     audit('set_announcement', {
       enabled: result.announcement.enabled,
       announcementId: result.announcement.id,
+      hasImage: Boolean(result.announcement.imageUrl),
     }, ip);
     res.json({ ok: true, announcement: result.announcement });
   });

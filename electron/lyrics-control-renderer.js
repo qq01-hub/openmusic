@@ -20,6 +20,8 @@ const railMode = document.getElementById('rail-mode');
 const railFav = document.getElementById('rail-fav');
 const railOrder = document.getElementById('rail-order');
 const orderSvg = document.getElementById('order-svg');
+const railLock = document.getElementById('rail-lock');
+const lockSvg = document.getElementById('lock-svg');
 const railSettings = document.getElementById('rail-settings');
 
 let loadedCover = '';
@@ -175,7 +177,23 @@ railMode.addEventListener('contextmenu', (event) => {
 });
 railFav.addEventListener('click', () => window.lyricsAPI.sendAction({ type: 'toggle-favorite' }));
 railOrder.addEventListener('click', () => window.lyricsAPI.sendAction({ type: 'cycle-play-mode' }));
+railLock?.addEventListener('click', () => void window.lyricsAPI.toggleLock());
 railSettings.addEventListener('click', () => void window.lyricsAPI.openSettings());
+
+function renderLockState(locked) {
+  if (!railLock || !lockSvg) return;
+  const isLocked = Boolean(locked);
+  railLock.classList.toggle('is-locked-active', isLocked);
+  railLock.title = isLocked
+    ? '已开启锁定穿透：点击解锁 (Alt+Shift+K)'
+    : '锁定歌词位置并开启鼠标穿透 (Alt+Shift+K)';
+  lockSvg.innerHTML = isLocked
+    ? '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'
+    : '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>';
+}
+
+window.lyricsAPI.onLockUpdate?.(renderLockState);
+void window.lyricsAPI.getLocked?.().then(renderLockState);
 
 window.lyricsAPI.onUpdate((payload) => {
   if (!payload) return;

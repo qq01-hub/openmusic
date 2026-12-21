@@ -145,6 +145,43 @@ function lockLyricsBounds(bounds, targetSize = TRAY_LYRICS_BOUNDS) {
   };
 }
 
+/**
+ * 锁定穿透状态下，鼠标移入歌词区域时右侧浮出的解锁/控播/设置胶囊命中热区。
+ * 仅在该小矩形内临时恢复鼠标响应，其余歌词主体区域继续保持穿透。
+ */
+function computeLockedDockHitRect(bounds, mode = 'taskbar') {
+  if (!bounds || !Number.isFinite(bounds.x) || !Number.isFinite(bounds.y)) {
+    return { x: 0, y: 0, width: 0, height: 0 };
+  }
+  const width = Math.max(0, Number(bounds.width) || 0);
+  const height = Math.max(0, Number(bounds.height) || 0);
+  if (mode === 'floating') {
+    const dockW = Math.min(width, 96);
+    const dockH = Math.min(height, 42);
+    return {
+      x: Math.round(bounds.x + width - dockW),
+      y: Math.round(bounds.y),
+      width: Math.round(dockW),
+      height: Math.round(dockH),
+    };
+  }
+  const dockW = Math.min(width, 108);
+  return {
+    x: Math.round(bounds.x + width - dockW),
+    y: Math.round(bounds.y),
+    width: Math.round(dockW),
+    height: Math.round(height),
+  };
+}
+
+function isPointInRect(point, rect) {
+  if (!point || !rect) return false;
+  return point.x >= rect.x
+    && point.x <= rect.x + rect.width
+    && point.y >= rect.y
+    && point.y <= rect.y + rect.height;
+}
+
 function shouldHideToTray(isQuitting) {
   return !isQuitting;
 }
@@ -159,5 +196,7 @@ module.exports = {
   computeControlPanelPosition,
   constrainBoundsToDisplay,
   lockLyricsBounds,
+  computeLockedDockHitRect,
+  isPointInRect,
   shouldHideToTray,
 };

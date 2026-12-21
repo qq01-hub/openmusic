@@ -756,7 +756,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
       />
       <div
         ref={emojiPickerPortalRef}
-        className={`room-feature-dialog absolute inset-x-0 bottom-0 flex flex-col rounded-t-2xl border-t border-white/15 p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] shadow-2xl ${emojiPickerTab === 'search' ? '' : 'h-[min(68vh,480px)]'}`}
+        className={`room-feature-dialog absolute inset-x-0 bottom-0 flex flex-col rounded-t-2xl border-t border-white/15 p-2 pb-[calc(0.5rem+var(--om-safe-bottom,env(safe-area-inset-bottom,0px)))] shadow-2xl ${emojiPickerTab === 'search' ? '' : 'h-[min(68vh,480px)]'}`}
         style={emojiPickerTab === 'search' ? { height: STICKER_SEARCH_PICKER_HEIGHT } : undefined}
       >
         {renderEmojiPickerContent('grid min-h-0 flex-1 grid-cols-8 gap-0.5 overflow-y-auto overscroll-contain px-0.5 py-0.5')}

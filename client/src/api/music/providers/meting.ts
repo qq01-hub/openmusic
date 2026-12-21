@@ -97,9 +97,25 @@ function parseMetingErrorInfo(text: string): { message: string; code: string } {
   return { message: trimmed, code: '' };
 }
 
+function parseRetryAfterSec(res: Response): number {
+  const raw = res.headers?.get?.('Retry-After') || res.headers?.get?.('retry-after') || '';
+  if (!raw.trim()) return 0;
+  const numeric = Number(raw.trim());
+  if (Number.isFinite(numeric) && numeric > 0) {
+    return Math.min(300, Math.ceil(numeric));
+  }
+  const dateMs = Date.parse(raw);
+  if (Number.isFinite(dateMs)) {
+    const diffSec = Math.ceil((dateMs - Date.now()) / 1000);
+    if (diffSec > 0) return Math.min(300, diffSec);
+  }
+  return 0;
+}
+
 async function createMetingHttpError(res: Response, bodyText?: string): Promise<Error> {
   const rawText = bodyText !== undefined ? bodyText : await res.text().catch(() => '');
   const info = parseMetingErrorInfo(rawText);
+  const retryAfterSec = res.status === 429 ? parseRetryAfterSec(res) : 0;
   const authDenied = isExplicitAccountDenial({ code: info.code, status: res.status }) || (res.status === 401 && info.code.startsWith('ACCOUNT_'));
   if (authDenied) {
     return Object.assign(new Error(info.message || '请先登录账户'), {
@@ -107,7 +123,11 @@ async function createMetingHttpError(res: Response, bodyText?: string): Promise<
       status: res.status,
     });
   }
-  return new Error(info.message || 'API 请求失败');
+  return Object.assign(new Error(info.message || 'API 请求失败'), {
+    ...(info.code ? { code: info.code } : {}),
+    status: res.status,
+    ...(retryAfterSec > 0 ? { retryAfterSec } : {}),
+  });
 }
 
 function throwIfSourceUnavailable(message: string): void {
@@ -248,7 +268,7 @@ function createMetingProvider(
       const text = (await res.text()).trim();
       if (!res.ok) {
         const httpError = await createMetingHttpError(res, text);
-        if (res.status === 401 || isExplicitAccountDenial(httpError)) throw httpError;
+        if (res.status === 401 || res.status === 429 || isExplicitAccountDenial(httpError)) throw httpError;
         const errMsg = parseMetingErrorMessage(text);
         throwIfSourceUnavailable(errMsg);
         throw httpError;

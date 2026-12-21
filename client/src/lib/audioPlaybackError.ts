@@ -18,6 +18,44 @@ export function isAuthPlaybackError(error: unknown): boolean {
   return false;
 }
 
+const RATE_LIMIT_ERROR_CODES = new Set([
+  'ACCOUNT_RATE_LIMITED',
+  'ACCOUNT_DEVICE_RATE_LIMITED',
+  'RATE_LIMITED',
+]);
+
+export function isRateLimitPlaybackError(error: unknown): boolean {
+  if (error && typeof error === 'object') {
+    const status = (error as { status?: unknown }).status;
+    if (status === 429) return true;
+    const code = typeof (error as { code?: unknown }).code === 'string'
+      ? (error as { code: string }).code.trim()
+      : '';
+    if (RATE_LIMIT_ERROR_CODES.has(code)) return true;
+  }
+  if (error instanceof Error) {
+    const message = error.message.toLowerCase();
+    if (
+      message.includes('请求额度已用尽')
+      || message.includes('过于频繁')
+      || message.includes('rate limit')
+      || message.includes('too many requests')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function getRateLimitRetryAfterSec(error: unknown): number {
+  if (!error || typeof error !== 'object') return 0;
+  const candidate = Number(
+    (error as { retryAfterSec?: unknown; retryAfter?: unknown }).retryAfterSec
+    ?? (error as { retryAfter?: unknown }).retryAfter,
+  );
+  return Number.isFinite(candidate) && candidate > 0 ? Math.min(300, Math.ceil(candidate)) : 0;
+}
+
 // 媒体 CDN 的 403 通常表示签名过期/鉴权失效，不能按网络抖动无限重试旧地址。
 const SERVICE_HTTP_STATUSES = new Set([403, 404, 502]);
 const URL_PROBE_TIMEOUT_MS = 5000;
@@ -157,6 +195,7 @@ export function classifySongUrlFetchFailure(url: string | null | undefined): Pla
 
 export function classifySongUrlFetchError(error: unknown): PlaybackErrorClass {
   if (isAuthPlaybackError(error) || isSessionBootstrapLoginRequired()) return 'auth';
+  if (isRateLimitPlaybackError(error)) return 'temporary';
   if (error instanceof SourceUnavailableError) return 'service';
   if (error instanceof Error && isSourceUnavailableMessage(error.message)) return 'service';
   if (error instanceof TypeError) return 'temporary';

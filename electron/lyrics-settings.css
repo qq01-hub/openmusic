@@ -92,8 +92,9 @@ select:focus {
 
 .toggles {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px 14px;
   min-height: 24px;
   padding: 1px 0;
 }

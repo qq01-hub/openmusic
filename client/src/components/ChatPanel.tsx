@@ -369,7 +369,7 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
         onClick={() => setShowMutePicker(false)}
         aria-label="关闭禁言管理"
       />
-      <div className="room-feature-dialog absolute inset-x-0 bottom-0 flex max-h-[min(75vh,480px)] flex-col rounded-t-2xl border-t border-white/10 p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] shadow-2xl animate-fade-in">
+      <div className="room-feature-dialog absolute inset-x-0 bottom-0 flex max-h-[min(75vh,480px)] flex-col rounded-t-2xl border-t border-white/10 p-4 pb-[calc(1rem+var(--om-safe-bottom,env(safe-area-inset-bottom,0px)))] shadow-2xl animate-fade-in">
         <ChatMutePicker
           slice={chatRoomSlice}
           myUserId={myUserId}

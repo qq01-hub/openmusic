@@ -45,7 +45,12 @@ test('resetRisk resets one account and returns the retained latest IP', async ()
   assert.equal(evaluated.arguments[2], 'blocked');
   assert.equal(evaluated.arguments[3], '人工复核后解除误报');
   assert.equal(evaluated.keys[8], 'openmusic:risk:v1:scores');
+  assert.equal(evaluated.keys[10].startsWith('openmusic:risk:v1:day-cn:acct_1234567890abcdef:'), true);
+  assert.equal(evaluated.keys[11], 'openmusic:risk:v1:music-ips:acct_1234567890abcdef');
+  assert.equal(evaluated.keys[12], 'openmusic:risk:v1:music-ip-changes:acct_1234567890abcdef');
   assert.equal(scriptText.includes("redis.call('ZADD', KEYS[9], 0, ARGV[2])"), true);
+  assert.equal(scriptText.includes("'humanTriggers', 0"), true);
+  assert.equal(scriptText.includes("redis.call('HDEL', KEYS[11], 'denied'"), true);
 });
 
 test('mobile network switching across 4G/Wi-Fi and dual-stack IPs does not reach high risk threshold', () => {

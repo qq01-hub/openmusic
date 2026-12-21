@@ -2131,7 +2131,7 @@ export async function handleRoomAiChat(params = {}) {
         messages,
         ...(!closing ? { tools, tool_choice: 'auto' } : {}),
         max_tokens: 1024,
-        maxInputTokens: 16384,
+        maxInputTokens: 32768,
         temperature: 0.78,
         timeoutMs: 45000,
       });

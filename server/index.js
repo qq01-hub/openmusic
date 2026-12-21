@@ -1433,13 +1433,17 @@ async function resolveMediaProxyFetchUrl(fetchUrl, thumbPx = 0) {
   if (!query) return fetchUrl;
 
   try {
-    const resolved = await resolveMetingMediaUrl(query);
+    const resolved = query.type === 'pic'
+      ? await resolveCachedMetingCover(query)
+      : await resolveMetingMediaUrl(query);
     if (query.type === 'pic' && thumbPx > 0) {
       return resizeCoverForThumb(resolved, thumbPx);
     }
     return resolved;
   } catch (err) {
-    console.error(`Meting ${query.type} resolve error:`, err.message);
+    if (!(query.type === 'pic' && (err?.cachedMiss || isCacheableMetingCoverMiss(err)))) {
+      console.error(`Meting ${query.type} resolve error:`, err?.message || err);
+    }
     return fetchUrl;
   }
 }

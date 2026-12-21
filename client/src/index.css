@@ -64,6 +64,7 @@
 
 :root {
   --om-safe-top: env(safe-area-inset-top, 0px);
+  --om-safe-bottom: env(safe-area-inset-bottom, 0px);
   --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
   --om-spring: linear(
     0, .008 1.1%, .03 2.2%, .118 4.6%, .43 9.6%, .657 13.4%, .84 17.4%,
@@ -1120,6 +1121,11 @@ body {
   /* 原生壳（Flutter SafeArea）与 Android 非全屏视口已由系统避开状态栏，避免重复叠加顶部留白 */
   html.om-native-safe-top {
     --om-safe-top: 0px;
+  }
+
+  /* 新版原生壳已由 Flutter SafeArea(bottom: true) 避开系统导航栏，避免重复叠加底部留白 */
+  html.om-native-safe-bottom {
+    --om-safe-bottom: 0px;
   }
 
   .safe-top {
@@ -4757,7 +4763,7 @@ body.immersive-mode #hand-canvas {
   .room-player-bar:not(.room-chrome-bar--ambient) {
     left: 10px;
     right: 10px;
-    bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    bottom: max(10px, var(--om-safe-bottom, env(safe-area-inset-bottom, 0px)));
     padding-bottom: 0;
     border-radius: 22px;
     border: 1px solid color-mix(in srgb, var(--lg-rim-tint) 14%, transparent);
@@ -5777,7 +5783,7 @@ html.om-glass-reduced .room-player-bar:not(.room-chrome-bar--ambient) {
     border-left: 0;
     border-right: 0;
     border-bottom: 0;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: var(--om-safe-bottom, env(safe-area-inset-bottom, 0px));
   }
 
   html.om-glass-reduced .room-player-bar:not(.room-chrome-bar--ambient) .om-player-progress-wrap {

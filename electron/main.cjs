@@ -4,8 +4,10 @@ const path = require('node:path');
 const {
   LYRICS_CONTROL_PANEL_BOUNDS,
   computeControlPanelPosition,
+  computeLockedDockHitRect,
   computeTaskbarSlotPosition,
   constrainBoundsToDisplay,
+  isPointInRect,
   lockLyricsBounds,
   resolveLyricsWindowSize,
   shouldHideToTray,
@@ -59,6 +61,12 @@ let lyricsPreferencesPath = '';
 let lyricsDragOffset = null;
 let isAdjustingLyricsBounds = false;
 let saveLyricsPrefsTimer = null;
+let lyricsTopmostTimer = null;
+let lyricsTopmostBurstTimer = null;
+let lyricsLockedPointerTimer = null;
+let lyricsLockedHovering = false;
+let lyricsLockedInteractive = false;
+let lyricsContextMenuOpen = false;
 let lastLyrics = {
   title: 'OpenMusic',
   artist: '',
@@ -91,6 +99,7 @@ const VALID_PLAY_MODES = new Set([
 ]);
 const VALID_LYRICS_ACTIONS = new Set(['open-app', 'toggle-play', 'prev', 'next', 'seek', 'toggle-favorite', 'cycle-play-mode']);
 const GLOBAL_FAVORITE_SHORTCUT = 'Alt+Shift+L';
+const GLOBAL_LOCK_SHORTCUT = 'Alt+Shift+K';
 const PULSE_KINDS = new Set(['like', 'favorite', 'coincidence', 'info']);
 
 function sanitizeLyricsPulse(value) {
@@ -343,16 +352,128 @@ function currentLyricsDisplay() {
   return screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay();
 }
 
+function stopLyricsTopmostGuard() {
+  if (lyricsTopmostTimer) {
+    clearInterval(lyricsTopmostTimer);
+    lyricsTopmostTimer = null;
+  }
+  if (lyricsTopmostBurstTimer) {
+    clearTimeout(lyricsTopmostBurstTimer);
+    lyricsTopmostBurstTimer = null;
+  }
+}
+
+function ensureLyricsTopmost() {
+  if (!lyricsWindow || lyricsWindow.isDestroyed() || !lyricsWindow.isVisible()) return;
+  if (lyricsDragOffset || lyricsContextMenuOpen) return;
+  const isTaskbar = lyricsStyle.mode !== 'floating';
+  if (isTaskbar) {
+    lyricsWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+    if (process.platform === 'win32') {
+      lyricsWindow.moveTop();
+    }
+  } else {
+    lyricsWindow.setAlwaysOnTop(true, 'floating');
+  }
+  if (lyricsControlWindow && !lyricsControlWindow.isDestroyed() && lyricsControlWindow.isVisible()) {
+    lyricsControlWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+    if (process.platform === 'win32') lyricsControlWindow.moveTop();
+  }
+  if (lyricsSettingsWindow && !lyricsSettingsWindow.isDestroyed() && lyricsSettingsWindow.isVisible()) {
+    lyricsSettingsWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+    if (process.platform === 'win32') lyricsSettingsWindow.moveTop();
+  }
+}
+
+function scheduleLyricsTopmostRestore(delayMs = 140) {
+  if (!lyricsWindow || lyricsWindow.isDestroyed() || lyricsStyle.mode === 'floating') return;
+  if (lyricsTopmostBurstTimer) clearTimeout(lyricsTopmostBurstTimer);
+  lyricsTopmostBurstTimer = setTimeout(() => {
+    lyricsTopmostBurstTimer = null;
+    ensureLyricsTopmost();
+  }, delayMs);
+}
+
+function syncLyricsTopmostGuard() {
+  const shouldGuard = Boolean(
+    process.platform === 'win32'
+    && lyricsWindow
+    && !lyricsWindow.isDestroyed()
+    && lyricsStyle.mode !== 'floating',
+  );
+  if (!shouldGuard) {
+    stopLyricsTopmostGuard();
+    return;
+  }
+  if (!lyricsTopmostTimer) {
+    lyricsTopmostTimer = setInterval(ensureLyricsTopmost, 800);
+  }
+}
+
+function stopLockedPointerWatcher() {
+  if (lyricsLockedPointerTimer) {
+    clearInterval(lyricsLockedPointerTimer);
+    lyricsLockedPointerTimer = null;
+  }
+  const wasHovering = lyricsLockedHovering;
+  lyricsLockedHovering = false;
+  lyricsLockedInteractive = false;
+  if (wasHovering) {
+    sendToWindow(lyricsWindow, 'lyrics-locked-hover', false);
+  }
+}
+
+function pollLockedPointerState() {
+  if (!lyricsLocked || !lyricsWindow || lyricsWindow.isDestroyed() || !lyricsWindow.isVisible()) {
+    stopLockedPointerWatcher();
+    return;
+  }
+  const cursor = screen.getCursorScreenPoint();
+  const bounds = lyricsWindow.getBounds();
+  const insideWindow = isPointInRect(cursor, bounds);
+  if (insideWindow !== lyricsLockedHovering) {
+    lyricsLockedHovering = insideWindow;
+    sendToWindow(lyricsWindow, 'lyrics-locked-hover', insideWindow);
+  }
+  const dockRect = computeLockedDockHitRect(bounds, lyricsStyle.mode);
+  const inDock = insideWindow && isPointInRect(cursor, dockRect);
+  if (inDock !== lyricsLockedInteractive) {
+    lyricsLockedInteractive = inDock;
+    if (inDock) {
+      lyricsWindow.setIgnoreMouseEvents(false);
+      ensureLyricsTopmost();
+    } else {
+      lyricsWindow.setIgnoreMouseEvents(true, { forward: true });
+    }
+  }
+}
+
+function syncLockedPointerWatcher() {
+  if (!lyricsLocked || !lyricsWindow || lyricsWindow.isDestroyed()) {
+    stopLockedPointerWatcher();
+    return;
+  }
+  if (!lyricsLockedPointerTimer) {
+    lyricsLockedPointerTimer = setInterval(pollLockedPointerState, 100);
+  }
+  pollLockedPointerState();
+}
+
 function applyLyricsWindowInteractivity() {
   if (!lyricsWindow || lyricsWindow.isDestroyed()) return;
   const isTaskbar = lyricsStyle.mode !== 'floating';
-  lyricsWindow.setAlwaysOnTop(true, isTaskbar ? 'screen-saver' : 'floating');
+  lyricsWindow.setAlwaysOnTop(true, isTaskbar ? 'screen-saver' : 'floating', isTaskbar ? 1 : 0);
   lyricsWindow.setMovable(!lyricsLocked);
   if (lyricsLocked) {
-    lyricsWindow.setIgnoreMouseEvents(true, { forward: true });
+    if (!lyricsLockedInteractive) {
+      lyricsWindow.setIgnoreMouseEvents(true, { forward: true });
+    }
+    syncLockedPointerWatcher();
   } else {
+    stopLockedPointerWatcher();
     lyricsWindow.setIgnoreMouseEvents(false);
   }
+  syncLyricsTopmostGuard();
 }
 
 function applyLyricsWindowGeometry(reposition = false) {
@@ -408,11 +529,27 @@ function constrainLyricsWindow() {
   }
 }
 
-function setLyricsLocked(locked) {
-  lyricsLocked = Boolean(locked);
-  if (lyricsLocked) closeLyricsControlPanel();
-  applyLyricsWindowInteractivity();
+function broadcastLyricsLock() {
   sendToWindow(lyricsWindow, 'lyrics-lock-update', lyricsLocked);
+  sendToWindow(lyricsControlWindow, 'lyrics-lock-update', lyricsLocked);
+  sendToWindow(lyricsSettingsWindow, 'lyrics-lock-update', lyricsLocked);
+}
+
+function setLyricsLocked(locked, options = {}) {
+  lyricsLocked = Boolean(locked);
+  if (!lyricsLocked) {
+    lyricsLockedInteractive = false;
+  }
+  applyLyricsWindowInteractivity();
+  broadcastLyricsLock();
+  if (options.notify) {
+    sendToWindow(lyricsWindow, 'lyrics-pulse', {
+      kind: 'info',
+      text: lyricsLocked
+        ? `已锁定并开启穿透（移至右侧解锁或按 ${GLOBAL_LOCK_SHORTCUT}）`
+        : '已解锁歌词位置（关闭鼠标穿透）',
+    });
+  }
   refreshTrayMenu();
   saveLyricsPreferences();
 }
@@ -433,6 +570,7 @@ function syncLyricsControlWindowPosition() {
 function notifyControlPanelState() {
   const open = Boolean(lyricsControlWindow && !lyricsControlWindow.isDestroyed() && lyricsControlWindow.isVisible());
   sendToWindow(lyricsWindow, 'lyrics-control-state', open);
+  refreshTrayMenu();
 }
 
 function closeLyricsControlPanel() {
@@ -444,7 +582,7 @@ function closeLyricsControlPanel() {
 }
 
 function toggleLyricsControlPanel(explicitOpen) {
-  if (!lyricsWindow || lyricsWindow.isDestroyed() || lyricsLocked || lyricsStyle.mode === 'floating') {
+  if (!lyricsWindow || lyricsWindow.isDestroyed() || lyricsStyle.mode === 'floating') {
     closeLyricsControlPanel();
     return false;
   }
@@ -457,6 +595,7 @@ function toggleLyricsControlPanel(explicitOpen) {
   if (lyricsControlWindow && !lyricsControlWindow.isDestroyed()) {
     syncLyricsControlWindowPosition();
     lyricsControlWindow.showInactive();
+    ensureLyricsTopmost();
     notifyControlPanelState();
     return true;
   }
@@ -486,7 +625,7 @@ function toggleLyricsControlPanel(explicitOpen) {
       sandbox: true,
     },
   });
-  lyricsControlWindow.setAlwaysOnTop(true, 'screen-saver');
+  lyricsControlWindow.setAlwaysOnTop(true, 'screen-saver', 1);
   attachNavigationGuards(lyricsControlWindow, 'local-file');
   lyricsControlWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   lyricsControlWindow.on('closed', () => {
@@ -497,8 +636,10 @@ function toggleLyricsControlPanel(explicitOpen) {
     if (!lyricsControlWindow || lyricsControlWindow.isDestroyed()) return;
     sendToWindow(lyricsControlWindow, 'lyrics-style-update', stylePayloadWithSystemTheme());
     sendToWindow(lyricsControlWindow, 'lyrics-update', lastLyrics);
+    sendToWindow(lyricsControlWindow, 'lyrics-lock-update', lyricsLocked);
     syncLyricsControlWindowPosition();
     lyricsControlWindow.showInactive();
+    ensureLyricsTopmost();
     notifyControlPanelState();
   });
   return true;
@@ -549,13 +690,15 @@ function showLyricsSettings() {
   }
   if (!lyricsWindow || lyricsWindow.isDestroyed()) return;
   if (lyricsSettingsWindow && !lyricsSettingsWindow.isDestroyed()) {
+    lyricsSettingsWindow.setAlwaysOnTop(true, 'screen-saver', 1);
     lyricsSettingsWindow.show();
+    if (process.platform === 'win32') lyricsSettingsWindow.moveTop();
     lyricsSettingsWindow.focus();
     return;
   }
   const parentBounds = lyricsWindow.getBounds();
-  const width = 302;
-  const height = 398;
+  const width = 308;
+  const height = 438;
   const workArea = screen.getDisplayMatching(parentBounds).workArea;
   const x = Math.min(Math.max(parentBounds.x, workArea.x + 8), Math.max(workArea.x + 8, workArea.x + workArea.width - width - 8));
   const y = Math.min(
@@ -567,7 +710,6 @@ function showLyricsSettings() {
     height,
     x,
     y,
-    parent: lyricsWindow,
     frame: false,
     resizable: false,
     alwaysOnTop: true,
@@ -581,27 +723,39 @@ function showLyricsSettings() {
       sandbox: true,
     },
   });
-  lyricsSettingsWindow.setAlwaysOnTop(true, 'screen-saver');
+  lyricsSettingsWindow.setAlwaysOnTop(true, 'screen-saver', 1);
   attachNavigationGuards(lyricsSettingsWindow, 'local-file');
   lyricsSettingsWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  lyricsSettingsWindow.once('ready-to-show', () => lyricsSettingsWindow?.show());
+  lyricsSettingsWindow.once('ready-to-show', () => {
+    if (!lyricsSettingsWindow || lyricsSettingsWindow.isDestroyed()) return;
+    lyricsSettingsWindow.show();
+    if (process.platform === 'win32') lyricsSettingsWindow.moveTop();
+    lyricsSettingsWindow.focus();
+  });
   lyricsSettingsWindow.on('closed', () => {
     lyricsSettingsWindow = undefined;
   });
-  void lyricsSettingsWindow.loadFile(path.join(__dirname, 'lyrics-settings.html'));
+  void lyricsSettingsWindow.loadFile(path.join(__dirname, 'lyrics-settings.html')).then(() => {
+    sendToWindow(lyricsSettingsWindow, 'lyrics-lock-update', lyricsLocked);
+  });
 }
 
 function openLyricsContextMenu() {
   if (!lyricsWindow || lyricsWindow.isDestroyed()) return;
   const isTaskbar = lyricsStyle.mode !== 'floating';
-  const menu = Menu.buildFromTemplate([
+  const controlOpen = Boolean(lyricsControlWindow && !lyricsControlWindow.isDestroyed() && lyricsControlWindow.isVisible());
+  const template = [
+    ...(isTaskbar ? [{
+      label: controlOpen ? '收起播放控制面板' : '展开播放控制面板（切歌/收藏）',
+      click: () => toggleLyricsControlPanel(),
+    }] : []),
     {
       label: isTaskbar ? '切换为桌面悬浮歌词' : '切换为任务栏嵌入 (TaskbarLyrics)',
       click: toggleLyricsDisplayMode,
     },
     {
-      label: lyricsLocked ? '解锁歌词位置' : '锁定并开启鼠标穿透',
-      click: () => setLyricsLocked(!lyricsLocked),
+      label: lyricsLocked ? `解锁歌词位置（关闭穿透 ${GLOBAL_LOCK_SHORTCUT}）` : `锁定并开启鼠标穿透 (${GLOBAL_LOCK_SHORTCUT})`,
+      click: () => setLyricsLocked(!lyricsLocked, { notify: true }),
     },
     { label: '歌词样式设置…', click: showLyricsSettings },
     { type: 'separator' },
@@ -611,8 +765,16 @@ function openLyricsContextMenu() {
         if (lyricsWindow && !lyricsWindow.isDestroyed()) lyricsWindow.close();
       },
     },
-  ]);
-  menu.popup({ window: lyricsWindow });
+  ];
+  const menu = Menu.buildFromTemplate(template);
+  lyricsContextMenuOpen = true;
+  menu.popup({
+    window: lyricsWindow,
+    callback: () => {
+      lyricsContextMenuOpen = false;
+      scheduleLyricsTopmostRestore(80);
+    },
+  });
 }
 
 function createLyricsWindow() {
@@ -654,6 +816,9 @@ function createLyricsWindow() {
   lyricsWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   lyricsWindow.on('closed', () => {
     lyricsDragOffset = null;
+    lyricsContextMenuOpen = false;
+    stopLyricsTopmostGuard();
+    stopLockedPointerWatcher();
     if (saveLyricsPrefsTimer) saveLyricsPreferences();
     lyricsWindow = undefined;
     closeLyricsControlPanel();
@@ -762,9 +927,18 @@ ipcMain.handle('lyrics-settings-close', (event) => {
   if (!isTrustedIpcSender(event, [lyricsSettingsWindow])) return;
   if (lyricsSettingsWindow && !lyricsSettingsWindow.isDestroyed()) lyricsSettingsWindow.close();
 });
+ipcMain.handle('lyrics-lock-get', (event) => {
+  if (!isTrustedIpcSender(event, [lyricsWindow, lyricsControlWindow, lyricsSettingsWindow])) return false;
+  return lyricsLocked;
+});
+ipcMain.handle('lyrics-lock-set', (event, value) => {
+  if (!isTrustedIpcSender(event, [lyricsWindow, lyricsControlWindow, lyricsSettingsWindow])) return lyricsLocked;
+  setLyricsLocked(Boolean(value));
+  return lyricsLocked;
+});
 ipcMain.handle('lyrics-lock-toggle', (event) => {
-  if (!isTrustedIpcSender(event, [lyricsWindow, lyricsControlWindow])) return lyricsLocked;
-  setLyricsLocked(!lyricsLocked);
+  if (!isTrustedIpcSender(event, [lyricsWindow, lyricsControlWindow, lyricsSettingsWindow])) return lyricsLocked;
+  setLyricsLocked(!lyricsLocked, { notify: true });
   return lyricsLocked;
 });
 ipcMain.handle('lyrics-mode-toggle', (event) => {
@@ -892,6 +1066,7 @@ function refreshTrayMenu() {
   if (!tray || tray.isDestroyed?.()) return;
   const lyricsOpen = Boolean(lyricsWindow && !lyricsWindow.isDestroyed());
   const isTaskbar = lyricsStyle.mode !== 'floating';
+  const controlOpen = Boolean(lyricsControlWindow && !lyricsControlWindow.isDestroyed() && lyricsControlWindow.isVisible());
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示 OpenMusic', click: showMainWindow },
     {
@@ -901,10 +1076,16 @@ function refreshTrayMenu() {
         else createLyricsWindow();
       },
     },
+    ...(lyricsOpen && isTaskbar ? [{
+      label: controlOpen ? '收起播放控制面板' : '展开播放控制面板（切歌/收藏）',
+      click: () => toggleLyricsControlPanel(),
+    }] : []),
     {
-      label: lyricsLocked ? '解锁歌词位置（关闭穿透）' : '锁定歌词位置（鼠标穿透）',
+      label: lyricsLocked
+        ? `解锁歌词位置（关闭穿透 ${GLOBAL_LOCK_SHORTCUT}）`
+        : `锁定歌词位置（鼠标穿透 ${GLOBAL_LOCK_SHORTCUT}）`,
       enabled: lyricsOpen,
-      click: () => setLyricsLocked(!lyricsLocked),
+      click: () => setLyricsLocked(!lyricsLocked, { notify: true }),
     },
     {
       label: isTaskbar ? '切换为桌面悬浮歌词' : '切换为任务栏嵌入歌词',
@@ -973,6 +1154,16 @@ if (!gotSingleInstanceLock) {
     } catch {
       // 快捷键被其他程序占用时静默降级，仍可从托盘菜单触发
     }
+    try {
+      globalShortcut.register(GLOBAL_LOCK_SHORTCUT, () => {
+        if (lyricsWindow && !lyricsWindow.isDestroyed()) {
+          setLyricsLocked(!lyricsLocked, { notify: true });
+        }
+      });
+    } catch {
+      // 快捷键被其他程序占用时静默降级，仍可从悬停胶囊/设置/托盘解锁
+    }
+    app.on('browser-window-blur', () => scheduleLyricsTopmostRestore(160));
     screen.on('display-metrics-changed', () => applyLyricsWindowGeometry(false));
     nativeTheme?.on?.('updated', () => broadcastLyricsStyle());
     app.on('activate', () => {
@@ -991,6 +1182,8 @@ app.on('will-quit', () => {
 });
 app.on('before-quit', () => {
   isQuitting = true;
+  stopLyricsTopmostGuard();
+  stopLockedPointerWatcher();
   if (saveLyricsPrefsTimer) saveLyricsPreferences();
   try {
     tray?.destroy();

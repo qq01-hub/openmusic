@@ -5301,7 +5301,7 @@ export default function Room() {
 
       </header>
 
-      <div className={`relative z-10 flex-1 min-h-0 mx-auto w-full px-3 sm:px-4 pt-3 sm:pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] overflow-y-auto lg:overflow-hidden ${pureMode ? 'max-w-3xl' : 'max-w-[1680px]'}`}>
+      <div className={`relative z-10 flex-1 min-h-0 mx-auto w-full px-3 sm:px-4 pt-3 sm:pt-4 pb-[calc(5.25rem+var(--om-safe-bottom,env(safe-area-inset-bottom,0px)))] sm:pb-[calc(4.75rem+var(--om-safe-bottom,env(safe-area-inset-bottom,0px)))] overflow-y-auto lg:overflow-hidden ${pureMode ? 'max-w-3xl' : 'max-w-[1680px]'}`}>
 
           <div className={`flex flex-col gap-3 lg:gap-4 lg:h-full lg:min-h-0 ${pureMode ? '' : 'lg:grid lg:grid-cols-[320px_minmax(0,1fr)_340px]'}`}>
 
@@ -5458,7 +5458,7 @@ export default function Room() {
             }`}
           >
             <div
-              className={`room-modal-panel om-scroll-dialog room-feature-dialog pointer-events-auto flex h-[min(85vh,680px)] w-full flex-col overflow-hidden rounded-t-2xl border border-b-0 border-white/10 pb-[env(safe-area-inset-bottom,0px)] shadow-2xl animate-fade-in lg:mx-auto lg:h-[min(76vh,720px)] lg:w-[calc(100%-3rem)] lg:rounded-2xl lg:border-b ${
+              className={`room-modal-panel om-scroll-dialog room-feature-dialog pointer-events-auto flex h-[min(85vh,680px)] w-full flex-col overflow-hidden rounded-t-2xl border border-b-0 border-white/10 pb-[var(--om-safe-bottom,env(safe-area-inset-bottom,0px))] shadow-2xl animate-fade-in lg:mx-auto lg:h-[min(76vh,720px)] lg:w-[calc(100%-3rem)] lg:rounded-2xl lg:border-b ${
                 pureMode ? 'lg:max-w-none' : 'max-w-2xl min-[1360px]:col-start-2 min-[1360px]:max-w-none'
               }`}
               onClick={(e) => e.stopPropagation()}
@@ -5572,7 +5572,7 @@ export default function Room() {
 
       {songHistoryOpen &&
         createPortal(
-          <div className="fixed inset-0 z-[90] flex items-start justify-center px-4 pt-24 pb-8">
+          <div className="fixed inset-0 z-[90] flex items-start justify-center px-4 pt-[calc(var(--om-safe-top,env(safe-area-inset-top,0px))+1.5rem)] pb-[calc(var(--om-safe-bottom,env(safe-area-inset-bottom,0px))+1.5rem)] sm:pt-24 sm:pb-8">
             <button
               type="button"
               className="absolute inset-0 room-feature-scrim"
@@ -5580,7 +5580,7 @@ export default function Room() {
               aria-label="关闭播放历史"
             />
             <div
-              className={`room-modal-panel om-scroll-dialog room-feature-dialog relative z-10 flex max-h-[min(72vh,680px)] w-full max-w-2xl animate-fade-in flex-col overflow-hidden rounded-[22px] shadow-2xl ${
+              className={`room-modal-panel om-scroll-dialog room-feature-dialog relative z-10 flex max-h-[min(72vh,calc(100dvh-var(--om-safe-top,env(safe-area-inset-top,0px))-var(--om-safe-bottom,env(safe-area-inset-bottom,0px))-3rem))] sm:max-h-[min(72vh,680px)] w-full max-w-2xl animate-fade-in flex-col overflow-hidden rounded-[22px] shadow-2xl ${
                 immersiveMode ? immersiveGlassModal : 'border border-white/10'
               }`}
             >
@@ -5702,7 +5702,7 @@ export default function Room() {
 
       {favoritesOpen &&
         createPortal(
-          <div className="fixed inset-0 z-[90] flex items-start justify-center px-2.5 pt-[calc(var(--om-safe-top,env(safe-area-inset-top,0px))+0.5rem)] pb-3 sm:px-4 sm:pt-16 sm:pb-8">
+          <div className="fixed inset-0 z-[90] flex items-start justify-center px-2.5 pt-[calc(var(--om-safe-top,env(safe-area-inset-top,0px))+0.5rem)] pb-[calc(var(--om-safe-bottom,env(safe-area-inset-bottom,0px))+1rem)] sm:px-4 sm:pt-16 sm:pb-8">
           <button
             type="button"
             className="absolute inset-0 room-feature-scrim"
@@ -5710,7 +5710,7 @@ export default function Room() {
             aria-label="关闭收藏"
           />
           <div
-            className={`room-modal-panel om-scroll-dialog room-feature-dialog relative z-10 flex max-h-[calc(100dvh-var(--om-safe-top,env(safe-area-inset-top,0px))-1.25rem)] sm:max-h-[min(78vh,700px)] w-full max-w-2xl animate-fade-in flex-col overflow-hidden rounded-[22px] shadow-2xl ${
+            className={`room-modal-panel om-scroll-dialog room-feature-dialog relative z-10 flex max-h-[calc(100dvh-var(--om-safe-top,env(safe-area-inset-top,0px))-var(--om-safe-bottom,env(safe-area-inset-bottom,0px))-1.5rem)] sm:max-h-[min(78vh,700px)] w-full max-w-2xl animate-fade-in flex-col overflow-hidden rounded-[22px] shadow-2xl ${
               immersiveMode ? immersiveGlassModal : 'border border-white/10'
             }`}
           >
@@ -6032,12 +6032,12 @@ export default function Room() {
         !immersiveMode && !(pureMode && purePlayerHidden) && (
           <div
             data-guide="room-player"
-            className="pointer-events-none fixed bottom-0 left-0 right-0 z-40 h-[4.75rem] opacity-0 pb-[env(safe-area-inset-bottom,0px)]"
+            className="pointer-events-none fixed bottom-0 left-0 right-0 z-40 h-[4.75rem] opacity-0 pb-[var(--om-safe-bottom,env(safe-area-inset-bottom,0px))]"
             aria-hidden
           >
             <div
               data-guide="room-report"
-              className="absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] right-3 h-9 w-9 sm:right-5"
+              className="absolute bottom-[calc(0.75rem+var(--om-safe-bottom,env(safe-area-inset-bottom,0px)))] right-3 h-9 w-9 sm:right-5"
             />
           </div>
         )

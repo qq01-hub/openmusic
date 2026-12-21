@@ -12,6 +12,7 @@ const _background = Color(0xFF121212);
 const _accent = Color(0xFFEC4141);
 const _bridgeTokenProperty = '__OPENMUSIC_NATIVE_BRIDGE_TOKEN__';
 const _oauthCallbackCapabilityProperty = '__OPENMUSIC_NATIVE_OAUTH_CALLBACK__';
+const _nativeSafeBottomProperty = '__OPENMUSIC_NATIVE_SAFE_BOTTOM__';
 
 String _newBridgeToken() {
   final random = Random.secure();
@@ -32,6 +33,14 @@ String _bridgeTokenBootstrapScript(String token) => '''
   }
   if (!Object.prototype.hasOwnProperty.call(window, '$_oauthCallbackCapabilityProperty')) {
     Object.defineProperty(window, '$_oauthCallbackCapabilityProperty', {
+      value: true,
+      enumerable: false,
+      configurable: false,
+      writable: false,
+    });
+  }
+  if (!Object.prototype.hasOwnProperty.call(window, '$_nativeSafeBottomProperty')) {
+    Object.defineProperty(window, '$_nativeSafeBottomProperty', {
       value: true,
       enumerable: false,
       configurable: false,
@@ -280,7 +289,7 @@ class _WebShellPageState extends State<WebShellPage> {
       resizeToAvoidBottomInset: false,
       body: SafeArea(
         top: true,
-        bottom: false,
+        bottom: true,
         child: Stack(children: [
           InAppWebView(
             initialUrlRequest: URLRequest(url: WebUri(_url.toString())),

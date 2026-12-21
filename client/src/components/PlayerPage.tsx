@@ -431,7 +431,7 @@ export default memo(function PlayerPage({ onClose }: Props) {
         </div>
       </div>
 
-      <footer className="relative z-10 mx-auto w-full max-w-[540px] flex-shrink-0 px-3 pt-1 pb-[max(0.65rem,env(safe-area-inset-bottom,0px))] sm:px-4 sm:pb-[max(1rem,env(safe-area-inset-bottom,0px))] 2xl:max-w-[600px] 2xl:pb-[max(1.4rem,env(safe-area-inset-bottom,0px))]">
+      <footer className="relative z-10 mx-auto w-full max-w-[540px] flex-shrink-0 px-3 pt-1 pb-[max(0.65rem,var(--om-safe-bottom,env(safe-area-inset-bottom,0px)))] sm:px-4 sm:pb-[max(1rem,var(--om-safe-bottom,env(safe-area-inset-bottom,0px)))] 2xl:max-w-[600px] 2xl:pb-[max(1.4rem,var(--om-safe-bottom,env(safe-area-inset-bottom,0px)))]">
         <div className="om-player-footer-glass rounded-[20px] border border-white/[0.11] bg-black/[0.26] px-3.5 py-2 shadow-[0_14px_38px_rgba(0,0,0,0.32),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-md sm:rounded-[22px] sm:px-5 sm:py-2.5">
         <div className="mb-2 flex items-center gap-2.5 sm:mb-2.5 sm:gap-3">
           <span className="w-9 flex-shrink-0 text-right text-[11px] tabular-nums text-white/55 sm:w-10 sm:text-xs">

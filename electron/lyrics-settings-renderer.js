@@ -6,6 +6,7 @@ const sublineModeEl = document.querySelector('#subline-mode');
 const themeEl = document.querySelector('#theme');
 const showCoverEl = document.querySelector('#show-cover');
 const karaokeSweepEl = document.querySelector('#karaoke-sweep');
+const lockedToggleEl = document.querySelector('#locked-toggle');
 const widthEl = document.querySelector('#width');
 const widthValue = document.querySelector('#width-value');
 const activeColor = document.querySelector('#active-color');
@@ -73,6 +74,9 @@ sublineModeEl.addEventListener('change', () => send());
 themeEl.addEventListener('change', () => send());
 showCoverEl.addEventListener('change', () => send());
 karaokeSweepEl.addEventListener('change', () => send());
+lockedToggleEl?.addEventListener('change', () => {
+  void window.lyricsSettingsAPI.setLocked?.(lockedToggleEl.checked);
+});
 widthEl.addEventListener('input', () => {
   widthValue.textContent = `${widthEl.value}px`;
   send();
@@ -90,4 +94,10 @@ translationSize.addEventListener('input', () => {
 close.addEventListener('click', () => void window.lyricsSettingsAPI.close());
 
 window.lyricsSettingsAPI.onUpdate(render);
+window.lyricsSettingsAPI.onLockUpdate?.((locked) => {
+  if (lockedToggleEl) lockedToggleEl.checked = Boolean(locked);
+});
 void window.lyricsSettingsAPI.get().then(render);
+void window.lyricsSettingsAPI.getLocked?.().then((locked) => {
+  if (lockedToggleEl) lockedToggleEl.checked = Boolean(locked);
+});

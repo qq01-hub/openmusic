@@ -619,13 +619,25 @@
 .admin-ann-preview__body {
   padding: 16px;
   min-height: 120px;
-  max-height: 260px;
+  max-height: 360px;
   overflow-y: auto;
   font-size: 13px;
   line-height: 1.65;
   color: #334155;
   white-space: pre-wrap;
   word-break: break-word;
+}
+.admin-ann-preview__image {
+  margin-top: 12px;
+  text-align: center;
+}
+.admin-ann-preview__image img {
+  display: inline-block;
+  max-width: 100%;
+  max-height: 220px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  object-fit: contain;
 }
 .admin-ann-preview__footer {
   padding: 12px 16px;

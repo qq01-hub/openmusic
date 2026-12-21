@@ -1673,6 +1673,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
             open
             title={siteAnnouncement?.title}
             text={siteAnnouncement?.text || ''}
+            imageUrl={siteAnnouncement?.imageUrl}
             onClose={handleCloseSiteAnnouncement}
           />
         </Suspense>

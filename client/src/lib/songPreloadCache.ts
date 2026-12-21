@@ -31,8 +31,10 @@ import { sanitizeQualityLabelForSource } from './playbackQualityLabel';
 import {
   classifySongUrlFetchError,
   classifySongUrlFetchFailure,
+  getRateLimitRetryAfterSec,
   isAuthPlaybackError,
   isBlockedPlaybackUrl,
+  isRateLimitPlaybackError,
   SourceUnavailableError,
   type PlaybackErrorClass,
 } from './audioPlaybackError';
@@ -103,6 +105,30 @@ const CROSS_SOURCE_LYRIC_TIMEOUT_MS = 2200;
 const CROSS_SOURCE_AUDIO_PROBE_TIMEOUT_MS = 2200;
 const CROSS_SOURCE_TOTAL_BUDGET_MS = 10_500;
 const MAX_CROSS_SOURCE_CANDIDATES = 5;
+const MIN_URL_RATE_LIMIT_COOLDOWN_MS = 5_000;
+const DEFAULT_URL_RATE_LIMIT_COOLDOWN_MS = 15_000;
+const MAX_URL_RATE_LIMIT_COOLDOWN_MS = 60_000;
+// 收到 429 / ACCOUNT_RATE_LIMITED 后暂停取链、降级、跨源搜索与队列预取，防止触发连环自动切歌与风控雪崩。
+let urlRateLimitedUntilMs = 0;
+
+function isUrlRateLimited(now = Date.now()): boolean {
+  return now < urlRateLimitedUntilMs;
+}
+
+function noteUrlRateLimitCooldown(error: unknown): boolean {
+  if (!isRateLimitPlaybackError(error)) return false;
+  const retryAfterSec = getRateLimitRetryAfterSec(error);
+  const cooldownMs = retryAfterSec > 0
+    ? Math.min(MAX_URL_RATE_LIMIT_COOLDOWN_MS, Math.max(MIN_URL_RATE_LIMIT_COOLDOWN_MS, retryAfterSec * 1000))
+    : DEFAULT_URL_RATE_LIMIT_COOLDOWN_MS;
+  urlRateLimitedUntilMs = Math.max(urlRateLimitedUntilMs, Date.now() + cooldownMs);
+  return true;
+}
+
+export function resetUrlRateLimitCooldown(): void {
+  urlRateLimitedUntilMs = 0;
+}
+
 // 跨源只在可用于兜底的其它平台中搜索，不把汽水再次作为候选源。
 const ALL_MUSIC_SOURCES: MusicSource[] = ['netease', 'tencent', 'kugou'];
 
@@ -418,6 +444,9 @@ async function findCrossSourceCandidates(song: QueueItem): Promise<ScoredCrossSo
   for (let i = 0; i < sources.length; i += 1) {
     const source = sources[i];
     const batch = firstBatches[i];
+    if (batch.status === 'rejected' && noteUrlRateLimitCooldown(batch.reason)) {
+      return [];
+    }
     const list = batch.status === 'fulfilled' ? batch.value : [];
     collected.push(...list);
     const hasReliableHit = list.some((candidate) => {
@@ -474,7 +503,7 @@ async function getEnabledCrossSourceIds(): Promise<Set<MusicSource>> {
 }
 
 async function fetchCrossSourceFallback(song: QueueItem): Promise<CachedUrlEntry | null> {
-  if (isHumanCheckPending() || isSessionBootstrapLoginRequired()) return null;
+  if (isHumanCheckPending() || isSessionBootstrapLoginRequired() || isUrlRateLimited()) return null;
   const key = trackKeyOf(song);
   const pending = pendingCrossSourceFallbacks.get(key);
   if (pending) return pending;
@@ -512,7 +541,7 @@ async function fetchCrossSourceFallback(song: QueueItem): Promise<CachedUrlEntry
 
     const seen = new Set<string>();
     for (const { candidate, evaluation } of scoredCandidates) {
-      if (isHumanCheckPending() || isSessionBootstrapLoginRequired()) return null;
+      if (isHumanCheckPending() || isSessionBootstrapLoginRequired() || isUrlRateLimited()) return null;
       if (Date.now() >= deadlineAt) break;
 
       const candidateKey = `${candidate.source}:${candidate.id}`;
@@ -617,6 +646,7 @@ async function fetchCrossSourceFallback(song: QueueItem): Promise<CachedUrlEntry
         publishActualQuality(song, resolvedQualityLabel, from);
         return entry;
       } catch (error) {
+        if (noteUrlRateLimitCooldown(error)) return null;
         if (isAuthPlaybackError(error) || isSessionBootstrapLoginRequired()) return null;
         // 当前候选不可播放时继续尝试下一平台/版本
       }
@@ -669,6 +699,7 @@ export function clearSongUrlCache() {
   urlCache.clear();
   identityUrlCache.clear();
   pendingFetches.clear();
+  urlRateLimitedUntilMs = 0;
   resetPlaybackQualityLock();
   try {
     sessionStorage.removeItem(URL_CACHE_STORAGE_KEY);
@@ -736,8 +767,9 @@ async function fetchSongUrlOnce(
   quality: string | undefined,
   options: { refresh?: boolean } = {},
 ): Promise<FetchUrlResult> {
-  if (isHumanCheckPending()) return { ok: false, errorClass: 'service' };
+  if (isHumanCheckPending()) return { ok: false, errorClass: 'auth' };
   if (isSessionBootstrapLoginRequired()) return { ok: false, errorClass: 'auth' };
+  if (isUrlRateLimited()) return { ok: false, errorClass: 'temporary' };
   const key = urlCacheKey(song, quality);
   const identityKey = identityUrlCacheKey(song, quality);
   if (options.refresh) {
@@ -817,6 +849,7 @@ async function fetchSongUrlOnce(
         loudness = info.loudness;
         duration = info.duration;
       } catch (error) {
+        noteUrlRateLimitCooldown(error);
         return { ok: false, errorClass: classifySongUrlFetchError(error) };
       }
 
@@ -861,7 +894,7 @@ async function fetchSongUrl(
   song: Pick<QueueItem, 'queueId' | 'id' | 'source' | 'url'>,
   options: { refresh?: boolean; allowQualityDowngrade?: boolean } = {},
 ): Promise<CachedUrlEntry | null> {
-  if (isHumanCheckPending() || isSessionBootstrapLoginRequired()) return null;
+  if (isHumanCheckPending() || isSessionBootstrapLoginRequired() || isUrlRateLimited()) return null;
   const source = songSourceOf(song);
   const quality = getEffectivePlaybackQuality(song);
   const lowest = getLowestQuality(source);
@@ -906,7 +939,7 @@ async function fetchSongUrl(
   // 播放取链可降档；预取不做降档（避免 lockPlaybackQualityToLowest 影响全屋）
   if (allowQualityDowngrade && source !== 'qishui' && !alreadyAtLowest) {
     const fallback = await tryLowestQualityFetch(song);
-    if (!fallback.ok && fallback.errorClass === 'auth') return null;
+    if (!fallback.ok && (fallback.errorClass === 'auth' || fallback.errorClass === 'temporary')) return null;
     if (fallback.ok) {
       clearTrackSourceError(song);
       if (fallback.crossSource) markTrackCrossSource(song, fallback.crossSourceFrom);
@@ -923,8 +956,10 @@ async function fetchSongUrl(
     }
   }
 
+  if (isHumanCheckPending() || isSessionBootstrapLoginRequired() || isUrlRateLimited()) return null;
   const crossSourceEntry = await fetchCrossSourceFallback(song as QueueItem);
   if (crossSourceEntry) return crossSourceEntry;
+  if (isHumanCheckPending() || isSessionBootstrapLoginRequired() || isUrlRateLimited()) return null;
 
   // 跨源也失败：打「将跳过」异常标；轮到播放时主控直接 source_error 切歌
   markTrackSourceError(song);
@@ -936,7 +971,7 @@ export async function fetchServiceFallbackEntry(
   song: QueueItem,
   options: { lockGlobalLowest?: boolean } = {},
 ): Promise<CachedUrlEntry | null> {
-  if (isHumanCheckPending() || isSessionBootstrapLoginRequired()) return null;
+  if (isHumanCheckPending() || isSessionBootstrapLoginRequired() || isUrlRateLimited()) return null;
   const source = songSourceOf(song);
   const quality = getEffectivePlaybackQuality(song);
   const lowest = getLowestQuality(source);
@@ -954,7 +989,7 @@ export async function fetchServiceFallbackEntry(
 
   if (options.lockGlobalLowest) {
     const fallback = await tryLowestQualityFetch(song);
-    if (!fallback.ok && fallback.errorClass === 'auth') return null;
+    if (!fallback.ok && (fallback.errorClass === 'auth' || fallback.errorClass === 'temporary')) return null;
     if (fallback.ok) {
       if (fallback.crossSource) markTrackCrossSource(song, fallback.crossSourceFrom);
       else clearTrackCrossSource(song);
@@ -974,7 +1009,7 @@ export async function fetchServiceFallbackEntry(
   let candidateQuality = quality ? getDowngradedQuality(source, quality) : lowest;
   while (candidateQuality) {
     const step = await fetchSongUrlOnce(song, candidateQuality, { refresh: true });
-    if (!step.ok && step.errorClass === 'auth') return null;
+    if (!step.ok && (step.errorClass === 'auth' || step.errorClass === 'temporary')) return null;
     if (step.ok && step.url) {
       const entry: CachedUrlEntry = {
         url: step.url,
@@ -1228,7 +1263,7 @@ export async function resolveSongUrl(
 
 /** 加入房间后立即预取当前歌曲 URL，缩短刷新后的加载等待 */
 export function prefetchCurrentSong(song: QueueItem | null | undefined) {
-  if (!song || isSessionBootstrapLoginRequired()) return;
+  if (!song || isSessionBootstrapLoginRequired() || isUrlRateLimited()) return;
   // 汽水整曲解密占内存大：当前曲交给播放路径解密，这里只预取签名 URL
   void fetchSongUrl(song, { allowQualityDowngrade: false });
 }
@@ -1288,7 +1323,7 @@ export function prefetchQueueSongs(
   pruneSourceErrors(retain);
 
   // 仅预取即将播放的第一首歌曲音频数据（汽水或同源代理），避免多首并发预取占用服务器带宽
-  if (isSessionBootstrapLoginRequired()) return;
+  if (isSessionBootstrapLoginRequired() || isUrlRateLimited()) return;
   const nextUp = targets[0] || null;
   for (const song of targets) {
     void fetchSongUrl(song, { allowQualityDowngrade: false }).then((result) => {
