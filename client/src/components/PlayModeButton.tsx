@@ -27,34 +27,49 @@ type MenuPosition = { left: number; top: number };
 const PLAY_MODE_MENU_WIDTH = 216;
 const PLAY_MODE_EDITOR_WIDTH = 280;
 const PLAY_MODE_MENU_HEIGHT = 396;
+const PLAY_MODE_EDITOR_HEIGHT = 448;
 const PLAY_MODE_MENU_GAP = 8;
 const MOBILE_DOUBLE_CLICK_DELAY = 280;
 
-function clampMenuPosition(left: number, top: number, width = PLAY_MODE_MENU_WIDTH): MenuPosition {
+function clampMenuPosition(
+  left: number,
+  top: number,
+  width = PLAY_MODE_MENU_WIDTH,
+  height = PLAY_MODE_MENU_HEIGHT,
+): MenuPosition {
   const maxLeft = Math.max(PLAY_MODE_MENU_GAP, window.innerWidth - width - PLAY_MODE_MENU_GAP);
-  const maxTop = Math.max(PLAY_MODE_MENU_GAP, window.innerHeight - PLAY_MODE_MENU_HEIGHT - PLAY_MODE_MENU_GAP);
+  const maxTop = Math.max(PLAY_MODE_MENU_GAP, window.innerHeight - height - PLAY_MODE_MENU_GAP);
   return {
     left: Math.min(Math.max(left, PLAY_MODE_MENU_GAP), maxLeft),
     top: Math.min(Math.max(top, PLAY_MODE_MENU_GAP), maxTop),
   };
 }
 
-function getMenuPositionAtPoint(x: number, y: number, width = PLAY_MODE_MENU_WIDTH): MenuPosition {
-  const top = y + PLAY_MODE_MENU_HEIGHT + PLAY_MODE_MENU_GAP > window.innerHeight - PLAY_MODE_MENU_GAP
-    ? y - PLAY_MODE_MENU_HEIGHT - PLAY_MODE_MENU_GAP
+function getMenuPositionAtPoint(
+  x: number,
+  y: number,
+  width = PLAY_MODE_MENU_WIDTH,
+  height = PLAY_MODE_MENU_HEIGHT,
+): MenuPosition {
+  const top = y + height + PLAY_MODE_MENU_GAP > window.innerHeight - PLAY_MODE_MENU_GAP
+    ? y - height - PLAY_MODE_MENU_GAP
     : y + PLAY_MODE_MENU_GAP;
-  return clampMenuPosition(x, top, width);
+  return clampMenuPosition(x, top, width, height);
 }
 
-function getMenuPositionForButton(button: HTMLButtonElement, width = PLAY_MODE_MENU_WIDTH): MenuPosition {
+function getMenuPositionForButton(
+  button: HTMLButtonElement,
+  width = PLAY_MODE_MENU_WIDTH,
+  height = PLAY_MODE_MENU_HEIGHT,
+): MenuPosition {
   const rect = button.getBoundingClientRect();
   const left = rect.left + rect.width / 2 - width / 2;
   const below = rect.bottom + PLAY_MODE_MENU_GAP;
-  const above = rect.top - PLAY_MODE_MENU_HEIGHT - PLAY_MODE_MENU_GAP;
-  const top = below + PLAY_MODE_MENU_HEIGHT <= window.innerHeight - PLAY_MODE_MENU_GAP
+  const above = rect.top - height - PLAY_MODE_MENU_GAP;
+  const top = below + height <= window.innerHeight - PLAY_MODE_MENU_GAP
     ? below
     : above;
-  return clampMenuPosition(left, top, width);
+  return clampMenuPosition(left, top, width, height);
 }
 
 function showPlayModeToast(message: string, type: 'success' | 'error'): void {
@@ -136,7 +151,9 @@ export default function PlayModeButton({
       setIncludeAccompaniment(artistShuffle?.includeAccompaniment === true);
       setArtistError('');
       setArtistEditorOpen(true);
-      if (buttonRef.current) setMenuPosition(getMenuPositionForButton(buttonRef.current, PLAY_MODE_EDITOR_WIDTH));
+      if (buttonRef.current) {
+        setMenuPosition(getMenuPositionForButton(buttonRef.current, PLAY_MODE_EDITOR_WIDTH, PLAY_MODE_EDITOR_HEIGHT));
+      }
       setMenuOpen(true);
       return;
     }
@@ -232,7 +249,12 @@ export default function PlayModeButton({
       if (menuRef.current?.contains(target) || buttonRef.current?.contains(target)) return;
       closeMenu();
     };
-    const onViewportChange = () => closeMenu();
+    const onViewportChange = (event: Event) => {
+      if (event.type === 'scroll' && event.target instanceof Node && menuRef.current?.contains(event.target)) {
+        return;
+      }
+      closeMenu();
+    };
 
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('pointerdown', onPointerDown, true);
@@ -306,12 +328,37 @@ export default function PlayModeButton({
                 歌手名称
                 <input autoFocus value={artist} onChange={(event) => { setArtist(event.target.value); setArtistError(''); }} maxLength={80} disabled={!canControl || busy} placeholder="填写完整歌手名" aria-invalid={Boolean(artistError)} aria-describedby={artistError ? 'artist-shuffle-error' : undefined} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/20 bg-white/5 px-3 text-sm text-white placeholder:text-white/55 focus:border-netease-red focus:outline-none disabled:opacity-50" />
               </label>
-              <label className="block text-xs text-white/75">
-                音乐源
-                <select value={artistSource} onChange={(event) => setArtistSource(event.target.value as FmSource)} disabled={!canControl || busy} className="mt-1.5 min-h-10 w-full rounded-lg border border-white/20 bg-[#17191f] px-2 text-sm text-white focus:border-netease-red focus:outline-none disabled:opacity-50">
-                  {(Object.keys(enabledSources) as FmSource[]).filter((source) => enabledSources[source]).map((source) => <option key={source} value={source}>{getFmSourceLabel(source)}</option>)}
-                </select>
-              </label>
+              <div className="block text-xs text-white/75">
+                <span id="artist-shuffle-source-label">音乐源</span>
+                <div
+                  role="radiogroup"
+                  aria-labelledby="artist-shuffle-source-label"
+                  className="mt-1.5 flex flex-wrap gap-1.5"
+                >
+                  {(Object.keys(enabledSources) as FmSource[])
+                    .filter((source) => enabledSources[source])
+                    .map((source) => {
+                      const active = artistSource === source;
+                      return (
+                        <button
+                          key={source}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={!canControl || busy}
+                          onClick={() => setArtistSource(source)}
+                          className={`min-h-9 min-w-[3.25rem] flex-1 rounded-lg border px-2 text-xs font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-netease-red disabled:cursor-not-allowed disabled:opacity-50 ${
+                            active
+                              ? 'border-netease-red/70 bg-netease-red/20 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                              : 'border-white/12 bg-white/[0.05] text-white/75 hover:border-white/25 hover:bg-white/10 hover:text-white'
+                          }`}
+                        >
+                          {getFmSourceLabel(source)}
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
               <label className="flex min-h-10 cursor-pointer items-center gap-2 text-[13px] text-white/90">
                 <input type="checkbox" checked={includeCollaborations} onChange={(event) => setIncludeCollaborations(event.target.checked)} disabled={!canControl || busy} className="h-4 w-4 accent-netease-red" />
                 包含其他歌手合唱
