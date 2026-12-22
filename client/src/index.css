@@ -2221,7 +2221,7 @@ html :is(.room-modal-panel, .room-feature-dialog, .room-main-panel--queue, .room
 }
 
 .room-feature-scrim {
-  background: rgb(6 6 9 / 0.22);
+  background: rgb(6 6 9 / 0.46);
 }
 
 .room-feature-dialog,
@@ -2363,13 +2363,13 @@ html :is(.room-modal-panel, .room-feature-dialog, .room-main-panel--queue, .room
   .room-modal-panel.account-modal-panel {
     border-color: color-mix(in srgb, var(--lg-rim-tint) 18%, transparent);
     background:
-      linear-gradient(168deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.03) 100%),
-      linear-gradient(168deg, rgb(var(--room-surface-tint-rgb) / 0.44) 0%, rgba(16, 16, 22, 0.40) 100%) !important;
-    backdrop-filter: blur(26px) saturate(1.52) brightness(1.04) !important;
-    -webkit-backdrop-filter: blur(26px) saturate(1.52) brightness(1.04) !important;
+      linear-gradient(168deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.025) 100%),
+      linear-gradient(168deg, rgb(var(--room-surface-tint-rgb) / 0.76) 0%, rgba(14, 15, 20, 0.80) 100%) !important;
+    backdrop-filter: blur(26px) saturate(1.48) brightness(1.03) !important;
+    -webkit-backdrop-filter: blur(26px) saturate(1.48) brightness(1.03) !important;
     box-shadow:
-      0 14px 34px rgba(0, 0, 0, 0.24),
-      0 26px 56px rgba(0, 0, 0, 0.32),
+      0 14px 34px rgba(0, 0, 0, 0.28),
+      0 26px 60px rgba(0, 0, 0, 0.40),
       inset 0 1px 0 rgba(255, 255, 255, 0.16);
   }
 
@@ -7651,18 +7651,27 @@ html.om-perf-lite .room-main-panel--chat::before {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11) !important;
 }
 
+html.om-perf-lite .home-liquid-header,
+html.om-perf-lite .home-liquid-console {
+  background: transparent !important;
+}
+
 html.om-perf-lite .home-liquid-header::before,
 html.om-perf-lite .home-liquid-console::before,
 html.om-perf-lite .om-command-bar::before {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.022) 34%, transparent 100%),
-    linear-gradient(168deg, rgb(var(--room-surface-tint-rgb) / 0.44) 0%, rgba(14, 15, 21, 0.48) 100%) !important;
+    linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.024) 36%, transparent 100%),
+    linear-gradient(168deg, rgb(var(--room-surface-tint-rgb) / 0.42) 0%, rgba(16, 17, 24, 0.46) 100%) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15) !important;
 }
 
 /* 弹窗/浮层覆盖在文字列表上方，保持较稳的可读性半透明底色与顶部玻璃高光 */
+html.om-perf-lite .room-feature-scrim {
+  background: rgb(6 6 9 / 0.56);
+}
+
 html.om-perf-lite .room-feature-dialog:not(.overflow-y-auto)::before,
 html.om-perf-lite .room-modal-panel.room-feature-dialog:not(.overflow-y-auto)::before,
 html.om-perf-lite .mineradio-glass-panel.room-feature-dialog:not(.overflow-y-auto)::before {
@@ -7670,7 +7679,26 @@ html.om-perf-lite .mineradio-glass-panel.room-feature-dialog:not(.overflow-y-aut
   -webkit-backdrop-filter: none !important;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.085) 0%, transparent 26%),
-    linear-gradient(168deg, rgba(24, 25, 34, 0.86) 0%, rgba(14, 15, 21, 0.90) 100%) !important;
+    linear-gradient(168deg, rgba(24, 25, 34, 0.90) 0%, rgba(14, 15, 21, 0.94) 100%) !important;
+}
+
+html.om-perf-lite .room-feature-dialog.overflow-y-auto,
+html.om-perf-lite .account-modal-panel,
+html.om-perf-lite .room-modal-panel.account-modal-panel {
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.075) 0%, transparent 24%),
+    linear-gradient(168deg, rgba(24, 25, 34, 0.92) 0%, rgba(14, 15, 21, 0.95) 100%) !important;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+}
+
+html.om-perf-lite .om-glass-donation {
+  border-color: rgba(251, 207, 232, 0.18) !important;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, transparent 26%),
+    linear-gradient(168deg, rgba(32, 22, 30, 0.92), rgba(18, 13, 19, 0.95)) !important;
 }
 
 html.om-perf-lite header.room-chrome-bar:not(.room-chrome-bar--ambient)::before {
@@ -7688,15 +7716,13 @@ html.om-perf-lite .room-player-bar:not(.room-chrome-bar--ambient)::before {
 
 html.om-perf-lite .room-glass-bar,
 html.om-perf-lite .room-chrome-bar:not(header):not(.room-player-bar),
-html.om-perf-lite .home-liquid-header,
-html.om-perf-lite .home-liquid-console,
 html.om-perf-lite .om-glass-popover.overflow-y-auto,
 html.om-perf-lite .om-glass-popover:not(.overflow-y-auto)::before,
 html.om-perf-lite .om-player-footer-glass,
 html.om-perf-lite .room-switcher-menu {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, transparent 32%),
-    rgba(18, 19, 26, 0.82) !important;
+    rgba(18, 19, 26, 0.86) !important;
 }
 
 html.om-perf-lite .rb-gradient-text-flow,

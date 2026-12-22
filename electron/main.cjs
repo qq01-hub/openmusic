@@ -7,6 +7,7 @@ const {
   computeLockedDockHitRect,
   computeTaskbarSlotPosition,
   constrainBoundsToDisplay,
+  detectTaskbarMetrics,
   isPointInRect,
   lockLyricsBounds,
   resolveLyricsWindowSize,
@@ -62,7 +63,9 @@ let lyricsDragOffset = null;
 let isAdjustingLyricsBounds = false;
 let saveLyricsPrefsTimer = null;
 let lyricsTopmostTimer = null;
-let lyricsTopmostBurstTimer = null;
+let lyricsTopmostBurstTimers = [];
+let lastTaskbarPointerAt = 0;
+let lastForceReassertAt = 0;
 let lyricsLockedPointerTimer = null;
 let lyricsLockedHovering = false;
 let lyricsLockedInteractive = false;
@@ -279,11 +282,29 @@ function createMainWindow() {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     notifyVisibility(mainWindow.isVisible() && !mainWindow.isMinimized());
   };
-  mainWindow.on('hide', () => notifyVisibility(false));
-  mainWindow.on('minimize', () => notifyVisibility(false));
-  mainWindow.on('show', () => notifyVisibility(true));
-  mainWindow.on('restore', () => notifyVisibility(true));
-  mainWindow.on('focus', syncActualVisibility);
+  mainWindow.on('hide', () => {
+    notifyVisibility(false);
+    scheduleLyricsTopmostRestore();
+  });
+  mainWindow.on('minimize', () => {
+    notifyVisibility(false);
+    scheduleLyricsTopmostRestore();
+  });
+  mainWindow.on('show', () => {
+    notifyVisibility(true);
+    scheduleLyricsTopmostRestore();
+  });
+  mainWindow.on('restore', () => {
+    notifyVisibility(true);
+    scheduleLyricsTopmostRestore();
+  });
+  mainWindow.on('focus', () => {
+    syncActualVisibility();
+    scheduleLyricsTopmostRestore();
+  });
+  mainWindow.on('blur', () => {
+    scheduleLyricsTopmostRestore();
+  });
   mainWindow.on('close', (event) => {
     if (shouldHideToTray(isQuitting)) {
       event.preventDefault();
@@ -357,41 +378,94 @@ function stopLyricsTopmostGuard() {
     clearInterval(lyricsTopmostTimer);
     lyricsTopmostTimer = null;
   }
-  if (lyricsTopmostBurstTimer) {
-    clearTimeout(lyricsTopmostBurstTimer);
-    lyricsTopmostBurstTimer = null;
+  while (lyricsTopmostBurstTimers.length > 0) {
+    clearTimeout(lyricsTopmostBurstTimers.pop());
   }
 }
 
-function ensureLyricsTopmost() {
-  if (!lyricsWindow || lyricsWindow.isDestroyed() || !lyricsWindow.isVisible()) return;
+function liftOverlayAboveTaskbar(win, forceReassert = false) {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized?.()) {
+    win.restore();
+    win.showInactive();
+  }
+  if (!win.isVisible()) return;
+  if (forceReassert && process.platform === 'win32') {
+    // Electron 在 Windows 下对已 topmost 窗口重复 setAlwaysOnTop(true) 可能跳过 SetWindowPos，
+    // 在明确失焦/任务栏交互后的突发脉冲中重申一次可把被 Shell_TrayWnd 压住的窗口顶回最前。
+    win.setAlwaysOnTop(false);
+  }
+  win.setAlwaysOnTop(true, 'screen-saver', 1);
+  if (process.platform === 'win32') {
+    win.moveTop();
+  }
+}
+
+function ensureLyricsTopmost(options = {}) {
+  if (!lyricsWindow || lyricsWindow.isDestroyed()) return;
   if (lyricsDragOffset || lyricsContextMenuOpen) return;
+  const forceReassert = Boolean(options?.forceReassert);
   const isTaskbar = lyricsStyle.mode !== 'floating';
   if (isTaskbar) {
-    lyricsWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-    if (process.platform === 'win32') {
-      lyricsWindow.moveTop();
+    if (lyricsWindow.isMinimized?.()) {
+      lyricsWindow.restore();
+      lyricsWindow.showInactive();
     }
+    if (!lyricsWindow.isVisible()) return;
+    liftOverlayAboveTaskbar(lyricsWindow, forceReassert);
   } else {
+    if (!lyricsWindow.isVisible()) return;
     lyricsWindow.setAlwaysOnTop(true, 'floating');
   }
   if (lyricsControlWindow && !lyricsControlWindow.isDestroyed() && lyricsControlWindow.isVisible()) {
-    lyricsControlWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-    if (process.platform === 'win32') lyricsControlWindow.moveTop();
+    liftOverlayAboveTaskbar(lyricsControlWindow, false);
   }
   if (lyricsSettingsWindow && !lyricsSettingsWindow.isDestroyed() && lyricsSettingsWindow.isVisible()) {
-    lyricsSettingsWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-    if (process.platform === 'win32') lyricsSettingsWindow.moveTop();
+    liftOverlayAboveTaskbar(lyricsSettingsWindow, false);
   }
 }
 
-function scheduleLyricsTopmostRestore(delayMs = 140) {
+function scheduleLyricsTopmostRestore(delays = [40, 180, 460]) {
   if (!lyricsWindow || lyricsWindow.isDestroyed() || lyricsStyle.mode === 'floating') return;
-  if (lyricsTopmostBurstTimer) clearTimeout(lyricsTopmostBurstTimer);
-  lyricsTopmostBurstTimer = setTimeout(() => {
-    lyricsTopmostBurstTimer = null;
-    ensureLyricsTopmost();
-  }, delayMs);
+  const list = Array.isArray(delays) ? delays : [delays];
+  while (lyricsTopmostBurstTimers.length > 0) {
+    clearTimeout(lyricsTopmostBurstTimers.pop());
+  }
+  list.forEach((delayMs, index) => {
+    const timer = setTimeout(() => {
+      lyricsTopmostBurstTimers = lyricsTopmostBurstTimers.filter((id) => id !== timer);
+      // 第二拍若窗口仍被任务栏压住，做一次轻量重申以穿透 Win11 Shell_TrayWnd 激活置顶
+      ensureLyricsTopmost({ forceReassert: index === 1 });
+    }, Math.max(0, Number(delayMs) || 0));
+    lyricsTopmostBurstTimers.push(timer);
+  });
+}
+
+function tickLyricsTopmostGuard() {
+  if (!lyricsWindow || lyricsWindow.isDestroyed() || lyricsStyle.mode === 'floating') return;
+  if (lyricsDragOffset || lyricsContextMenuOpen) return;
+  const now = Date.now();
+  let shouldForce = false;
+  try {
+    const cursor = screen.getCursorScreenPoint();
+    const bounds = lyricsWindow.getBounds();
+    const display = screen.getDisplayMatching(bounds);
+    const taskbarRect = detectTaskbarMetrics(display).barBounds;
+    const onTaskbar = isPointInRect(cursor, taskbarRect);
+    const onLyrics = isPointInRect(cursor, bounds);
+    if (onTaskbar && !onLyrics) {
+      lastTaskbarPointerAt = now;
+    }
+    // 用户光标在任务栏非歌词区交互（点击任务栏图标/空白处/开始菜单）或刚离开 2 秒内，
+    // 按 650ms 节流重申置顶，避免在其他应用前置时点任务栏导致歌词被压在后面。
+    if (!onLyrics && lastTaskbarPointerAt > 0 && now - lastTaskbarPointerAt <= 2200 && now - lastForceReassertAt >= 650) {
+      lastForceReassertAt = now;
+      shouldForce = true;
+    }
+  } catch {
+    // 读光标异常时回退普通 moveTop
+  }
+  ensureLyricsTopmost({ forceReassert: shouldForce });
 }
 
 function syncLyricsTopmostGuard() {
@@ -406,7 +480,7 @@ function syncLyricsTopmostGuard() {
     return;
   }
   if (!lyricsTopmostTimer) {
-    lyricsTopmostTimer = setInterval(ensureLyricsTopmost, 800);
+    lyricsTopmostTimer = setInterval(tickLyricsTopmostGuard, 250);
   }
 }
 
@@ -612,11 +686,15 @@ function toggleLyricsControlPanel(explicitOpen) {
     backgroundColor: '#00000000',
     resizable: false,
     movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
     focusable: false,
     alwaysOnTop: true,
     skipTaskbar: true,
     hasShadow: false,
     show: false,
+    ...(process.platform === 'win32' ? { type: 'toolbar' } : {}),
     title: 'TaskbarLyrics 播放控制',
     webPreferences: {
       preload: path.join(__dirname, 'lyrics-preload.cjs'),
@@ -800,8 +878,12 @@ function createLyricsWindow() {
     alwaysOnTop: true,
     focusable: false,
     resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
     skipTaskbar: true,
     hasShadow: false,
+    ...(process.platform === 'win32' ? { type: 'toolbar' } : {}),
     icon: appIcon,
     title: 'OpenMusic 任务栏歌词',
     webPreferences: {
@@ -811,6 +893,15 @@ function createLyricsWindow() {
       sandbox: true,
       backgroundThrottling: false,
     },
+  });
+  lyricsWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+  lyricsWindow.on('blur', () => scheduleLyricsTopmostRestore([40, 180]));
+  lyricsWindow.on('minimize', () => {
+    if (lyricsStyle.mode !== 'floating' && lyricsWindow && !lyricsWindow.isDestroyed()) {
+      lyricsWindow.restore();
+      lyricsWindow.showInactive();
+      scheduleLyricsTopmostRestore([40, 180]);
+    }
   });
   attachNavigationGuards(lyricsWindow, 'local-file');
   lyricsWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -1163,7 +1254,7 @@ if (!gotSingleInstanceLock) {
     } catch {
       // 快捷键被其他程序占用时静默降级，仍可从悬停胶囊/设置/托盘解锁
     }
-    app.on('browser-window-blur', () => scheduleLyricsTopmostRestore(160));
+    app.on('browser-window-blur', () => scheduleLyricsTopmostRestore());
     screen.on('display-metrics-changed', () => applyLyricsWindowGeometry(false));
     nativeTheme?.on?.('updated', () => broadcastLyricsStyle());
     app.on('activate', () => {

@@ -50,7 +50,7 @@ function StaticGlow() {
       className="absolute inset-0"
       style={{
         backgroundImage:
-          'radial-gradient(ellipse 78% 60% at 14% -4%, rgba(255,77,85,0.26), transparent 72%), radial-gradient(ellipse 72% 58% at 86% -4%, rgba(192,132,252,0.22), transparent 74%), radial-gradient(ellipse 58% 48% at 50% -2%, rgba(244,114,182,0.14), transparent 78%)',
+          'radial-gradient(ellipse 78% 60% at 14% -4%, rgba(255,77,85,0.28), transparent 72%), radial-gradient(ellipse 72% 58% at 86% -4%, rgba(192,132,252,0.24), transparent 74%), radial-gradient(ellipse 68% 54% at 50% -4%, rgba(244,114,182,0.22), transparent 76%)',
       }}
     />
   );

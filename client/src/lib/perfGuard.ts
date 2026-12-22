@@ -3,21 +3,43 @@ import { getDeviceProbe, isWeakPlaybackDevice } from './weakPlaybackDevice';
 const SOFTWARE_GPU_PATTERN = /SwiftShader|llvmpipe|Software|Microsoft Basic Render Driver|VirtualBox|VMware|ANGLE \(Google, Vulkan.*SwiftShader/i;
 
 const FRAME_SAMPLE_WINDOW_MS = 1200;
-const FRAME_SAMPLE_INITIAL_DELAY_MS = 3200;
+const FRAME_SAMPLE_INITIAL_DELAY_MS = 5000;
 const FRAME_SAMPLE_RETRY_DELAY_MS = 3500;
 const FRAME_SAMPLE_PERIODIC_MS = 25000;
+const FRAME_SAMPLE_RECOVERY_DELAY_MS = 12000;
 const FRAME_SAMPLE_MAX_ROUNDS = 4;
 const FRAME_SAMPLE_IGNORE_GAP_MS = 500;
 const FRAME_SAMPLE_SLOW_AVG_MS = 48; // < ~20.8 FPS
 const FRAME_SAMPLE_HEALTHY_AVG_MS = 34; // > ~29.4 FPS
 const FRAME_SAMPLE_SLOW_STRIKES = 2;
+const FRAME_SAMPLE_RECOVERY_STRIKES = 2;
+const LONGTASK_WARMUP_MS = 6000;
+const LONGTASK_HEAVY_THRESHOLD_MS = 120;
+const LONGTASK_WINDOW_MS = 6000;
+const LONGTASK_TRIGGER_COUNT = 4;
 
 let cachedSoftwareGpu: boolean | null = null;
 let cachedLowEndDevice: boolean | null = null;
 let perfLiteEnabled = false;
+let perfLiteLockedByHardware = false;
 const perfLiteListeners = new Set<(enabled: boolean) => void>();
 
 export type FrameSampleAssessment = 'slow' | 'healthy' | 'inconclusive';
+
+/** 判断是否处于冷启动预热期，避免首屏挂载/WebGL 编译偶发长任务把高配桌面端永久降级 */
+export function shouldCountLongTask(nowMs: number, durationMs: number, hidden: boolean, focused: boolean): boolean {
+  if (hidden || !focused) return false;
+  if (!Number.isFinite(nowMs) || nowMs < LONGTASK_WARMUP_MS) return false;
+  return Number.isFinite(durationMs) && durationMs >= LONGTASK_HEAVY_THRESHOLD_MS;
+}
+
+/** 仅在页面可见且处于前台聚焦态时，rAF 帧采样才有效（避免失焦/后台节流误判为卡顿） */
+export function isForegroundSamplingActive(): boolean {
+  if (typeof document === 'undefined') return false;
+  if (document.hidden) return false;
+  if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false;
+  return true;
+}
 
 /**
  * 评估一次短时 rAF 帧间隔采样的流畅度：
@@ -133,13 +155,15 @@ export function setPerfLiteActive(enabled: boolean): void {
 
 /**
  * 极轻量合成器帧率抽样守卫（弥补 LongTask 仅监测 JS 主线程、无法感知 GPU/Viz 合成线程掉帧的盲区）：
- * 仅在页面可见时短暂抽样 1.2s，连续 2 轮低于 ~21 FPS 即切入流畅护航；正常设备抽样通过后自动休眠，平时 0 rAF 消耗。
+ * 仅在页面可见且前台聚焦时短暂抽样 1.2s，连续 2 轮低于 ~21 FPS 即切入流畅护航；
+ * 若后续切回流畅（连续 2 轮 >= 29 FPS），自动恢复完整毛玻璃；正常设备抽样通过后自动休眠，平时 0 rAF 消耗。
  */
 function installCompositorFrameRateProbe(): void {
   if (typeof window === 'undefined' || typeof document === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
     return;
   }
   let slowStrikes = 0;
+  let healthyStrikes = 0;
   let rounds = 0;
   let timerId = 0;
   let rafId = 0;
@@ -155,11 +179,12 @@ function installCompositorFrameRateProbe(): void {
       window.cancelAnimationFrame(rafId);
       rafId = 0;
     }
-    document.removeEventListener('visibilitychange', onVisibilityChange);
+    document.removeEventListener('visibilitychange', onForegroundChange);
+    window.removeEventListener('focus', onForegroundChange);
   };
 
   const scheduleNext = (delayMs: number) => {
-    if (stopped || perfLiteEnabled) {
+    if (stopped || perfLiteLockedByHardware) {
       stop();
       return;
     }
@@ -169,26 +194,26 @@ function installCompositorFrameRateProbe(): void {
 
   const runSample = () => {
     timerId = 0;
-    if (stopped || perfLiteEnabled) {
+    if (stopped || perfLiteLockedByHardware) {
       stop();
       return;
     }
-    if (document.hidden) return;
+    if (!isForegroundSamplingActive()) return;
 
     rounds += 1;
     const deltas: number[] = [];
     let lastTs = 0;
     let startTs = 0;
-    let invalidatedByHidden = false;
+    let invalidatedByBackground = false;
 
     const step = (ts: number) => {
       rafId = 0;
-      if (stopped || perfLiteEnabled) {
+      if (stopped || perfLiteLockedByHardware) {
         stop();
         return;
       }
-      if (document.hidden) {
-        invalidatedByHidden = true;
+      if (!isForegroundSamplingActive()) {
+        invalidatedByBackground = true;
         return;
       }
       if (!startTs) {
@@ -203,13 +228,36 @@ function installCompositorFrameRateProbe(): void {
         rafId = window.requestAnimationFrame(step);
         return;
       }
-      if (invalidatedByHidden) return;
+      if (invalidatedByBackground) return;
       const verdict = evaluateFrameSampleDeltas(deltas);
+      if (perfLiteEnabled) {
+        if (verdict === 'healthy') {
+          healthyStrikes += 1;
+          if (healthyStrikes >= FRAME_SAMPLE_RECOVERY_STRIKES) {
+            healthyStrikes = 0;
+            slowStrikes = 0;
+            setPerfLiteActive(false);
+            stop();
+            return;
+          }
+          scheduleNext(FRAME_SAMPLE_RETRY_DELAY_MS);
+          return;
+        }
+        healthyStrikes = 0;
+        if (rounds >= FRAME_SAMPLE_MAX_ROUNDS + 2) {
+          stop();
+          return;
+        }
+        scheduleNext(FRAME_SAMPLE_RECOVERY_DELAY_MS);
+        return;
+      }
       if (verdict === 'slow') {
         slowStrikes += 1;
+        healthyStrikes = 0;
         if (slowStrikes >= FRAME_SAMPLE_SLOW_STRIKES) {
+          slowStrikes = 0;
           setPerfLiteActive(true);
-          stop();
+          scheduleNext(FRAME_SAMPLE_RECOVERY_DELAY_MS);
           return;
         }
         scheduleNext(FRAME_SAMPLE_RETRY_DELAY_MS);
@@ -226,17 +274,18 @@ function installCompositorFrameRateProbe(): void {
     rafId = window.requestAnimationFrame(step);
   };
 
-  const onVisibilityChange = () => {
-    if (stopped || perfLiteEnabled) {
+  const onForegroundChange = () => {
+    if (stopped || perfLiteLockedByHardware) {
       stop();
       return;
     }
-    if (!document.hidden && !timerId && !rafId && rounds < FRAME_SAMPLE_MAX_ROUNDS) {
+    if (isForegroundSamplingActive() && !timerId && !rafId && rounds < FRAME_SAMPLE_MAX_ROUNDS + 2) {
       scheduleNext(FRAME_SAMPLE_RETRY_DELAY_MS);
     }
   };
 
-  document.addEventListener('visibilitychange', onVisibilityChange);
+  document.addEventListener('visibilitychange', onForegroundChange);
+  window.addEventListener('focus', onForegroundChange);
   scheduleNext(FRAME_SAMPLE_INITIAL_DELAY_MS);
 }
 
@@ -246,14 +295,15 @@ let installed = false;
  * 安装轻量自适应流畅度护航：
  * 1. 无 GPU 硬件加速（--use-gl=disabled / 软件光栅化）或低配硬件启动即开启 `om-perf-lite`，
  *    利用已离线预烘焙的柔光封面底图配合随封面联动的半透明高光渐变磨砂，兼顾高级通透层次与高帧率；
- * 2. 其他设备通过零开销 PerformanceObserver('longtask') + 短窗低帧率抽样双重护航，
- *    既能捕获 JS 主线程阻塞，也能捕获 GPU/Viz 合成器掉帧，流畅设备自动休眠不占资源。
+ * 2. 其他设备在跳过冷启动预热期后，通过零开销 PerformanceObserver('longtask') + 前台聚焦短窗低帧率抽样双重护航，
+ *    避免首屏挂载或窗口失焦节流误伤桌面端，并支持帧率回稳后自动恢复。
  */
 export function installPerfGuard(): void {
   if (installed || typeof window === 'undefined' || typeof document === 'undefined') return;
   installed = true;
 
   if (isLowEndVisualDevice()) {
+    perfLiteLockedByHardware = true;
     setPerfLiteActive(true);
     return;
   }
@@ -265,16 +315,17 @@ export function installPerfGuard(): void {
     const heavyTaskTimes: number[] = [];
     const observer = new PerformanceObserver((list) => {
       if (perfLiteEnabled || document.hidden) return;
+      const focused = typeof document.hasFocus !== 'function' || document.hasFocus();
       const now = performance.now();
       for (const entry of list.getEntries()) {
-        if (entry.duration >= 80) {
+        if (shouldCountLongTask(now, entry.duration, document.hidden, focused)) {
           heavyTaskTimes.push(now);
         }
       }
-      while (heavyTaskTimes.length > 0 && now - heavyTaskTimes[0] > 6000) {
+      while (heavyTaskTimes.length > 0 && now - heavyTaskTimes[0] > LONGTASK_WINDOW_MS) {
         heavyTaskTimes.shift();
       }
-      if (heavyTaskTimes.length >= 3) {
+      if (heavyTaskTimes.length >= LONGTASK_TRIGGER_COUNT) {
         setPerfLiteActive(true);
         observer.disconnect();
       }

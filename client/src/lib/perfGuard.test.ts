@@ -4,7 +4,16 @@ import {
   evaluateFrameSampleDeltas,
   isSoftwareWebGlRenderer,
   resetPerfGuardCachesForTest,
+  shouldCountLongTask,
 } from './perfGuard';
+
+test('shouldCountLongTask: ignores warmup, background, unfocused, and mild tasks', () => {
+  assert.equal(shouldCountLongTask(2500, 180, false, true), false);
+  assert.equal(shouldCountLongTask(9000, 180, true, true), false);
+  assert.equal(shouldCountLongTask(9000, 180, false, false), false);
+  assert.equal(shouldCountLongTask(9000, 95, false, true), false);
+  assert.equal(shouldCountLongTask(9000, 130, false, true), true);
+});
 
 test('evaluateFrameSampleDeltas: distinguishes smooth 60fps, slow <21fps, and ignores tab-sleep spikes', () => {
   assert.equal(evaluateFrameSampleDeltas([16.6, 16.7, 16.5, 16.8, 16.6, 16.7]), 'healthy');
