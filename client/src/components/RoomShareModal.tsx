@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { createPortal } from 'react-dom';
-import { Check, Copy, X } from 'lucide-react';
+import { BarChart3, Check, Copy, X } from 'lucide-react';
 import { copyToClipboard } from '../lib/copyToClipboard';
 import MusicLoading from './MusicLoading';
 
@@ -11,9 +11,10 @@ interface Props {
   shareText: string;
   onClose: () => void;
   onCopied?: () => void;
+  onOpenListeningCard?: () => void;
 }
 
-export default function RoomShareModal({ open, shareUrl, shareText, onClose, onCopied }: Props) {
+export default function RoomShareModal({ open, shareUrl, shareText, onClose, onCopied, onOpenListeningCard }: Props) {
   const [qrImage, setQrImage] = useState('');
   const [qrError, setQrError] = useState('');
   const [copied, setCopied] = useState(false);
@@ -61,6 +62,19 @@ export default function RoomShareModal({ open, shareUrl, shareText, onClose, onC
         <button type="button" onClick={() => void handleCopy()} className={`om-press mt-4 flex w-full flex-shrink-0 items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium text-white transition-colors ${copied ? 'bg-emerald-500/85 hover:bg-emerald-500' : 'bg-netease-red hover:bg-netease-red/90'}`}>
           {copied ? <span className="om-check-morph-in"><Check className="h-4 w-4" /></span> : <Copy className="h-4 w-4" />}{copied ? '已复制邀请文案' : '一键复制邀请文案'}
         </button>
+        {onOpenListeningCard && (
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenListeningCard();
+            }}
+            className="om-press mt-2 flex w-full flex-shrink-0 items-center justify-center gap-2 rounded-xl border border-white/12 bg-white/[0.06] py-2.5 text-sm font-medium text-white/90 transition-colors hover:bg-white/[0.12]"
+          >
+            <BarChart3 className="h-4 w-4 text-amber-300" />
+            生成房间听歌卡（支持截图/分享）
+          </button>
+        )}
       </section>
     </div>, document.body,
   );

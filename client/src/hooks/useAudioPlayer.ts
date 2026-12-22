@@ -71,6 +71,7 @@ import {
   resolveSongUrl,
   syncActualQualityFromCache,
   isTrackSourceError,
+  isTrackTrialOnly,
   clearTrackSourceError,
   clearTrackCrossSource,
   fetchServiceFallbackEntry,
@@ -92,6 +93,7 @@ import {
   songAudioCacheKey,
 } from '../lib/songAudioCache';
 import { seekAudioTo, isExpectedAudioSeek, finishAudioSeek } from '../lib/audioSeek';
+import { emitListeningHeartbeat } from './useSocket';
 import { refreshSignedApiUrl, resolveSignedApiUrl, stripApiSignParams } from '../lib/signedApiUrl';
 import { isProxiedMediaUrl, isSameOriginMediaUrl, isWebAudioSafeMediaUrl, shouldProxyPlaybackUrl, toProxiedMediaUrl } from '../lib/mediaProxyUrl';
 import { shouldProxySongPlaybackUrl } from '../lib/roomVisualPreset';
@@ -212,6 +214,10 @@ function ensureLowestQualityForLocalRecovery(song: QueueItem): boolean {
   return true;
 }
 
+function sourceSkipMessage(song: QueueItem) {
+  return isTrackTrialOnly(song) ? '这首歌仅提供试听，正在跳过…' : '音源异常，正在跳过…';
+}
+
 function notifyLocalRecoveryToast(
   song: QueueItem,
   options: { qualityDowngraded: boolean; reason: string },
@@ -221,7 +227,7 @@ function notifyLocalRecoveryToast(
   lastLocalRecoveryToastAt = now;
 
   if (isSourceUnavailableReason(options.reason)) {
-    notifyPlaybackToast('音源异常，正在确认…', 'error');
+    notifyPlaybackToast(isTrackTrialOnly(song) ? '这首歌仅提供试听，正在重试完整版…' : '音源异常，正在确认…', 'error');
     return;
   }
 
@@ -1751,7 +1757,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
         const now = Date.now();
         if (now - lastSourceErrorSkipToastAt >= SOURCE_ERROR_SKIP_TOAST_COOLDOWN_MS) {
           lastSourceErrorSkipToastAt = now;
-          notifyPlaybackToast('音源异常，正在跳过…', 'error');
+          notifyPlaybackToast(sourceSkipMessage(current), 'error');
         }
         requestSkip({ reason: 'source_error' });
         return;
@@ -1935,7 +1941,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
               // 多次失败或取链超时：主控切歌，避免 loading 挂死拖垮全屋
               resolveFailCountRef.current = null;
               notifyPlaybackToast(
-                timedOut ? '音源加载超时，正在跳过…' : '音源异常，正在跳过…',
+                timedOut ? '音源加载超时，正在跳过…' : sourceSkipMessage(current),
                 'error',
               );
               requestSkip({ reason: 'source_error' });
@@ -2350,7 +2356,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
       if (now - lastSourceErrorSkipToastAt >= SOURCE_ERROR_SKIP_TOAST_COOLDOWN_MS) {
         lastSourceErrorSkipToastAt = now;
         notifyPlaybackToast(
-          isTrackSourceError(current) ? '音源异常，正在跳过…' : '播放异常，正在跳过…',
+          isTrackSourceError(current) ? sourceSkipMessage(current) : '播放异常，正在跳过…',
           'error',
         );
       }
@@ -2682,7 +2688,7 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
           const now = Date.now();
           if (now - lastSourceErrorSkipToastAt >= SOURCE_ERROR_SKIP_TOAST_COOLDOWN_MS) {
             lastSourceErrorSkipToastAt = now;
-            notifyPlaybackToast('音源异常，正在跳过…', 'error');
+            notifyPlaybackToast(sourceSkipMessage(current), 'error');
           }
           requestSkip({ reason: 'source_error', bypassThrottle: true });
           return;
@@ -2979,6 +2985,76 @@ export function useAudioPlayer(options: UseAudioPlayerOptions = {}) {
   const handleSkip = useCallback(() => {
     requestSkip({ reason: 'manual' });
   }, [requestSkip]);
+
+  useEffect(() => {
+    const audio = controller.audio;
+    let lastTime = -1;
+    let lastQueueId = '';
+    let lastSentPlaying = false;
+
+    const sendHeartbeat = () => {
+      const liveRoom = useRoomStore.getState().room;
+      const queueId = liveRoom?.current?.queueId || '';
+      const audioLoading = useAudioStore.getState().trackLoading;
+      const isActiveRoomAudio = Boolean(
+        liveRoom?.id
+        && liveRoom.isPlaying
+        && queueId
+        && !audioLoading
+        && !isRoomAudioTakenOver()
+        && !audio.paused
+        && !audio.ended
+        && audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
+      );
+      let playingNow = isActiveRoomAudio;
+      if (playingNow) {
+        const curTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+        const stalled =
+          lastQueueId === queueId
+          && lastTime >= 0
+          && Math.abs(curTime - lastTime) < 0.05
+          && audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
+        if (stalled) playingNow = false;
+        lastTime = curTime;
+        lastQueueId = queueId;
+      } else {
+        lastTime = -1;
+        lastQueueId = '';
+      }
+
+      if (playingNow) {
+        lastSentPlaying = true;
+        emitListeningHeartbeat({ playing: true, queueId });
+      } else if (lastSentPlaying) {
+        lastSentPlaying = false;
+        emitListeningHeartbeat({ playing: false });
+      }
+    };
+
+    const onPauseOrEnd = () => {
+      if (lastSentPlaying) {
+        lastSentPlaying = false;
+        emitListeningHeartbeat({ playing: false });
+      }
+      lastTime = -1;
+    };
+
+    audio.addEventListener('pause', onPauseOrEnd);
+    audio.addEventListener('ended', onPauseOrEnd);
+    audio.addEventListener('playing', sendHeartbeat);
+    const timer = window.setInterval(sendHeartbeat, 5000);
+    sendHeartbeat();
+
+    return () => {
+      window.clearInterval(timer);
+      audio.removeEventListener('pause', onPauseOrEnd);
+      audio.removeEventListener('ended', onPauseOrEnd);
+      audio.removeEventListener('playing', sendHeartbeat);
+      if (lastSentPlaying) {
+        emitListeningHeartbeat({ playing: false });
+      }
+    };
+  }, [controller, room?.id, room?.isPlaying, room?.current?.queueId]);
 
   return { handlePlayPause, handleSeek, handleSkip, audioRef };
 }

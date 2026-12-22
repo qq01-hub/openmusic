@@ -70,7 +70,7 @@ type CachedUrlEntry = {
 
 type FetchUrlResult =
   | { ok: true; url: string; qualityLabel?: string; crossSource?: boolean; crossSourceFrom?: MusicSource; loudness?: TrackLoudness; duration?: number }
-  | { ok: false; errorClass: PlaybackErrorClass };
+  | { ok: false; errorClass: PlaybackErrorClass; trialOnly?: boolean };
 
 const urlCache = loadUrlCacheFromStorage();
 const pendingFetches = new Map<string, Promise<FetchUrlResult>>();
@@ -85,7 +85,7 @@ function isUrlCacheEntryExpired(entry: CachedUrlEntry | undefined, now = Date.no
   if (!Number.isFinite(entry.expiresAt)) return true;
   return Number(entry.expiresAt) <= now;
 }
-const sourceErrorKeys = new Set<string>();
+const sourceErrors = new Map<string, 'unavailable' | 'trial'>();
 /** 原平台无链、已用其它平台 URL 兜底成功 */
 const crossSourceKeys = new Set<string>();
 /** 实际取到音源的平台（网易/QQ/酷狗） */
@@ -144,7 +144,11 @@ export function subscribeSourceErrors(listener: () => void) {
 }
 
 export function isTrackSourceError(song: Pick<QueueItem, 'queueId' | 'id' | 'source'>): boolean {
-  return sourceErrorKeys.has(trackKeyOf(song));
+  return sourceErrors.has(trackKeyOf(song));
+}
+
+export function isTrackTrialOnly(song: Pick<QueueItem, 'queueId' | 'id' | 'source'>): boolean {
+  return sourceErrors.get(trackKeyOf(song)) === 'trial';
 }
 
 export function isTrackCrossSource(song: Pick<QueueItem, 'queueId' | 'id' | 'source'>): boolean {
@@ -177,15 +181,13 @@ function normalizeDuration(value: unknown): number | undefined {
   return normalizeDurationMs(value);
 }
 
-function markTrackSourceError(song: Pick<QueueItem, 'queueId' | 'id' | 'source'>) {
+function markTrackSourceError(song: Pick<QueueItem, 'queueId' | 'id' | 'source'>, trialOnly = false) {
   const key = trackKeyOf(song);
   const clearedCross = crossSourceKeys.delete(key);
   const clearedFrom = crossSourceFromByKey.delete(key);
-  if (sourceErrorKeys.has(key)) {
-    if (clearedCross || clearedFrom) notifySourceErrors();
-    return;
-  }
-  sourceErrorKeys.add(key);
+  const reason = trialOnly ? 'trial' : 'unavailable';
+  if (sourceErrors.get(key) === reason && !clearedCross && !clearedFrom) return;
+  sourceErrors.set(key, reason);
   notifySourceErrors();
 }
 
@@ -195,7 +197,7 @@ export function markTrackCrossSource(
   from?: MusicSource,
 ) {
   const key = trackKeyOf(song);
-  const clearedError = sourceErrorKeys.delete(key);
+  const clearedError = sourceErrors.delete(key);
   const nextFrom = normalizeMusicSource(from);
   const had = crossSourceKeys.has(key);
   const prevFrom = crossSourceFromByKey.get(key);
@@ -210,7 +212,7 @@ export function markTrackCrossSource(
 /** 仅清除源异常标，不清除跨源标（跨源一旦确认应保持到曲目离队） */
 export function clearTrackSourceError(song: Pick<QueueItem, 'queueId' | 'id' | 'source'>) {
   const key = trackKeyOf(song);
-  if (!sourceErrorKeys.delete(key)) return;
+  if (!sourceErrors.delete(key)) return;
   notifySourceErrors();
 }
 
@@ -227,9 +229,9 @@ export function clearTrackCrossSource(song: Pick<QueueItem, 'queueId' | 'id' | '
 export function pruneSourceErrors(activeSongs: Array<Pick<QueueItem, 'queueId' | 'id' | 'source'>>) {
   const activeKeys = new Set(activeSongs.map(trackKeyOf));
   let changed = false;
-  for (const key of sourceErrorKeys) {
+  for (const key of sourceErrors.keys()) {
     if (!activeKeys.has(key)) {
-      sourceErrorKeys.delete(key);
+      sourceErrors.delete(key);
       changed = true;
     }
   }
@@ -850,7 +852,11 @@ async function fetchSongUrlOnce(
         duration = info.duration;
       } catch (error) {
         noteUrlRateLimitCooldown(error);
-        return { ok: false, errorClass: classifySongUrlFetchError(error) };
+        return {
+          ok: false,
+          errorClass: classifySongUrlFetchError(error),
+          trialOnly: error instanceof SourceUnavailableError && error.trialOnly,
+        };
       }
 
       if (!url || isBlockedPlaybackUrl(url)) {
@@ -937,8 +943,13 @@ async function fetchSongUrl(
   }
 
   // 播放取链可降档；预取不做降档（避免 lockPlaybackQualityToLowest 影响全屋）
+  let trialOnly = first.trialOnly;
   if (allowQualityDowngrade && source !== 'qishui' && !alreadyAtLowest) {
-    const fallback = await tryLowestQualityFetch(song);
+    // 单曲试听可能只需更低的会员档位，不应锁定后续曲目的音质
+    const fallback = trialOnly && lowest
+      ? await fetchSongUrlOnce(song, lowest, { refresh: true })
+      : await tryLowestQualityFetch(song);
+    if (!fallback.ok && fallback.trialOnly) trialOnly = true;
     if (!fallback.ok && (fallback.errorClass === 'auth' || fallback.errorClass === 'temporary')) return null;
     if (fallback.ok) {
       clearTrackSourceError(song);
@@ -962,7 +973,7 @@ async function fetchSongUrl(
   if (isHumanCheckPending() || isSessionBootstrapLoginRequired() || isUrlRateLimited()) return null;
 
   // 跨源也失败：打「将跳过」异常标；轮到播放时主控直接 source_error 切歌
-  markTrackSourceError(song);
+  markTrackSourceError(song, trialOnly);
   return null;
 }
 
@@ -1167,7 +1178,7 @@ export function seedSharedSongUrl(
     markTrackCrossSource(song, crossSourceFrom);
   } else {
     clearTrackCrossSource(song);
-    if (sourceErrorKeys.delete(trackKeyOf(song))) {
+    if (sourceErrors.delete(trackKeyOf(song))) {
       notifySourceErrors();
     }
   }
@@ -1256,7 +1267,7 @@ export async function resolveSongUrl(
   }
   // service 失败会 markTrackSourceError；temporary 不会
   if (isTrackSourceError(song)) {
-    throw new SourceUnavailableError('no url');
+    throw new SourceUnavailableError('no url', isTrackTrialOnly(song));
   }
   throw new TypeError('取链失败，请稍后重试');
 }

@@ -80,15 +80,16 @@ function parseMetingErrorMessage(text: string): string {
   return trimmed;
 }
 
-function parseMetingErrorInfo(text: string): { message: string; code: string } {
+function parseMetingErrorInfo(text: string): { message: string; code: string; trialOnly?: boolean } {
   const trimmed = text.trim();
   if (!trimmed) return { message: '', code: '' };
   if (trimmed.startsWith('{')) {
     try {
-      const data = JSON.parse(trimmed) as { error?: unknown; code?: unknown };
+      const data = JSON.parse(trimmed) as { error?: unknown; code?: unknown; trialOnly?: unknown };
       return {
         message: typeof data.error === 'string' ? data.error.trim() : '',
         code: typeof data.code === 'string' ? data.code.trim() : '',
+        trialOnly: data.trialOnly === true,
       };
     } catch {
       // fall through
@@ -115,6 +116,9 @@ function parseRetryAfterSec(res: Response): number {
 async function createMetingHttpError(res: Response, bodyText?: string): Promise<Error> {
   const rawText = bodyText !== undefined ? bodyText : await res.text().catch(() => '');
   const info = parseMetingErrorInfo(rawText);
+  if (res.status === 403 && info.code === 'MUSIC_URL_UNAVAILABLE' && info.trialOnly) {
+    return new SourceUnavailableError('no url', true);
+  }
   const retryAfterSec = res.status === 429 ? parseRetryAfterSec(res) : 0;
   const authDenied = isExplicitAccountDenial({ code: info.code, status: res.status }) || (res.status === 401 && info.code.startsWith('ACCOUNT_'));
   if (authDenied) {
@@ -268,7 +272,7 @@ function createMetingProvider(
       const text = (await res.text()).trim();
       if (!res.ok) {
         const httpError = await createMetingHttpError(res, text);
-        if (res.status === 401 || res.status === 429 || isExplicitAccountDenial(httpError)) throw httpError;
+        if (httpError instanceof SourceUnavailableError || res.status === 401 || res.status === 429 || isExplicitAccountDenial(httpError)) throw httpError;
         const errMsg = parseMetingErrorMessage(text);
         throwIfSourceUnavailable(errMsg);
         throw httpError;

@@ -59,7 +59,8 @@ let lyricsStyle = { ...DEFAULT_LYRICS_STYLE };
 let lyricsLocked = false;
 let lyricsPosition = null;
 let lyricsPreferencesPath = '';
-let lyricsDragOffset = null;
+let lyricsDragState = null;
+let lyricsDragTimer = null;
 let isAdjustingLyricsBounds = false;
 let saveLyricsPrefsTimer = null;
 let lyricsTopmostTimer = null;
@@ -403,7 +404,7 @@ function liftOverlayAboveTaskbar(win, forceReassert = false) {
 
 function ensureLyricsTopmost(options = {}) {
   if (!lyricsWindow || lyricsWindow.isDestroyed()) return;
-  if (lyricsDragOffset || lyricsContextMenuOpen) return;
+  if (lyricsDragState || lyricsContextMenuOpen) return;
   const forceReassert = Boolean(options?.forceReassert);
   const isTaskbar = lyricsStyle.mode !== 'floating';
   if (isTaskbar) {
@@ -443,7 +444,7 @@ function scheduleLyricsTopmostRestore(delays = [40, 180, 460]) {
 
 function tickLyricsTopmostGuard() {
   if (!lyricsWindow || lyricsWindow.isDestroyed() || lyricsStyle.mode === 'floating') return;
-  if (lyricsDragOffset || lyricsContextMenuOpen) return;
+  if (lyricsDragState || lyricsContextMenuOpen) return;
   const now = Date.now();
   let shouldForce = false;
   try {
@@ -906,7 +907,7 @@ function createLyricsWindow() {
   attachNavigationGuards(lyricsWindow, 'local-file');
   lyricsWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   lyricsWindow.on('closed', () => {
-    lyricsDragOffset = null;
+    stopLyricsDragSession(false);
     lyricsContextMenuOpen = false;
     stopLyricsTopmostGuard();
     stopLockedPointerWatcher();
@@ -933,16 +934,12 @@ function createLyricsWindow() {
     }
   });
   lyricsWindow.on('move', () => {
-    if (!lyricsWindow || lyricsWindow.isDestroyed() || isAdjustingLyricsBounds) return;
+    if (!lyricsWindow || lyricsWindow.isDestroyed() || isAdjustingLyricsBounds || lyricsDragState) return;
     constrainLyricsWindow();
     const bounds = lyricsWindow.getBounds();
     if (!bounds) return;
     lyricsPosition = { x: bounds.x, y: bounds.y };
     syncLyricsControlWindowPosition();
-    if (lyricsStyle.mode !== 'floating' && lyricsStyle.taskbarSlot !== 'custom' && lyricsDragOffset) {
-      lyricsStyle = normalizeLyricsStyle({ ...lyricsStyle, taskbarSlot: 'custom' });
-      broadcastLyricsStyle();
-    }
     scheduleSaveLyricsPreferences();
   });
   lyricsWindow.webContents.on('context-menu', openLyricsContextMenu);
@@ -1062,40 +1059,114 @@ ipcMain.on('lyrics-action', (event, rawAction) => {
   }
   sendToWindow(mainWindow, 'lyrics-action', { type });
 });
-ipcMain.on('lyrics-drag-start', (event) => {
-  if (lyricsLocked || !lyricsWindow || lyricsWindow.isDestroyed() || !isTrustedIpcSender(event, [lyricsWindow])) return;
+function stepLyricsDrag() {
+  if (!lyricsDragState || lyricsLocked || !lyricsWindow || lyricsWindow.isDestroyed()) {
+    stopLyricsDragSession(false);
+    return;
+  }
   const cursor = screen.getCursorScreenPoint();
-  const bounds = lyricsWindow.getBounds();
-  lyricsDragOffset = { x: cursor.x - bounds.x, y: cursor.y - bounds.y };
-});
-ipcMain.on('lyrics-drag-move', (event) => {
-  if (!lyricsDragOffset || lyricsLocked || !lyricsWindow || lyricsWindow.isDestroyed() || !isTrustedIpcSender(event, [lyricsWindow])) return;
-  const cursor = screen.getCursorScreenPoint();
-  const bounds = lyricsWindow.getBounds();
-  const display = screen.getDisplayMatching(bounds);
+  if (cursor.x === lyricsDragState.lastCursorX && cursor.y === lyricsDragState.lastCursorY) return;
+  lyricsDragState.lastCursorX = cursor.x;
+  lyricsDragState.lastCursorY = cursor.y;
+
+  const rawX = cursor.x - lyricsDragState.offsetX;
+  const rawY = cursor.y - lyricsDragState.offsetY;
+  const display = screen.getDisplayNearestPoint(cursor) || lyricsDragState.display || currentLyricsDisplay();
+  const size = resolveLyricsWindowSize(lyricsStyle, display);
+
+  let nextPos;
   if (lyricsStyle.mode !== 'floating') {
-    // 任务栏模式下锁定纵向贴合任务栏，仅做丝滑横向拖拽微调
-    const size = resolveLyricsWindowSize(lyricsStyle, display);
-    const slotPos = computeTaskbarSlotPosition(
+    nextPos = computeTaskbarSlotPosition(
       { ...lyricsStyle, taskbarSlot: 'custom' },
       size,
       display,
-      { x: cursor.x - lyricsDragOffset.x, y: bounds.y },
+      { x: rawX, y: rawY },
     );
-    lyricsWindow.setPosition(slotPos.x, slotPos.y);
-    lyricsPosition = { x: slotPos.x, y: slotPos.y };
-    if (lyricsStyle.taskbarSlot !== 'custom') {
-      lyricsStyle = normalizeLyricsStyle({ ...lyricsStyle, taskbarSlot: 'custom' });
-      broadcastLyricsStyle();
-    }
-    scheduleSaveLyricsPreferences();
+  } else {
+    nextPos = constrainBoundsToDisplay(
+      { x: Math.round(rawX), y: Math.round(rawY), width: size.width, height: size.height },
+      display,
+      'floating',
+    );
+  }
+
+  if (
+    nextPos.x === lyricsDragState.lastX
+    && nextPos.y === lyricsDragState.lastY
+    && size.width === lyricsDragState.lastW
+    && size.height === lyricsDragState.lastH
+  ) {
     return;
   }
-  lyricsWindow.setPosition(cursor.x - lyricsDragOffset.x, cursor.y - lyricsDragOffset.y);
-  constrainLyricsWindow();
+
+  lyricsDragState.lastX = nextPos.x;
+  lyricsDragState.lastY = nextPos.y;
+  lyricsDragState.lastW = size.width;
+  lyricsDragState.lastH = size.height;
+  lyricsDragState.moved = true;
+  lyricsPosition = { x: nextPos.x, y: nextPos.y };
+
+  // Windows 高 DPI 下裸调 setPosition 易触发 1px 尺寸误差和 resize 回拉；
+  // 统一使用 setBounds 锁定目标宽高并隔离 move/resize 回调，消除拖动抖动。
+  isAdjustingLyricsBounds = true;
+  try {
+    lyricsWindow.setBounds({
+      x: nextPos.x,
+      y: nextPos.y,
+      width: size.width,
+      height: size.height,
+    });
+    if (lyricsControlWindow && !lyricsControlWindow.isDestroyed() && lyricsControlWindow.isVisible()) {
+      syncLyricsControlWindowPosition();
+    }
+  } finally {
+    isAdjustingLyricsBounds = false;
+  }
+}
+
+function stopLyricsDragSession(commit = true) {
+  if (lyricsDragTimer) {
+    clearInterval(lyricsDragTimer);
+    lyricsDragTimer = null;
+  }
+  const prev = lyricsDragState;
+  lyricsDragState = null;
+  if (!commit || !prev || !prev.moved) return;
+  if (lyricsStyle.mode !== 'floating' && lyricsStyle.taskbarSlot !== 'custom') {
+    lyricsStyle = normalizeLyricsStyle({ ...lyricsStyle, taskbarSlot: 'custom' });
+    broadcastLyricsStyle();
+  }
+  syncLyricsControlWindowPosition();
+  scheduleSaveLyricsPreferences();
+}
+
+ipcMain.on('lyrics-drag-start', (event) => {
+  if (lyricsLocked || !lyricsWindow || lyricsWindow.isDestroyed() || !isTrustedIpcSender(event, [lyricsWindow])) return;
+  stopLyricsDragSession(false);
+  const cursor = screen.getCursorScreenPoint();
+  const bounds = lyricsWindow.getBounds();
+  const display = screen.getDisplayMatching(bounds);
+  const size = resolveLyricsWindowSize(lyricsStyle, display);
+  lyricsDragState = {
+    offsetX: cursor.x - bounds.x,
+    offsetY: cursor.y - bounds.y,
+    lastCursorX: cursor.x,
+    lastCursorY: cursor.y,
+    lastX: bounds.x,
+    lastY: bounds.y,
+    lastW: size.width,
+    lastH: size.height,
+    display,
+    moved: false,
+  };
+  lyricsDragTimer = setInterval(stepLyricsDrag, 12);
+});
+ipcMain.on('lyrics-drag-move', (event) => {
+  if (!lyricsDragState || lyricsLocked || !lyricsWindow || lyricsWindow.isDestroyed() || !isTrustedIpcSender(event, [lyricsWindow])) return;
+  stepLyricsDrag();
 });
 ipcMain.on('lyrics-drag-end', (event) => {
-  if (isTrustedIpcSender(event, [lyricsWindow])) lyricsDragOffset = null;
+  if (isTrustedIpcSender(event, [lyricsWindow])) stopLyricsDragSession(true);
 });
 ipcMain.on('lyrics-update', (event, value) => {
   if (!isTrustedIpcSender(event, [mainWindow])) return;
@@ -1273,6 +1344,7 @@ app.on('will-quit', () => {
 });
 app.on('before-quit', () => {
   isQuitting = true;
+  stopLyricsDragSession(false);
   stopLyricsTopmostGuard();
   stopLockedPointerWatcher();
   if (saveLyricsPrefsTimer) saveLyricsPreferences();

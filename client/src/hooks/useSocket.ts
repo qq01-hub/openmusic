@@ -1064,6 +1064,14 @@ export function onRoomSongPulse(pulse: RoomSongPulse) {
   }
 }
 
+export function emitListeningHeartbeat(payload: { playing: boolean; queueId?: string | null }): void {
+  if (!socket?.connected) return;
+  socket.emit('listening_heartbeat', {
+    playing: Boolean(payload.playing),
+    queueId: payload.playing && payload.queueId ? String(payload.queueId) : '',
+  });
+}
+
 export function useSocket() {
 
   const setConnectionInfo = useRoomStore((s) => s.setConnectionInfo);

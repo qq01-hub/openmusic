@@ -284,6 +284,14 @@ import { fetchNeteaseHotToplist } from './neteaseToplist.js';
 import { createNeteasePlaylistSearchHandler } from './neteasePlaylistSearch.js';
 import { getHotSongs } from './songHotRank.js';
 import { listRoomHighlights } from './roomHighlights.js';
+import {
+  clearSocketListening,
+  flushListeningStats,
+  getRoomListeningCardStats,
+  recordListeningHeartbeat,
+  recordUserSongRequest,
+  sampleListeningTick,
+} from './listeningStats.js';
 import { fetchMusicSuggestions } from './musicSuggestions.js';
 import { normalizeMetingFailure } from './metingError.js';
 import { hasRedisEnvConfig, createFavoriteShare, revokeFavoriteShare, importFavoriteShare, importFavoriteSongs, importFavoriteCategories, importFavoriteAlbums, listFavoriteSongs, listFavoriteCategories, listFavoriteAlbums, createFavoriteCategory, renameFavoriteCategory, deleteFavoriteCategory, previewFavoriteShare, setFavoriteSong, setFavoriteCategory, setFavoriteAlbum, getRedisClient, addRoomToAccountIndex, listRoomIdsForAccount, retainMigratedFavoriteSource, rememberUserNeteaseCloudSongIds, hasUserNeteaseCloudSongId, markFavoriteSongAsCloud } from './roomStorage.js';
@@ -1647,6 +1655,10 @@ async function proxyMetingResponse(metingQuery, res, thumbPx = 0, metingType = '
     let payload;
     try { payload = await response.json(); } catch { payload = null; }
     const failure = normalizeMetingFailure(payload, response.status);
+    const errorBody = { success: false, error: failure.error, code: failure.code };
+    if (metingType === 'url' && failure.code === 'MUSIC_URL_UNAVAILABLE' && payload?.trialOnly === true) {
+      errorBody.trialOnly = true;
+    }
     if (
       allowNoUrlRetry
       && (failure.status === 403 || failure.status === 404 || /no\s*url|空播放|未返回有效媒体|不可播|无权|copyright|vip|付费/i.test(String(failure.error || '')))
@@ -1654,10 +1666,10 @@ async function proxyMetingResponse(metingQuery, res, thumbPx = 0, metingType = '
       return {
         retryableNoUrl: true,
         status: failure.status,
-        payload: { success: false, error: failure.error, code: failure.code },
+        payload: errorBody,
       };
     }
-    return res.status(failure.status).json({ success: false, error: failure.error, code: failure.code });
+    return res.status(failure.status).json(errorBody);
   }
   if (metingType === 'lrc' && metingQuery.format === 'json') {
     try {
@@ -6310,6 +6322,30 @@ app.get('/api/rooms/:id/highlights', async (req, res) => {
   res.json(highlights);
 });
 
+app.get('/api/rooms/:id/listening-card', async (req, res) => {
+  if (!limitProxyRequest(proxyLimitKey('listening-card', req))) {
+    return res.status(429).json({ error: '请求过于频繁，请稍后再试', code: 'RATE_LIMITED' });
+  }
+  const identity = req.apiIdentity || resolveIdentityFromRequest(req);
+  const access = canUserAccessRoomHighlights(req.params.id, identity?.userId || '');
+  if (!access.exists) return res.status(404).json({ error: '房间不存在' });
+  if (!access.allowed) {
+    return res.status(403).json({ error: '请先加入房间后再查看听歌卡', code: 'ROOM_LISTENING_CARD_FORBIDDEN' });
+  }
+  try {
+    const internal = getRoomInternal(access.roomId);
+    const stats = await getRoomListeningCardStats(access.roomId, identity?.userId || '');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ...stats,
+      roomName: internal?.name || access.roomId,
+    });
+  } catch (err) {
+    console.warn('[listening-card] 获取听歌统计失败:', err?.message || err);
+    res.status(500).json({ error: '听歌统计暂不可用，请稍后重试' });
+  }
+});
+
 app.get('/api/rooms/:id', (req, res) => {
   const room = getRoomPublic(req.params.id);
   if (!room) return res.status(404).json({ error: '房间不存在' });
@@ -7728,6 +7764,7 @@ io.on('connection', (socket) => {
     const prevRoomId = socketToRoom.get(socket.id);
     const prevUserId = getSocketUserId(socket);
     if (prevRoomId && prevRoomId !== id && prevUserId) {
+      clearSocketListening(socket.id);
       socket.leave(prevRoomId);
       const prevResult = removeUser(prevRoomId, prevUserId, socket.id);
       if (prevResult?.userRemoved && !prevResult.empty) {
@@ -9318,6 +9355,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('leave_room', (_payload, callback) => {
+    clearSocketListening(socket.id);
     const roomId = socketToRoom.get(socket.id);
     if (!roomId) {
       callback?.({ success: true });
@@ -9359,6 +9397,29 @@ io.on('connection', (socket) => {
       trackId: inRoom ? (internal?.current?.queueId || null) : null,
       isPlaying: inRoom ? Boolean(internal?.isPlaying) : false,
       playbackVersion: inRoom ? Number(internal?.playbackVersion || 0) : 0,
+    });
+  });
+
+  // 客户端真实播放态心跳（暂停/缓冲/单独试听均不计入），用于房间与个人听歌统计
+  socket.on('listening_heartbeat', (payload) => {
+    const roomId = socketToRoom.get(socket.id);
+    const userId = getSocketUserId(socket);
+    if (!roomId || !userId) {
+      clearSocketListening(socket.id);
+      return;
+    }
+    const { playing, queueId } = socketPayload(payload);
+    const internal = getRoomInternal(roomId);
+    if (!internal?.users?.has(userId)) {
+      clearSocketListening(socket.id);
+      return;
+    }
+    recordListeningHeartbeat({
+      socketId: socket.id,
+      roomId,
+      userId,
+      playing: playing === true,
+      queueId: typeof queueId === 'string' ? queueId : '',
     });
   });
 
@@ -9410,7 +9471,15 @@ io.on('connection', (socket) => {
     } finally {
       socket.data.bulkAdding = false;
       const room = getRoomInternal(roomId);
-      if (added && room) emitRoomAndPlayback(roomId, getRoom(roomId));
+      if (added && room) {
+        emitRoomAndPlayback(roomId, getRoom(roomId));
+        const requesterId = getSocketUserId(socket);
+        if (requesterId) {
+          void recordUserSongRequest(roomId, requesterId, added).catch((err) => {
+            console.warn('[listening-stats] 记录批量点歌失败:', err?.message || err);
+          });
+        }
+      }
     }
   });
 
@@ -9461,6 +9530,11 @@ io.on('connection', (socket) => {
 
     emitRoomAndPlayback(roomId, result.room);
     emitSystemChat(roomId, result.systemMessage);
+    if (userId) {
+      void recordUserSongRequest(roomId, userId, 1).catch((err) => {
+        console.warn('[listening-stats] 记录点歌失败:', err?.message || err);
+      });
+    }
     callback?.({ success: true });
 
   });
@@ -10565,6 +10639,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
+    clearSocketListening(socket.id);
     unbindSocketAccountSession(socket.id);
     const roomId = socketToRoom.get(socket.id);
     if (!roomId) return;
@@ -10701,12 +10776,21 @@ if (HOST) {
 const accountDeletionRetryTimer = setInterval(() => { void accountDeletion.resumePending(); }, 60_000);
 accountDeletionRetryTimer.unref();
 
+const LISTENING_STATS_TICK_SEC = 5;
+const listeningStatsTimer = setInterval(() => {
+  void sampleListeningTick((rid) => getRoomInternal(rid), LISTENING_STATS_TICK_SEC).catch((err) => {
+    console.warn('[listening-stats] 采样异常:', err?.message || err);
+  });
+}, LISTENING_STATS_TICK_SEC * 1000);
+listeningStatsTimer.unref();
+
 let shuttingDown = false;
 
 async function gracefulShutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(accountDeletionRetryTimer);
+  clearInterval(listeningStatsTimer);
   riskChallengeBus?.stop();
   console.log(`${signal}: 正在优雅退出，通知客户端重连并刷写房间…`);
 
@@ -10733,7 +10817,7 @@ async function gracefulShutdown(signal) {
   }
 
   try {
-    await flushAllPendingRoomPersists();
+    await Promise.allSettled([flushAllPendingRoomPersists(), flushListeningStats()]);
   } catch (err) {
     console.warn('刷写房间状态失败:', err?.message || err);
   }

@@ -98,9 +98,12 @@ export function isSourceUnavailableMessage(message: string | undefined | null): 
 }
 
 export class SourceUnavailableError extends Error {
-  constructor(message = 'no url') {
+  readonly trialOnly: boolean;
+
+  constructor(message = 'no url', trialOnly = false) {
     super(message);
     this.name = 'SourceUnavailableError';
+    this.trialOnly = trialOnly;
   }
 }
 

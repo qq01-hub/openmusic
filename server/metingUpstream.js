@@ -624,7 +624,20 @@ async function requestUpstream(upstream, query, options, timeoutMs) {
   for (let attempt = 0; attempt < UPSTREAM_ATTEMPTS; attempt += 1) {
     try {
       Object.assign(mergedOptions.headers, createMetingAssertion(upstream.auth, built.url, getMetingRequestContext(), { method: options?.method || 'GET', body: options?.body || '' }));
-      const response = await fetchMeting(built.url, mergedOptions, timeoutMs);
+      let response = await fetchMeting(built.url, mergedOptions, timeoutMs);
+      // 兼容直接返回试听地址的网易云上游，转为既有的单曲无链响应，避免缓存片段
+      if (query.type === 'url' && query.server === 'netease' && response.status === 200) {
+        const reader = typeof response.clone === 'function' ? response.clone() : response;
+        const data = await reader.json().catch(() => null);
+        const track = Array.isArray(data) ? data[0] : data;
+        if (track?.freeTrialInfo || track?.trialOnly === true) {
+          response = createCachedMetingResponse({
+            status: 403,
+            contentType: 'application/json',
+            body: JSON.stringify({ success: false, code: 'MUSIC_URL_UNAVAILABLE', error: 'no url', trialOnly: true }),
+          });
+        }
+      }
       if (built.scoped && response.status === 422) {
         let payload;
         try { payload = await response.json(); } catch { payload = null; }
@@ -670,6 +683,12 @@ async function requestUpstream(upstream, query, options, timeoutMs) {
             );
             if (fallbackResponse.status < 400) {
               return fallbackResponse;
+            }
+            if (fallbackResponse.status === 403) {
+              const fallbackReader = typeof fallbackResponse.clone === 'function' ? fallbackResponse.clone() : fallbackResponse;
+              if ((await fallbackReader.json().catch(() => null))?.trialOnly === true) {
+                return fallbackResponse;
+              }
             }
           } catch {
             // 公共池兜底异常时保留原始房间请求响应，交由后续重试或错误上报处理

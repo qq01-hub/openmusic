@@ -8,7 +8,7 @@ import { filterCrossPlatformDuplicates, type FavoriteDuplicateMode } from '../li
 
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 
-import { Search, Loader2, Check, LogOut, X, Heart, Plus, Download, ListMusic, Upload, History, ListPlus, Pencil, Share2, Lock, LockOpen, ChevronLeft, SlidersHorizontal, Shield, Maximize2, Smartphone, ImagePlus, MoreHorizontal, RefreshCw, Users, Trash2, Shuffle, Dices, Megaphone, Radio, Library, Cloud, Disc3 } from 'lucide-react';
+import { Search, Loader2, Check, LogOut, X, Heart, Plus, Download, ListMusic, Upload, History, ListPlus, Pencil, Share2, Lock, LockOpen, ChevronLeft, SlidersHorizontal, Shield, Maximize2, Smartphone, ImagePlus, MoreHorizontal, RefreshCw, Users, Trash2, Shuffle, Dices, Megaphone, Radio, Library, Cloud, Disc3, BarChart3 } from 'lucide-react';
 import { copyToClipboard } from '../lib/copyToClipboard';
 import { isSongInRoomQueue } from '../lib/roomSongStatus';
 
@@ -153,6 +153,7 @@ import {
 } from '../lib/immersiveGlass';
 
 const PlayerPage = lazyWithRetry(() => import('../components/PlayerPage'), 'PlayerPage');
+const ListeningCardModal = lazyWithRetry(() => import('../components/ListeningCardModal'), 'ListeningCardModal');
 const PlaylistImportModal = lazyWithRetry(() => import('../components/PlaylistImportModal'), 'PlaylistImportModal');
 const loadRecommendedPlaylistsDrawer = () => import('../components/RecommendedPlaylistsDrawer');
 const loadDjRadioDrawer = () => import('../components/DjRadioDrawer');
@@ -750,6 +751,7 @@ export default function Room() {
   const canUseImmersive = isMdUp && !pureMode;
   const showImmersiveEntry = canUseImmersive;
   const [favoritesOpen, setFavoritesOpen] = useState(false);
+  const [listeningCardOpen, setListeningCardOpen] = useState(false);
   const [favoritesTab, setFavoritesTab] = useState<'songs' | 'albums'>('songs');
   const [favoriteAlbumQuery, setFavoriteAlbumQuery] = useState('');
   const [songHistoryOpen, setSongHistoryOpen] = useState(false);
@@ -1949,7 +1951,8 @@ export default function Room() {
       || djRadioDrawerOpen
       || memberOpen
       || playlistImportOpen
-      || favoriteShareOpen;
+      || favoriteShareOpen
+      || listeningCardOpen;
     document.documentElement.classList.toggle('om-overlay-open', anyModalOverlayOpen && !immersiveMode);
     if (overlayOpen && !prevOverlayOpenRef.current) {
       setOverlaySearchMode(activeSearchMode);
@@ -1986,6 +1989,7 @@ export default function Room() {
     memberOpen,
     playlistImportOpen,
     favoriteShareOpen,
+    listeningCardOpen,
     immersiveMode,
   ]);
 
@@ -3374,6 +3378,23 @@ export default function Room() {
   const handleAddCurrentPage = useCallback(() => {
     void handleAddMany(listPageSongs);
   }, [handleAddMany, listPageSongs]);
+
+  const listeningCardShare = useMemo(() => {
+    if (!room?.id) return { url: '', text: '' };
+    const sharePassword = room.hasPassword
+      ? (getStoredRoomPassword(room.id, accountId) || lockPassword.trim() || undefined)
+      : undefined;
+    return buildRoomSharePayload({
+      inviterNickname: nickname,
+      roomId: room.id,
+      roomName: room.name,
+      password: sharePassword,
+      currentSong: room.current
+        ? { name: room.current.name, artist: room.current.artist }
+        : null,
+      isPlaying: room.isPlaying,
+    });
+  }, [room?.id, room?.name, room?.hasPassword, room?.current, room?.isPlaying, accountId, lockPassword, nickname]);
 
   const handleOpenRoomShare = () => {
     if (!room?.id) return;
@@ -4805,7 +4826,22 @@ export default function Room() {
         shareText={sharePayload?.text || ''}
         onClose={() => setSharePayload(null)}
         onCopied={() => showToast('邀请文案已复制', 'success')}
+        onOpenListeningCard={() => setListeningCardOpen(true)}
       />
+
+      {listeningCardOpen && room?.id ? (
+        <Suspense fallback={null}>
+          <ListeningCardModal
+            open={listeningCardOpen}
+            roomId={room.id}
+            roomName={room.name}
+            shareUrl={listeningCardShare.url}
+            shareText={listeningCardShare.text}
+            onClose={() => setListeningCardOpen(false)}
+            onToast={(message, type) => showToast(message, type)}
+          />
+        </Suspense>
+      ) : null}
 
       {announcementPopupOpen ? (
         <Suspense fallback={null}>
@@ -5167,6 +5203,21 @@ export default function Room() {
               ) : null}
 
               <span aria-hidden="true" className="mx-0.5 hidden h-3.5 w-px shrink-0 bg-white/10 sm:block" />
+
+              <Tooltip side="bottom" content="听歌卡" shouldShow={isCompactLabelHidden}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    markGuideFeatureUsed('room-header');
+                    setListeningCardOpen(true);
+                  }}
+                  className="om-liquid-btn om-ico-btn flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-netease-muted hover:bg-white/[0.1] hover:text-white min-[1200px]:px-3"
+                  aria-label="听歌卡"
+                >
+                  <BarChart3 className="h-4 w-4 shrink-0" />
+                  <span data-compact-label="" className="hidden min-[1200px]:inline">听歌卡</span>
+                </button>
+              </Tooltip>
 
               <Tooltip side="bottom" content="分享房间" shouldShow={isCompactLabelHidden}>
                 <button
@@ -6604,6 +6655,7 @@ export default function Room() {
             || accountLibraryOpen
             || favoritesOpen
             || songHistoryOpen
+            || listeningCardOpen
             || Boolean(immersiveTransition)
           }
           delayMs={900}

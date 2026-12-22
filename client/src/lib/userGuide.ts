@@ -90,7 +90,7 @@ export const GUIDE_STEPS: GuideStep[] = [
     id: 'room-header',
     scope: 'room',
     title: '房间顶栏',
-    body: '快捷信息：点房间号复制，同行看人数公告\n右侧工具：切主题色、纯净与沉浸模式',
+    body: '快捷信息：点房间号复制，同行看人数公告\n右侧工具：生成听歌卡、切主题色、纯净与沉浸模式',
     side: 'bottom',
   },
   {

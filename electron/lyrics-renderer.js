@@ -291,6 +291,14 @@ function showPulse(payload) {
 
 function bindDragSurface(el) {
   if (!el) return;
+  const finishDrag = (pointerId) => {
+    if (!dragging) return;
+    dragging = false;
+    if (typeof pointerId === 'number' && el.hasPointerCapture(pointerId)) {
+      el.releasePointerCapture(pointerId);
+    }
+    window.lyricsAPI.endDrag();
+  };
   el.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || shell.classList.contains('is-locked')) return;
     if (event.target.closest('button') && !(currentStyle.mode === 'floating' && event.target.closest('#cover-wrap'))) {
@@ -300,21 +308,12 @@ function bindDragSurface(el) {
     el.setPointerCapture(event.pointerId);
     window.lyricsAPI.startDrag();
   });
-  el.addEventListener('pointermove', () => {
-    if (dragging) window.lyricsAPI.moveDrag();
-  });
-  el.addEventListener('pointerup', (event) => {
-    if (!dragging) return;
-    dragging = false;
-    if (el.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId);
-    window.lyricsAPI.endDrag();
-  });
-  el.addEventListener('pointercancel', () => {
-    if (dragging) {
-      dragging = false;
-      window.lyricsAPI.endDrag();
-    }
-  });
+  // 拖动坐标改由主进程按固定节奏采样 screen.getCursorScreenPoint()，
+  // 不再在 pointermove 高频发 IPC，彻底避免窗口移动触发合成 pointermove 导致回弹抖动。
+  el.addEventListener('pointerup', (event) => finishDrag(event.pointerId));
+  el.addEventListener('pointercancel', (event) => finishDrag(event.pointerId));
+  el.addEventListener('lostpointercapture', () => finishDrag());
+  window.addEventListener('blur', () => finishDrag());
 }
 
 lightMedia?.addEventListener?.('change', () => applyStyle(currentStyle));
