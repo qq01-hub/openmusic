@@ -117,3 +117,114 @@ test('微信文件助手代理按账号租户隔离登录 Cookie 池，避免跨
   assert.match(upstreamCookiesSeen[0], /webwx_data_ticket=tenant-a-secret-ticket/);
   assert.doesNotMatch(upstreamCookiesSeen[1], /tenant-a-secret-ticket/);
 });
+
+
+test('微信表情静态 CDN 代理仅放行只读白名单、剥离 Cookie 并自动升级可 HTTPS 域名', async () => {
+  const routes = [];
+  const mockApp = {
+    use(prefix, handler) {
+      routes.push({ prefix, handler });
+    },
+  };
+  const seenCalls = [];
+  const mockFetch = async (url, init) => {
+    seenCalls.push({ url: String(url), method: init?.method, headers: init?.headers || {} });
+    const headers = new Headers({
+      'content-type': 'application/octet-stream',
+      'set-cookie': 'evil=1; Path=/',
+    });
+    headers.getSetCookie = () => ['evil=1; Path=/'];
+    return {
+      status: 200,
+      headers,
+      arrayBuffer: async () => Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+    };
+  };
+
+  mountWechatFileHelperProxy(mockApp, mockFetch, {
+    requireAuth: (req) => {
+      req.wxProxyTenantId = 'account-a';
+      return true;
+    },
+  });
+  const wxProxyHandler = routes.find((route) => route.prefix === '/wx-proxy').handler;
+
+  const invoke = async (req) => new Promise((resolve) => {
+    const appendedCookies = [];
+    const res = {
+      headersSent: false,
+      statusCode: 200,
+      headers: new Map(),
+      set(key, value) { this.headers.set(String(key).toLowerCase(), value); },
+      setHeader(key, value) { this.headers.set(String(key).toLowerCase(), value); },
+      append(key, value) {
+        if (String(key).toLowerCase() === 'set-cookie') appendedCookies.push(value);
+      },
+      type() { return this; },
+      status(code) { this.statusCode = code; return this; },
+      send(body) { this.headersSent = true; resolve({ statusCode: this.statusCode, body, headers: this.headers, appendedCookies }); },
+      end(body) { this.headersSent = true; resolve({ statusCode: this.statusCode, body, headers: this.headers, appendedCookies }); },
+    };
+    wxProxyHandler(req, res);
+  });
+
+  // 1) vweixinf.tc.qq.com 仅允许 GET/HEAD 访问 /<n>/<n>/stodownload，且绝不透传 Cookie / Set-Cookie
+  const vweixinfRes = await invoke({
+    method: 'GET',
+    originalUrl: '/wx-proxy/http://vweixinf.tc.qq.com/110/20401/stodownload?m=abc123&ef=1',
+    headers: { cookie: 'wxsid=secret-sid; wxuin=12345; webwx_data_ticket=secret' },
+  });
+  assert.equal(vweixinfRes.statusCode, 200);
+  assert.equal(seenCalls[0].url, 'http://vweixinf.tc.qq.com/110/20401/stodownload?m=abc123&ef=1');
+  assert.equal(seenCalls[0].headers.Cookie, undefined);
+  assert.equal(seenCalls[0].headers.mmweb_appid, undefined);
+  assert.equal(vweixinfRes.appendedCookies.length, 0);
+  assert.equal(vweixinfRes.headers.get('x-content-type-options'), 'nosniff');
+
+  // 2) wxapp.tc.qq.com 的 http:// 自动升级为 https://，且剥离 Cookie
+  const wxappRes = await invoke({
+    method: 'GET',
+    originalUrl: '/wx-proxy/http://wxapp.tc.qq.com/262/20304/stodownload?m=def456',
+    headers: { cookie: 'wxsid=secret-sid; wxuin=12345' },
+  });
+  assert.equal(wxappRes.statusCode, 200);
+  assert.equal(seenCalls[1].url, 'https://wxapp.tc.qq.com/262/20304/stodownload?m=def456');
+  assert.equal(seenCalls[1].headers.Cookie, undefined);
+
+  // 3) CDN 不允许 POST，vweixinf 不允许非 stodownload 路径
+  const postCdnRes = await invoke({
+    method: 'POST',
+    originalUrl: '/wx-proxy/http://vweixinf.tc.qq.com/110/20401/stodownload?m=abc123',
+    headers: {},
+  });
+  assert.equal(postCdnRes.statusCode, 405);
+
+  const badPathRes = await invoke({
+    method: 'GET',
+    originalUrl: '/wx-proxy/http://vweixinf.tc.qq.com/other/path',
+    headers: {},
+  });
+  assert.equal(badPathRes.statusCode, 400);
+
+  // 4) 微信登录/API 域名仍然严格禁止 http://，非白名单域名与端口仍被拦截
+  const httpApiRes = await invoke({
+    method: 'GET',
+    originalUrl: '/wx-proxy/http://szfilehelper.weixin.qq.com/cgi-bin/mmwebwx-bin/webwxsync',
+    headers: {},
+  });
+  assert.equal(httpApiRes.statusCode, 400);
+
+  const evilHostRes = await invoke({
+    method: 'GET',
+    originalUrl: '/wx-proxy/https://evil.tc.qq.com/110/20401/stodownload',
+    headers: {},
+  });
+  assert.equal(evilHostRes.statusCode, 400);
+
+  const portRes = await invoke({
+    method: 'GET',
+    originalUrl: '/wx-proxy/http://vweixinf.tc.qq.com:8080/110/20401/stodownload',
+    headers: {},
+  });
+  assert.equal(portRes.statusCode, 400);
+});

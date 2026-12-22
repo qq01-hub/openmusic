@@ -486,10 +486,11 @@ async function establishWechatFileHelperSession(redirectUri: string): Promise<Wx
 
 function rankEmojiDownloadUrls(urls: string[]): string[] {
   const score = (url: string) => {
-    if (url.includes('/20401/')) return 0;
-    if (url.includes('/20402/')) return 2;
-    if (url.includes('encrypturl')) return 4;
-    if (url.includes('thumburl')) return 5;
+    if (url.includes('/20401/') || url.includes('/20304/')) return 0;
+    if (url.includes('/20402/')) return 3;
+    if (url.includes('/20403/')) return 4;
+    if (url.includes('encrypturl')) return 5;
+    if (url.includes('thumburl')) return 6;
     return 1;
   };
   return [...new Set(urls.map((url) => normalizeStickerUrl(url)).filter(Boolean))]

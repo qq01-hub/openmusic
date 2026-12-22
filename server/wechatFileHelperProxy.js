@@ -38,31 +38,82 @@ function applyNoCacheHeaders(res) {
   res.set('Surrogate-Control', 'no-store');
 }
 
-const ALLOWED_WX_HOSTS = new Set([
+const ALLOWED_WX_API_HOSTS = new Set([
   'weixin.qq.com',
   'filehelper.weixin.qq.com',
   'szfilehelper.weixin.qq.com',
+  'shfilehelper.weixin.qq.com',
   'login.weixin.qq.com',
   'webpush.weixin.qq.com',
+  'file.weixin.qq.com',
+  'sz.file.weixin.qq.com',
   'wx.qq.com',
   'login.wx.qq.com',
   'webpush.wx.qq.com',
+  'file.wx.qq.com',
   'wx2.qq.com',
   'login.wx2.qq.com',
   'webpush.wx2.qq.com',
+  'file.wx2.qq.com',
   'wx8.qq.com',
   'login.wx8.qq.com',
   'webpush.wx8.qq.com',
+  'file.wx8.qq.com',
+]);
+
+// 微信表情/头像静态 CDN（支持正规 HTTPS；若微信 XML 返回 http:// 会在转发前自动升级为 https://）
+const ALLOWED_WX_HTTPS_CDN_HOSTS = new Set([
+  'wxapp.tc.qq.com',
   'mmbiz.qpic.cn',
+  'emoji.qpic.cn',
+  'mmemoticon.qpic.cn',
+  'mmsns.qpic.cn',
+  'shmmsns.qpic.cn',
+  'szmmsns.qpic.cn',
   'wx.qlogo.cn',
 ]);
 
+// 腾讯微信表情 stodownload 边缘域名（上游未签发匹配域名的 TLS 证书，仅允许无 Cookie 的 GET/HEAD 拉取 /stodownload）
+const ALLOWED_WX_HTTP_STODOWNLOAD_HOSTS = new Set([
+  'vweixinf.tc.qq.com',
+  'vweixinthumb.tc.qq.com',
+]);
+
+function isStickerCdnHost(host) {
+  const normalized = String(host || '').toLowerCase();
+  return ALLOWED_WX_HTTPS_CDN_HOSTS.has(normalized) || ALLOWED_WX_HTTP_STODOWNLOAD_HOSTS.has(normalized);
+}
+
+function isAllowedStodownloadPath(pathname) {
+  return /^\/\d+\/\d+\/stodownload$/u.test(String(pathname || ''));
+}
+
 function isAllowedTarget(url) {
-  if (url.protocol !== 'https:') return false;
+  if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:')) return false;
+  if (url.port || url.username || url.password) return false;
   const host = String(url.hostname || '').toLowerCase();
-  // 禁止公网 IP 与宽泛通配子域开放代理；仅允许微信文件助手及微信扫码登录精确主机白名单
+  // 禁止公网 IP 与宽泛通配子域开放代理；仅允许微信文件助手及表情 CDN 精确白名单
   if (!host || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return false;
-  return ALLOWED_WX_HOSTS.has(host);
+  if (ALLOWED_WX_API_HOSTS.has(host)) {
+    return url.protocol === 'https:';
+  }
+  if (ALLOWED_WX_HTTPS_CDN_HOSTS.has(host)) {
+    return true;
+  }
+  if (ALLOWED_WX_HTTP_STODOWNLOAD_HOSTS.has(host)) {
+    return isAllowedStodownloadPath(url.pathname);
+  }
+  return false;
+}
+
+function normalizeAllowedTarget(url) {
+  const host = String(url.hostname || '').toLowerCase();
+  if (ALLOWED_WX_HTTPS_CDN_HOSTS.has(host) && url.protocol === 'http:') {
+    const upgraded = new URL(url.toString());
+    upgraded.protocol = 'https:';
+    return upgraded;
+  }
+  return url;
 }
 
 function parseProxyTarget(req) {
@@ -80,11 +131,13 @@ function parseProxyTarget(req) {
       return null;
     }
   }
+  // 兼容部分反代将 http:// 合并为 http:/ 的场景
+  rest = rest.replace(/^(https?):\/(?!\/)/i, '$1://');
 
   try {
     const target = new URL(rest);
     if (!isAllowedTarget(target)) return null;
-    return target;
+    return normalizeAllowedTarget(target);
   } catch {
     return null;
   }
@@ -129,7 +182,7 @@ function rewriteRedirect(location, fallbackOrigin) {
       ? new URL(location)
       : new URL(location, fallbackOrigin);
     if (!isAllowedTarget(absolute)) return null;
-    return proxyWrap(absolute.href);
+    return proxyWrap(normalizeAllowedTarget(absolute).href);
   } catch {
     return null;
   }
@@ -397,7 +450,7 @@ async function readBoundedResponseBuffer(upstream, maxBytes) {
 }
 
 function rememberLoginCookies(req, target, bodyText, upstream) {
-  const hosts = new Set(['szfilehelper.weixin.qq.com', 'filehelper.weixin.qq.com', 'wx.qq.com', 'wx2.qq.com', 'wx8.qq.com']);
+  const hosts = new Set(['szfilehelper.weixin.qq.com', 'shfilehelper.weixin.qq.com', 'filehelper.weixin.qq.com', 'wx.qq.com', 'wx2.qq.com', 'wx8.qq.com']);
   if (target.protocol !== 'https:' || target.port || target.username || target.password || !hosts.has(target.hostname) || target.pathname !== '/cgi-bin/mmwebwx-bin/webwxnewloginpage' || upstream.status !== 200) return null;
   const ret = readWechatXmlField(bodyText, 'ret');
   if (ret !== '0') return null;
@@ -488,6 +541,23 @@ function stripServiceWorkerFromJs(body) {
 }
 
 function buildUpstreamHeaders(req, targetUrl, bodyBuffer) {
+  const isCdn = isStickerCdnHost(targetUrl.hostname);
+  if (isCdn) {
+    // 表情静态 CDN 绝不透传微信登录 Cookie 或 mmweb_appid，防止凭证经非登录域名/HTTP 泄露
+    const cdnHeaders = {
+      'User-Agent': req.headers['user-agent']
+        || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      Accept: req.headers.accept || '*/*',
+      'Accept-Language': req.headers['accept-language'] || 'zh-CN,zh;q=0.9',
+      'Accept-Encoding': 'identity',
+      Host: targetUrl.host,
+    };
+    for (const key of ['range', 'if-range']) {
+      if (typeof req.headers[key] === 'string') cdnHeaders[key] = req.headers[key];
+    }
+    return cdnHeaders;
+  }
+
   const pathname = String(targetUrl.pathname || '');
   const referer = pathname.includes('/mmwebwx-bin/')
     ? `${targetUrl.origin}/cgi-bin/mmwebwx-bin/webwxnewloginpage?fun=new&version=v2&lang=zh_CN`
@@ -628,10 +698,11 @@ async function forwardWxUpstream(fetchWithTimeout, req, res, targetUrl, errorLab
   const body = toForwardBodyBuffer(readForwardBody(req));
   const upstreamUrl = buildUpstreamUrl(req, targetUrl);
   const upstreamTarget = new URL(upstreamUrl);
+  const isCdn = isStickerCdnHost(upstreamTarget.hostname);
 
   let upstream;
   try {
-    upstream = await fetchUpstream(fetchWithTimeout, upstreamUrl, req, body);
+    upstream = await fetchUpstream(fetchWithTimeout, upstreamUrl, req, isCdn ? undefined : body);
   } catch (err) {
     console.error(`${errorLabel}:`, err?.message || err, upstreamTarget.origin + upstreamTarget.pathname);
     if (!res.headersSent) {
@@ -663,17 +734,21 @@ async function forwardWxUpstream(fetchWithTimeout, req, res, targetUrl, errorLab
     }
     res.set(key, value);
   });
-  appendUpstreamSetCookies(res, upstream, cookieOptions);
+  if (!isCdn) {
+    appendUpstreamSetCookies(res, upstream, cookieOptions);
+  }
 
   res.set('X-OpenMusic-WxProxy', '1');
-  if (String(contentType || '').toLowerCase().includes('text/html')) {
+  if (isCdn) {
+    res.set('X-Content-Type-Options', 'nosniff');
+  } else if (String(contentType || '').toLowerCase().includes('text/html')) {
     res.set('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
   }
   if (isNoCacheWxEndpoint(upstreamTarget)) applyNoCacheHeaders(res);
 
-  const needsRewrite = shouldRewriteBody(contentType) && !shouldSkipBodyRewrite(upstreamTarget);
-  const needsLoginInspect = upstreamTarget.pathname === '/cgi-bin/mmwebwx-bin/webwxnewloginpage';
-  const needsDebugInspect = process.env.DEBUG_WX === '1' && upstreamTarget.pathname.includes('webwxinit');
+  const needsRewrite = !isCdn && shouldRewriteBody(contentType) && !shouldSkipBodyRewrite(upstreamTarget);
+  const needsLoginInspect = !isCdn && upstreamTarget.pathname === '/cgi-bin/mmwebwx-bin/webwxnewloginpage';
+  const needsDebugInspect = !isCdn && process.env.DEBUG_WX === '1' && upstreamTarget.pathname.includes('webwxinit');
 
   if (needsRewrite || needsLoginInspect || needsDebugInspect) {
     let buffer;
@@ -758,6 +833,12 @@ function createWxIframeProxy(fetchWithTimeout, cookieOptions = {}) {
     if (!targetUrl) {
       if (!res.headersSent) {
         res.status(400).type('text/plain; charset=utf-8').send('无效的微信 iframe 代理地址');
+      }
+      return;
+    }
+    if (isStickerCdnHost(targetUrl.hostname) && req.method !== 'GET' && req.method !== 'HEAD') {
+      if (!res.headersSent) {
+        res.status(405).type('text/plain; charset=utf-8').send('微信静态资源代理仅支持 GET/HEAD');
       }
       return;
     }
