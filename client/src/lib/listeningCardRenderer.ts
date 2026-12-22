@@ -584,9 +584,9 @@ function paintCassette(ctx: CanvasRenderingContext2D) {
       if ((i + j) % 2 === 0) rect(j * 30, 1380 + i * 30, 30, 30, ink);
     }
   }
-  rounded(56, 925, 976, 420, 38, ink);
-  rounded(45, 911, 976, 420, 38, ink);
-  rounded(54, 920, 958, 402, 30, '#fff6de');
+  rounded(56, 923, 976, 438, 38, ink);
+  rounded(45, 911, 976, 438, 38, ink);
+  rounded(54, 920, 958, 420, 30, '#fff6de');
   texture(10);
 }
 
@@ -703,14 +703,16 @@ export function renderListeningCard({
     fit(songLine2, x, y + 128, 34, width, color, 'left', 500);
   };
 
-  const invite = (x: number, y: number, color: string) => {
+  const invite = (x: number, y: number, color: string, size = 198, pad = 6) => {
     if (qrImage && qrImage.naturalWidth > 0) {
-      rounded(x - 6, y - 6, 210, 210, 14, '#ffffff');
+      rounded(x - pad, y - pad, size + pad * 2, size + pad * 2, 14, '#ffffff');
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(qrImage, x, y, 198, 198);
+      ctx.drawImage(qrImage, x, y, size, size);
       ctx.imageSmoothingEnabled = true;
     }
-    label('扫码一起听', x + 99, y + 234, 28, 650, color, 'center', 1.5);
+    const labelSize = size < 180 ? 26 : 28;
+    const labelGap = size < 180 ? 34 : 36;
+    label('扫码一起听', x + size / 2, y + size + labelGap, labelSize, 650, color, 'center', 1.5);
   };
 
   if (id === 0) {
@@ -734,7 +736,7 @@ export function renderListeningCard({
     disk(769, 1389, 15, '#1b151f');
     vinyl(184, 1257, 90, '#ef7049');
     songBlock(305, 1208, '#321f26', '#8c4d37', 427);
-    invite(798, 1144, ink);
+    invite(805, 1152, ink, 184, 6);
   } else if (id === 1) {
     brand('#c9f7ff');
     fit(`${displayRoom}  ·  ${title}`, 540, 191, 41, 945, paper, 'center', 600);
@@ -793,10 +795,10 @@ export function renderListeningCard({
     fit(value, 0, 0, personal ? 112 : 181, 725, '#fff7d6', 'center', 900);
     ctx.restore();
     label(caption, 540, 405, 36, 700, purple, 'center');
-    row(974, purple, '#74465f');
-    rect(84, 1090, 672, 3, purple);
-    songBlock(85, 1147, purple, '#9c3467', 634);
-    invite(790, 1069, purple);
+    row(970, purple, '#74465f');
+    rect(84, 1084, 900, 3, purple);
+    songBlock(85, 1154, purple, '#9c3467', 672);
+    invite(800, 1109, purple, 172, 7);
   }
 
   ctx.restore();
