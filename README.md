@@ -14,6 +14,7 @@
   <img src="https://img.shields.io/badge/Deploy-Docker%20%7C%20%E5%AE%9D%E5%A1%94%20%7C%20PM2-ff6b6b?style=flat-square" alt="Deploy" />
   <img src="https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square" alt="License" />
   <a href="https://leaflow.net/"><img src="https://leaflow.net/badges/sponsored-en-light.svg" alt="Sponsored by Leaflow" height="20" /></a>
+  <a href="https://www.qiniu.com/" title="七牛云 · 云服务赞助商"><img src="https://www.qiniu.com/_v2/images/brand/qiniu-logo.svg" alt="Sponsored by Qiniu 七牛云" height="22" /></a>
 </p>
 
 <p>
@@ -281,6 +282,8 @@ npm run package:build # 交互式组装发布包
 <a id="community"></a>
 
 ## 👥 交流群 & ☕ 支持项目
+
+> ☁️ **服务赞助**：[七牛云](https://www.qiniu.com/) 为本项目提供云服务赞助支持（对象存储 / CDN / 大模型推理 API 代金券）。
 
 欢迎加入 OpenMusic QQ 交流群反馈建议和交流部署经验，也可以请作者喝杯咖啡支持持续维护
 
