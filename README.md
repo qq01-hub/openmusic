@@ -13,6 +13,7 @@
   <img src="https://img.shields.io/badge/Node.js-%3E%3D20%20%3C25-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >=20 <25" />
   <img src="https://img.shields.io/badge/Deploy-Docker%20%7C%20%E5%AE%9D%E5%A1%94%20%7C%20PM2-ff6b6b?style=flat-square" alt="Deploy" />
   <img src="https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square" alt="License" />
+  <a href="https://leaflow.net/"><img src="https://leaflow.net/badges/sponsored-en-light.svg" alt="Sponsored by Leaflow" height="20" /></a>
 </p>
 
 <p>
