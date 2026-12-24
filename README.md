@@ -7,6 +7,10 @@
 网易云 / QQ / 汽水 / 酷狗 · 实时同步播放 · AI 助手 · Web / Android / Windows
 
 <p>
+  <b>简体中文</b> &nbsp;·&nbsp; <a href="README.en.md">English</a>
+</p>
+
+<p>
   <img src="https://img.shields.io/github/v/release/qq01-hub/openmusic?style=flat-square&color=5b6ef5&label=Release" alt="Release" />
   <img src="https://img.shields.io/github/stars/qq01-hub/openmusic?style=flat-square&color=f59e0b&label=Stars" alt="Stars" />
   <img src="https://img.shields.io/docker/pulls/w3126197382/openmusic?style=flat-square&color=2496ed&logo=docker&logoColor=white&label=Docker%20Pulls" alt="Docker Pulls" />
