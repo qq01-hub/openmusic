@@ -23,10 +23,7 @@ NetEase Cloud Music / QQ Music / Qishui / Kugou · Real-Time Sync · AI Assistan
 
 <p>
   <a href="https://music.qqovo.cn/"><b>🌐 Live Demo (China)</b></a> &nbsp;·&nbsp;
-  <a href="https://qqovo.top/"><b>🌏 Live Demo (Global)</b></a> &nbsp;·&nbsp;
-  <a href="https://music.qqovo.cn/guide"><b>📖 User Guide</b></a> &nbsp;·&nbsp;
-  <a href="https://music.qqovo.cn/download"><b>⬇️ Downloads</b></a> &nbsp;·&nbsp;
-  <a href="https://music.qqovo.cn/changelog"><b>📋 Changelog</b></a>
+  <a href="https://qqovo.top/"><b>🌏 Live Demo (Global)</b></a>
 </p>
 
 <p>
