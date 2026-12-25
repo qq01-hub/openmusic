@@ -19,6 +19,7 @@ NetEase Cloud Music / QQ Music / Qishui / Kugou · Real-Time Sync · AI Assistan
   <img src="https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square" alt="License" />
   <a href="https://leaflow.net/"><img src="https://leaflow.net/badges/sponsored-en-light.svg" alt="Sponsored by Leaflow" height="20" /></a>
   <a href="https://www.qiniu.com/" title="Qiniu Cloud · Cloud Service Sponsor"><img src="https://www.qiniu.com/_v2/images/brand/qiniu-logo.svg" alt="Sponsored by Qiniu Cloud" height="22" /></a>
+  <a href="https://router.xiu.ai/" title="XiuAI · AI Model API Sponsor"><picture><source media="(prefers-color-scheme: dark)" srcset="https://xiu.ai/brand/files/xiuai-logo-on-dark.svg" /><source media="(prefers-color-scheme: light)" srcset="https://xiu.ai/brand/files/xiuai-logo-on-light.svg" /><img src="https://xiu.ai/brand/files/xiuai-logo-on-light.svg" alt="Sponsored by XiuAI" height="20" /></picture></a>
 </p>
 
 <p>
@@ -284,7 +285,9 @@ Health check endpoint: `GET /api/health`
 
 ## 👥 Community & ☕ Support
 
-> ☁️ **Service Sponsor**: [Qiniu Cloud](https://www.qiniu.com/) provides cloud service sponsorship for this project (object storage / CDN / LLM inference API vouchers).
+> ☁️ **Service Sponsors**:
+> - [Qiniu Cloud](https://www.qiniu.com/) provides cloud service sponsorship for this project (object storage / CDN / LLM inference API vouchers).
+> - [XiuAI](https://router.xiu.ai/) provides AI model API credit sponsorship for this project.
 
 Join the OpenMusic QQ community group to share feedback and deployment tips, or buy the author a coffee to support ongoing maintenance.
 

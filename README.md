@@ -19,6 +19,7 @@
   <img src="https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square" alt="License" />
   <a href="https://leaflow.net/"><img src="https://leaflow.net/badges/sponsored-en-light.svg" alt="Sponsored by Leaflow" height="20" /></a>
   <a href="https://www.qiniu.com/" title="七牛云 · 云服务赞助商"><img src="https://www.qiniu.com/_v2/images/brand/qiniu-logo.svg" alt="Sponsored by Qiniu 七牛云" height="22" /></a>
+  <a href="https://router.xiu.ai/" title="XiuAI · AI 模型 API 赞助商"><picture><source media="(prefers-color-scheme: dark)" srcset="https://xiu.ai/brand/files/xiuai-logo-on-dark.svg" /><source media="(prefers-color-scheme: light)" srcset="https://xiu.ai/brand/files/xiuai-logo-on-light.svg" /><img src="https://xiu.ai/brand/files/xiuai-logo-on-light.svg" alt="Sponsored by XiuAI" height="20" /></picture></a>
 </p>
 
 <p>
@@ -284,7 +285,9 @@ npm run package:build # 交互式组装发布包
 
 ## 👥 交流群 & ☕ 支持项目
 
-> ☁️ **服务赞助**：[七牛云](https://www.qiniu.com/) 为本项目提供云服务赞助支持（对象存储 / CDN / 大模型推理 API 代金券）。
+> ☁️ **服务赞助**：
+> - [七牛云](https://www.qiniu.com/) 为本项目提供云服务赞助支持（对象存储 / CDN / 大模型推理 API 代金券）。
+> - [XiuAI](https://router.xiu.ai/) 为本项目提供大模型 API 调用额度赞助支持。
 
 欢迎加入 OpenMusic QQ 交流群反馈建议和交流部署经验，也可以请作者喝杯咖啡支持持续维护
 
