@@ -17,9 +17,6 @@
   <img src="https://img.shields.io/badge/Node.js-%3E%3D20%20%3C25-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js >=20 <25" />
   <img src="https://img.shields.io/badge/Deploy-Docker%20%7C%20%E5%AE%9D%E5%A1%94%20%7C%20PM2-ff6b6b?style=flat-square" alt="Deploy" />
   <img src="https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square" alt="License" />
-  <a href="https://leaflow.net/"><img src="https://leaflow.net/badges/sponsored-en-light.svg" alt="Sponsored by Leaflow" height="20" /></a>
-  <a href="https://www.qiniu.com/" title="七牛云 · 云服务赞助商"><img src="https://www.qiniu.com/_v2/images/brand/qiniu-logo.svg" alt="Sponsored by Qiniu 七牛云" height="22" /></a>
-  <a href="https://router.xiu.ai/" title="XiuAI · AI 模型 API 赞助商"><picture><source media="(prefers-color-scheme: dark)" srcset="https://xiu.ai/brand/files/xiuai-logo-on-dark.svg" /><source media="(prefers-color-scheme: light)" srcset="https://xiu.ai/brand/files/xiuai-logo-on-light.svg" /><img src="https://xiu.ai/brand/files/xiuai-logo-on-light.svg" alt="Sponsored by XiuAI" height="20" /></picture></a>
 </p>
 
 <p>
