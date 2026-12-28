@@ -22,6 +22,7 @@ import {
   type ListeningCardStatsResponse,
 } from '../lib/listeningCardRenderer';
 import { copyToClipboard } from '../lib/copyToClipboard';
+import { isNativeAppWebView, saveImageWithNative } from '../lib/nativeWebView';
 import Tooltip from './Tooltip';
 import MusicLoading from './MusicLoading';
 
@@ -56,6 +57,7 @@ export default function ListeningCardModal({
   const [rulesOpen, setRulesOpen] = useState(false);
   const [fullImageUrl, setFullImageUrl] = useState('');
   const [copiedText, setCopiedText] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [statusTip, setStatusTip] = useState('1080 × 1440 高清竖图 · 可点击卡片进入纯图截图');
 
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -64,7 +66,9 @@ export default function ListeningCardModal({
   const [qrVersion, setQrVersion] = useState(0);
   const shareFileRef = useRef<File | null>(null);
   const renderVersionRef = useRef(0);
+  const savingRef = useRef(false);
 
+  const inNativeApp = isNativeAppWebView();
   const activeTheme = LISTENING_CARD_THEMES[themeId] ?? LISTENING_CARD_THEMES[0];
 
   const loadStats = useCallback(async () => {
@@ -199,15 +203,73 @@ export default function ListeningCardModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, fullImageUrl, rulesOpen, cleanPreview, onClose]);
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (savingRef.current) return;
     const canvas = mainCanvasRef.current;
     if (!canvas || !currentPeriod) return;
-    const link = document.createElement('a');
-    link.href = canvas.toDataURL('image/png');
-    link.download = buildCardFilename(personal, currentPeriod.label, activeTheme.name);
-    link.click();
-    setStatusTip('已开始保存 1080 × 1440 高清 PNG');
-    onToast?.('听歌卡图片已保存', 'success');
+    const filename = buildCardFilename(personal, currentPeriod.label, activeTheme.name);
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      if (isNativeAppWebView()) {
+        setStatusTip('正在保存到系统相册…');
+        const dataUrl = canvas.toDataURL('image/png');
+        const result = await saveImageWithNative({ dataUrl, filename });
+        if (result.ok) {
+          const albumHint = result.album && result.album !== 'Photos'
+            ? `（${result.album} 相册）`
+            : '';
+          setStatusTip(`已保存到系统相册${albumHint}`);
+          onToast?.(`听歌卡已保存到系统相册${albumHint}`, 'success');
+          return;
+        }
+        if (result.error === 'PERMISSION_DENIED') {
+          setStatusTip('未授予相册权限，请在系统设置中开启后重试');
+          onToast?.('未授予相册保存权限，请在系统设置中开启后重试', 'error');
+          return;
+        }
+        if (result.error === 'UNSUPPORTED') {
+          setStatusTip('当前 App 版本暂不支持直接存图，请更新 App 或使用「纯图截图」');
+          onToast?.('当前 App 版本暂不支持直接保存到相册，请更新 App 或使用「纯图截图」', 'error');
+          return;
+        }
+        if (result.error === 'SAVE_IN_PROGRESS') {
+          setStatusTip('正在等待相册权限确认，请稍后再试');
+          onToast?.('正在等待相册权限确认，请稍后再试', 'error');
+          return;
+        }
+        setStatusTip('保存失败，请重试或点击「纯图截图」手动截屏');
+        onToast?.(result.message || '保存听歌卡失败，请稍后重试', 'error');
+        return;
+      }
+
+      const blob = await new Promise<Blob | null>((resolve) => {
+        try {
+          canvas.toBlob(resolve, 'image/png');
+        } catch {
+          resolve(null);
+        }
+      });
+      const objectUrl = blob ? URL.createObjectURL(blob) : null;
+      const link = document.createElement('a');
+      link.href = objectUrl || canvas.toDataURL('image/png');
+      link.download = filename;
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      if (objectUrl) {
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      }
+      setStatusTip('已开始保存 1080 × 1440 高清 PNG');
+      onToast?.('听歌卡图片已开始下载', 'success');
+    } catch {
+      setStatusTip('保存失败，请稍后重试');
+      onToast?.('保存听歌卡失败，请稍后重试', 'error');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   const openFullImage = () => {
@@ -463,11 +525,12 @@ export default function ListeningCardModal({
                   </button>
                   <button
                     type="button"
-                    onClick={handleSave}
-                    className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-2 text-xs font-medium text-white ring-1 ring-white/10 transition hover:bg-white/15"
+                    onClick={() => void handleSave()}
+                    disabled={saving}
+                    className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-2 text-xs font-medium text-white ring-1 ring-white/10 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <Download className="h-3.5 w-3.5 shrink-0" />
-                    保存图片
+                    {saving ? '保存中…' : '保存图片'}
                   </button>
                   <button
                     type="button"
@@ -489,8 +552,8 @@ export default function ListeningCardModal({
                   {copiedText ? '已复制房间邀请文案' : '顺手复制房间邀请文案'}
                 </button>
 
-                <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-white/55">
-                  <span className="truncate">{statusTip}</span>
+                <div className="flex items-start justify-between gap-2 pt-0.5 text-[11px] text-white/55">
+                  <span className="leading-5">{statusTip}</span>
                   <button
                     type="button"
                     onClick={() => setRulesOpen(true)}
@@ -567,18 +630,23 @@ export default function ListeningCardModal({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mb-3 text-xs text-white/65">长按或右键图片保存/复制，即可发帖拉新或分享给好友</p>
+            <p className="mb-3 text-xs text-white/65">
+              {inNativeApp
+                ? '点击下方按钮直接保存到系统相册，或复制邀请文案分享给好友'
+                : '长按或右键图片保存/复制，即可发帖拉新或分享给好友'}
+            </p>
             <div className="min-h-0 flex-1 overflow-y-auto rounded-xl">
               <img src={fullImageUrl} alt="听歌卡原图" className="block h-auto w-full rounded-xl" />
             </div>
             <div className="mt-3 grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={handleSave}
-                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-white/10 text-xs font-medium text-white hover:bg-white/15"
+                onClick={() => void handleSave()}
+                disabled={saving}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-white/10 text-xs font-medium text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" />
-                下载 PNG
+                {saving ? '保存中…' : inNativeApp ? '保存到相册' : '下载 PNG'}
               </button>
               <button
                 type="button"
