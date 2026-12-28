@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:openmusic/core/config.dart';
+import 'package:openmusic/features/web/native_image_save.dart';
 import 'package:openmusic/features/web/web_navigation_policy.dart';
 
 const _background = Color(0xFF121212);
@@ -13,6 +14,7 @@ const _accent = Color(0xFFEC4141);
 const _bridgeTokenProperty = '__OPENMUSIC_NATIVE_BRIDGE_TOKEN__';
 const _oauthCallbackCapabilityProperty = '__OPENMUSIC_NATIVE_OAUTH_CALLBACK__';
 const _nativeSafeBottomProperty = '__OPENMUSIC_NATIVE_SAFE_BOTTOM__';
+const _nativeSaveImageCapabilityProperty = '__OPENMUSIC_NATIVE_SAVE_IMAGE__';
 
 String _newBridgeToken() {
   final random = Random.secure();
@@ -41,6 +43,14 @@ String _bridgeTokenBootstrapScript(String token) => '''
   }
   if (!Object.prototype.hasOwnProperty.call(window, '$_nativeSafeBottomProperty')) {
     Object.defineProperty(window, '$_nativeSafeBottomProperty', {
+      value: true,
+      enumerable: false,
+      configurable: false,
+      writable: false,
+    });
+  }
+  if (!Object.prototype.hasOwnProperty.call(window, '$_nativeSaveImageCapabilityProperty')) {
+    Object.defineProperty(window, '$_nativeSaveImageCapabilityProperty', {
       value: true,
       enumerable: false,
       configurable: false,
@@ -572,8 +582,31 @@ class _WebShellPageState extends State<WebShellPage> {
         return await _android
             .invokeMethod('openExternal', {'url': '${raw['url'] ?? ''}'});
       }
+      if (action == 'saveImage') {
+        final parsed = parseNativeSaveImageRequest(raw);
+        if (!parsed.isOk) {
+          return {'ok': false, 'error': parsed.errorCode ?? 'INVALID_IMAGE'};
+        }
+        final request = parsed.request!;
+        final result = await _android.invokeMethod('saveImage', {
+          'bytes': request.bytes,
+          'mimeType': request.mimeType,
+          'filename': request.filename,
+        });
+        if (result is Map) {
+          return Map<String, dynamic>.from(result);
+        }
+        return {'ok': true};
+      }
     } on PlatformException catch (error) {
-      return {'ok': false, 'error': error.code};
+      return {
+        'ok': false,
+        'error': error.code,
+        if (error.message != null && error.message!.isNotEmpty)
+          'message': error.message,
+      };
+    } on MissingPluginException {
+      return {'ok': false, 'error': 'UNSUPPORTED'};
     }
     return {'ok': false, 'error': 'unsupported_action'};
   }

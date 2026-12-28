@@ -76,5 +76,7 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>用于拍照后作为聊天图片发送</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>用于将听歌卡图片保存到系统相册</string>
 </dict>
 </plist>

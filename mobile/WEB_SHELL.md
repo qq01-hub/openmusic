@@ -116,9 +116,15 @@ const bridgeToken = window.__OPENMUSIC_NATIVE_BRIDGE_TOKEN__;
 await window.flutter_inappwebview.callHandler('omNative', { action: 'vibrate', bridgeToken });
 await window.flutter_inappwebview.callHandler('omNative', { action: 'share', text: '...', bridgeToken });
 await window.flutter_inappwebview.callHandler('omNative', { action: 'openExternal', url: 'https://...', bridgeToken });
+await window.flutter_inappwebview.callHandler('omNative', {
+  action: 'saveImage',
+  dataUrl: 'data:image/png;base64,...',
+  filename: 'OpenMusic-房间听歌卡-今日-黑胶画报.png',
+  bridgeToken,
+});
 ```
 
-`openExternal` 只允许 `http` 或 `https` URL；分享文本最长 2000 个字符。
+`openExternal` 只允许 `http` 或 `https` URL；分享文本最长 2000 个字符；`saveImage` 仅接受 `image/png`、`image/jpeg`、`image/webp` 的 Base64 Data URL，解码上限 12 MB 并校验图片魔数与可解码尺寸，文件名经 basename 清洗并强制匹配 MIME 扩展名。
 
 ### 账户昵称兼容
 
@@ -193,3 +199,9 @@ Socket 每次握手前恢复账户会话及身份 Cookie，服务重启或网络
 
 - 新版移动端壳将 `SafeArea` 设为 `top: true, bottom: true` 以物理避开 Android 三键导航栏与全面屏手势区，并在可信顶层页面注入非凭据只读布尔标记 `window.__OPENMUSIC_NATIVE_SAFE_BOTTOM__ = true`；网页检测到该标记后将 `--om-safe-bottom` 置为 `0px`，避免叠加双倍底部留白。
 - 已安装的旧版 Android 壳（未注入 `__OPENMUSIC_NATIVE_SAFE_BOTTOM__`）在 WebView 返回 `env(safe-area-inset-bottom) = 0px` 时，由网页自动设置 `--om-safe-bottom: 48px` 兜底，使「我的收藏」分页条、个人歌单及底栏播放条无需重装 APK 即可避开底部三键导航栏；普通手机浏览器继续沿用系统 `env(safe-area-inset-bottom, 0px)`，原生桥接命令与协议无变化。
+
+### 移动端听歌卡保存至系统相册兼容
+
+- 新版移动端壳在可信顶层页面文档开始时额外注入非凭据只读布尔标记 `window.__OPENMUSIC_NATIVE_SAVE_IMAGE__ = true`，并在受信 `omNative` 白名单新增 `action: 'saveImage'`；仅允许带有效 `bridgeToken` 的可信顶层来源调用。
+- Dart 桥接层校验 Data URL、白名单 MIME（`image/png` / `image/jpeg` / `image/webp`）、12 MB 解码体积上限、文件头魔数与文件名清洗后，将原始二进制字节传给原生层；Android 10+ 通过 `MediaStore.Images.Media`（`RELATIVE_PATH = Pictures/OpenMusic`、`IS_PENDING` 原子提交、`DATE_TAKEN` 排序时间戳）直接写入系统图库且无需存储权限，Android 9 及以下动态申请限 `maxSdkVersion="28"` 的 `WRITE_EXTERNAL_STORAGE` 并在写入后触发 `MediaScannerConnection` 索引；iOS 使用 `NSPhotoLibraryAddUsageDescription` 申请 `.addOnly` 权限并通过 `PHAssetCreationRequest` 无损写入系统相册。
+- 网页端仅在原生返回 `{ ok: true }` 后提示已保存到系统相册；权限拒绝返回 `PERMISSION_DENIED`，格式或体积错误返回 `INVALID_IMAGE` / `IMAGE_TOO_LARGE`，尚未升级的旧版 App 壳（未注入 `__OPENMUSIC_NATIVE_SAVE_IMAGE__`）不再走失效的 `<a download>` 假成功提示，而是明确提示更新 App 或使用「纯图截图」；普通网页浏览器继续使用本地下载流程。
