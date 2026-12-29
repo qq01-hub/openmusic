@@ -5889,6 +5889,7 @@ function setCurrentSong(room, song) {
   const next = serializeQueueItemForRoom(song);
   if (next) {
     next.dislikedByIds = [];
+    next.likedByIds = [];
     next.currentLikedByIds = [];
     delete next.jumpNext;
   }
@@ -5990,8 +5991,9 @@ function recycleFinishedSongToQueue(room, finishedSong) {
     ...finishedSong,
     queueId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     dislikedByIds: [],
-    likedByIds: Array.isArray(finishedSong.likedByIds) ? [...finishedSong.likedByIds] : [],
+    likedByIds: [],
     currentLikedByIds: undefined,
+    jumpNext: false,
     ownerPriority: 0,
     priorityBy: "",
     manualOrder: undefined,

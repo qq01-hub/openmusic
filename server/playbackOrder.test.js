@@ -275,6 +275,132 @@ for (const mode of ['loop-all', 'shuffle-loop']) {
   });
 }
 
+for (const mode of ['loop-all', 'shuffle-loop']) {
+  test(`${mode} 播完或切歌回收至队尾后自动清空点赞状态，后续触发排序不再重新插队`, async () => {
+    const context = vm.createContext({
+      Set,
+      Math,
+      Date,
+      Number,
+      Array,
+      normalizePlayMode: (value) => value,
+      selectNextUserRoundRobinSong,
+      getRuntimeConfig: () => ({}),
+      filterSongPayloadByArtist: (songs) => songs,
+      isSongArtistBlocked: () => false,
+      isSongBanned: () => false,
+      recordSongPlay() {},
+      clearNextRandom() {},
+      ensureNextRandom() {},
+      bumpPlaybackState() {},
+      invalidateRoomsListCache() {},
+      clearSharedPlaybackMedia() {},
+      recordSongPlayHistory() {},
+      scheduleLobbyCoverResolve() {},
+      restartCurrentSong: () => true,
+      serializeQueueItemForRoom: (song) => (song ? { ...song } : null),
+      buildPendingRandomItem: (song) => ({ ...song }),
+      fetchRandomForRoom: () => { throw new Error('队列非空时不应拉取随机歌曲'); },
+    });
+    const sortHelpers = roomSource.slice(
+      roomSource.indexOf('function getQueueLikes('),
+      roomSource.indexOf('export async function addToQueue('),
+    );
+    const playbackHelpers = roomSource.slice(
+      roomSource.indexOf('function setCurrentSong('),
+      roomSource.indexOf('async function playNext(room,'),
+    );
+    vm.runInContext(`${sortHelpers}\n${playbackHelpers}`, context);
+
+    const songA = {
+      queueId: 'q-a',
+      id: 'song-a',
+      source: 'netease',
+      name: '曲目 A',
+      requestedById: 'user-owner',
+      likedByIds: ['voter-1', 'voter-2'],
+      currentLikedByIds: ['voter-3'],
+      addedAt: 1000,
+      ownerPriority: 0,
+    };
+    const songB = {
+      queueId: 'q-b',
+      id: 'song-b',
+      source: 'netease',
+      name: '曲目 B',
+      requestedById: 'user-owner',
+      likedByIds: ['voter-1'],
+      addedAt: 1001,
+      ownerPriority: 0,
+    };
+    const songC = {
+      queueId: 'q-c',
+      id: 'song-c',
+      source: 'netease',
+      name: '曲目 C',
+      requestedById: 'user-owner',
+      likedByIds: [],
+      addedAt: 1002,
+      ownerPriority: 0,
+    };
+    const room = {
+      id: 'LOOP01',
+      playMode: mode,
+      queueLikeSortEnabled: true,
+      queue: [songB, songC],
+      users: new Map([['user-owner', {}], ['voter-1', {}]]),
+      current: songA,
+      nextRandom: null,
+      randomPlayedKeys: new Set(),
+    };
+
+    // 1. 曲目 A 播完回收至队尾，待播点赞与播中点赞必须全部自动取消
+    await context.playNextUnlocked(room, { allowFetchRandom: false, finishedSong: songA });
+
+    const recycledA = room.queue.find((item) => item.id === 'song-a');
+    assert.ok(recycledA, '曲目 A 应回收到循环队列');
+    assert.deepEqual(Array.from(recycledA.likedByIds || []), []);
+    assert.equal(recycledA.currentLikedByIds, undefined);
+    assert.equal(recycledA.ownerPriority, 0);
+    // 刚切入播放的新曲目也应已消费清空待播 likedByIds
+    assert.deepEqual(Array.from(room.current.likedByIds || []), []);
+
+    // 2. 在 loop-all 下继续播完 B，随后触发一次队列重排（模拟用户操作其他点赞/取消点赞）
+    if (mode === 'loop-all') {
+      assert.equal(room.current.id, 'song-b');
+      await context.playNextUnlocked(room, { allowFetchRandom: false, finishedSong: room.current });
+      assert.equal(room.current.id, 'song-c');
+
+      const recycledB = room.queue.find((item) => item.id === 'song-b');
+      assert.ok(recycledB);
+      assert.deepEqual(Array.from(recycledB.likedByIds || []), []);
+
+      // 给刚回收的曲目 A 之外模拟另一首普通曲目加入后再重排，A/B 均不应因历史赞数重新插队
+      const freshSong = {
+        queueId: 'q-d',
+        id: 'song-d',
+        source: 'netease',
+        name: '曲目 D',
+        requestedById: 'user-owner',
+        likedByIds: [],
+        addedAt: 1003,
+        ownerPriority: 0,
+      };
+      room.queue.unshift(freshSong);
+      context.sortQueueByPriority(room);
+      assert.equal(room.queue[0].id, 'song-d');
+    } else {
+      // shuffle-loop 下强制切歌同样清空回收曲目的点赞状态
+      const playingBeforeSkip = room.current;
+      playingBeforeSkip.likedByIds = ['stale-voter'];
+      await context.playNextUnlocked(room, { allowFetchRandom: false, forceAdvance: true });
+      const recycledSkipped = room.queue.find((item) => item.id === playingBeforeSkip.id);
+      assert.ok(recycledSkipped);
+      assert.deepEqual(Array.from(recycledSkipped.likedByIds || []), []);
+    }
+  });
+}
+
 function createShuffleQueueContext(room, controllerSet = new Set(['owner-1'])) {
   let persisted = 0;
   const rooms = new Map();

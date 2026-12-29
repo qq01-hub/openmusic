@@ -4,6 +4,14 @@
  */
 export const CHANGELOG_HISTORY = [
   {
+    version: 'v3.7.83',
+    date: '2026-12-29',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.83',
+    items: [
+      '修复列表循环（loop-all）与列表内随机（shuffle-loop）模式下，被点赞插队的歌曲切入播放及播完/切歌回收至队尾后未自动取消点赞、导致再次被顶回队首循环排队的问题',
+    ],
+  },
+  {
     version: 'v3.7.82',
     date: '2026-12-29',
     url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.82',
