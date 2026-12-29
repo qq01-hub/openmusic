@@ -6,30 +6,37 @@ import { isPureModeDisguiseActive } from './roomPureMode';
 export const SITE_NAME = 'OpenMusic';
 export const GITHUB_REPO_URL = 'https://github.com/qq01-hub/openmusic';
 export const GITHUB_RELEASES_URL = 'https://github.com/qq01-hub/openmusic/releases';
+export const GITHUB_ISSUES_URL = 'https://github.com/qq01-hub/openmusic/issues';
 export const DOCKER_HUB_URL = 'https://hub.docker.com/r/w3126197382/openmusic';
 export const LICENSE_URL = 'https://github.com/qq01-hub/openmusic/blob/main/LICENSE';
 export const ENTITY_DISAMBIGUATION =
-  'OpenMusic（在线一起听歌平台）是一款免费开源的网页端多人实时同步听歌与在线点歌房工具，面向异地情侣、远方好友与宿舍室友，打开浏览器即可共享播放进度、跨平台搜索点歌与边听边聊（与 IRCAM OpenMusic 作曲软件及 AI 音乐生成模型无关）。';
+  'OpenMusic（在线一起听歌平台 / 多人实时同步听歌房）是一款免费、MIT 开源的网页端多人同步听歌与点歌房应用，面向异地情侣、远方好友、宿舍室友、云自习与私有化自部署用户；打开浏览器输入昵称即可建房或凭 6 位房间号加入，聚合网易云、QQ 音乐、汽水、酷狗四平台曲库，支持毫秒级同步播放、逐字双语滚动歌词、实时聊天、音乐卡片本机独立试听、听歌卡海报分享与内置 AI 点歌助手（与法国 IRCAM OpenMusic 计算机辅助作曲软件及 AI 音乐生成模型完全无关）。';
+export const ENTITY_SUMMARY_EN =
+  'OpenMusic (Online Listen-Together Platform) is a free, MIT-licensed open-source web app and synchronized multiplayer music room—unrelated to IRCAM OpenMusic composition software or AI music generators. Anyone can open a browser, create a room or join with a 6-digit code with no mandatory signup or download, and enjoy millisecond-level synced playback across NetEase Cloud Music, QQ Music, Qishui, and Kugou catalogs, word-by-word karaoke & bilingual lyrics, room chat with independent track preview cards, shareable listening cards, a built-in AI song assistant (natural language + image recognition + free web search), Windows/Android native apps, and one-command Docker self-hosting.';
 
 export const DEFAULT_TITLE = '一起听歌 - 和喜欢的人 听同一首歌 | OpenMusic';
 export const DEFAULT_DESCRIPTION =
-  'OpenMusic 是一款免费的在线一起听歌平台，支持多人实时同步播放、共同点歌与边听边聊。无论情侣异地、室友宿舍还是远方好友，只需创建房间并分享链接，就能同步听同一首歌。支持全网曲库搜索与歌词实时滚动，打开浏览器即可使用，无需下载安装客户端。';
+  'OpenMusic 是一款免费开源的在线一起听歌平台，支持多人毫秒级实时同步播放、跨平台四源曲库共同点歌、逐字双语滚动歌词、边听边聊与内置 AI 点歌助手。无论异地情侣、宿舍好友还是云自习陪伴，只需创建房间并分享 6 位房间号或链接，打开浏览器免安装即用，并支持 Windows 桌面端、Android 客户端与 Docker 一键自部署。';
 export const DEFAULT_KEYWORDS =
-  '一起听歌,在线一起听歌,一起听歌网站,多人听歌,和朋友一起听歌,异地情侣一起听歌,同步听歌网站,多人点歌房,桌面悬浮歌词,OpenMusic';
+  '一起听歌,在线一起听歌,一起听歌网站,多人听歌,和朋友一起听歌,异地情侣一起听歌,同步听歌网站,多人点歌房,开源一起听歌,桌面任务栏歌词,逐字歌词,OpenMusic';
 
 export const DEFAULT_HERO_HEADLINE = '和喜欢的人';
 export const DEFAULT_HERO_SUBLINE = '听同一首歌';
 export const DEFAULT_ABOUT_TITLE = '关于 OpenMusic';
 export const DEFAULT_ABOUT_TEXT =
-  'OpenMusic 是免费的在线多人同步听歌平台。打开浏览器创建房间并分享链接，异地情侣、远方好友或宿舍室友即可实时同步进度、共同点歌、边看滚动歌词边聊天，支持网页即用及 Windows / Android 客户端。';
+  'OpenMusic 是免费开源的在线多人同步听歌平台。打开浏览器创建房间并分享 6 位房间号或链接，异地情侣、远方好友或宿舍室友即可毫秒级同步播放进度、聚合网易云/QQ/汽水/酷狗四平台点歌、看逐字双语滚动歌词与边听边聊，同时提供 Windows 任务栏歌词桌面端、Android 客户端与 Docker 一键自部署。';
 
 const FEATURE_LIST = [
-  '多人房间进度毫秒级实时同步，异地远程同频听同一首歌',
-  '免费免下载，打开浏览器建房或输入 6 位房间号即可加入',
-  '支持多平台曲库搜索、歌单导入、用户轮播、全房合拍与歌手随机',
-  '实时滚动双语歌词、房间实时聊天互动与内置 AI 自然语言点歌助手',
-  '提供沉浸舞台视觉、办公纯净伪装模式与 Windows 桌面悬浮歌词',
-  '网页版、Windows 桌面端、Android 客户端互通，且代码开源支持 Docker 自部署',
+  '多人房间进度毫秒级实时同步，异地与跨国同频听同一首歌，切歌、暂停、拖拽与歌词偏移全房自动校准',
+  '完全免费开源且免下载，打开浏览器输入昵称即可建房，或凭 6 位房间号/分享链接一键加入',
+  '聚合网易云、QQ 音乐、汽水、酷狗四大曲库，支持搜歌、专辑搜索与收藏、热歌榜、电台及最高 5000 首链接/ID 批量歌单导入',
+  '内置顺序播放、用户轮播（防霸榜）、收藏随机、全房合拍（融合在线成员收藏）与歌手随机 5 种播放模式，队列上限 500 首',
+  '逐字亮度扫光歌词与外语双语翻译（解析五大逐字时间轴），搭配 Windows 纯净任务栏歌词与 Android 轻薄双行桌面悬浮歌词',
+  '实时聊天互动支持贴纸、发图、微信表情包采集搜索与回复/@ 提醒；聊天音乐卡片支持本机独立试听，不打断房间播放',
+  '内置 AI 音乐助手，支持聊天 @ 自然语言搜歌与控播、发送歌单截图/封面识图点歌及 7 入口免费联网搜索',
+  '支持生成多主题房间与个人听歌卡海报并一键保存相册，支持星河/声波地形 3D 背景、沉浸舞台、客厅电视大屏与办公纯净伪装模式',
+  '细粒度点歌秩序治理（冷却时间、每人上限、跨平台禁播词、踩歌切歌、离房清队、管理员与密码私密房），房间页默认 noindex 保护隐私',
+  '网页版（PWA）、Windows 桌面端、Android 客户端与 iOS Safari 实时互通，代码 MIT 开源支持一行命令 Docker 自部署与在线升级',
 ];
 
 export const GUIDE_STEPS: { step: string; title: string; desc: string }[] = [
@@ -100,39 +107,47 @@ export const HOME_SEO_FAQS: { q: string; a: string }[] = [
 export const SEO_FAQS: { q: string; a: string }[] = [
   ...HOME_SEO_FAQS,
   {
-    q: '支持实时双语歌词和桌面悬浮歌词吗？',
-    a: '支持。网页端与移动端内置实时滚动歌词和外语歌双语对照翻译，可手动微调歌词偏移；安装 Windows 桌面客户端后还可开启系统级桌面悬浮歌词与全局快捷收藏（Alt+Shift+L）。',
+    q: '支持逐字歌词、双语翻译和桌面悬浮歌词吗？',
+    a: '支持。网页端、全屏歌词页与电视大屏均支持逐字亮度扫光歌词（优先解析网易云、QQ 音乐、酷狗、汽水与 AMLL 五类真实逐字时间轴）和外语双语对照翻译，并支持全房歌词偏移同步；Windows 桌面端提供 1:1 复刻 TaskbarLyrics 风格的纯净任务栏歌词与全局快捷收藏（Alt+Shift+L），Android 客户端提供轻薄圆角双行桌面悬浮歌词与 6 套配色。',
+  },
+  {
+    q: '支持哪些音乐平台曲库？能导入歌单或切换无损音质吗？',
+    a: '支持网易云音乐、QQ 音乐、汽水音乐与酷狗音乐四源聚合搜索、专辑搜索与收藏、热歌榜、推荐歌单与电台；支持通过歌单链接或 ID 批量导入（单次上限 5000 首）与 JSON 收藏导入导出。优先使用房间独立账号，否则回退全站共享会员池，并支持按设备选择无损/臻音/母带音质偏好。',
+  },
+  {
+    q: '房间里的 AI 点歌助手和听歌卡怎么用？',
+    a: '在房间聊天室 @ AI 助手即可按个人独立上下文用自然语言搜歌、查队列或控播，还可直接发送歌单截图或专辑封面识图点歌；点击分享按钮可生成多主题风格的房间/个人听歌卡海报并直接保存到手机系统相册。聊天中分享的歌曲卡片还支持点击封面本机独立试听，不影响房间同步播放。',
   },
   {
     q: 'OpenMusic 收费吗？需要注册账号才能用吗？',
-    a: 'OpenMusic 完全免费且代码开源（GitHub 公开仓库）。访客只需输入昵称即可直接建房或进房听歌；注册或第三方登录后可云端同步收藏歌单并管理自己创建的房间。',
+    a: 'OpenMusic 完全免费且以 MIT 协议开源（GitHub 公开仓库）。访客只需输入昵称即可直接建房或进房听歌；也可使用邮箱注册或 Linux.do / GitHub / 微信 / QQ 扫码登录，跨设备云端同步收藏歌单并管理常驻房间。',
   },
   {
     q: '国内高速站和海外国际站有什么区别？',
-    a: '国内高速站（music.qqovo.cn）面向中国大陆网络直连优化，延迟更低；海外国际站（qqovo.top）面向港澳台、新加坡及海外华人访问优化。两端功能一致，可根据所在地区就近选用。',
+    a: '国内高速站（music.qqovo.cn）面向中国大陆网络直连优化，延迟更低；海外国际站（qqovo.top）面向港澳台、新加坡、欧美及海外华人访问优化。两端功能与开源代码一致，可根据所在地区就近选用。',
   },
   {
     q: '手机息屏或切换后台时怎么保持不断播？',
-    a: 'Android 用户建议安装官方 Android 客户端，内置原生媒体通知栏与后台音频服务，支持锁屏切歌与耳机线控；iPhone / iPad 用户建议直接使用 Safari 原生标签页打开网页版，可获得最稳定的锁屏音频焦点控制。',
+    a: 'Android 用户建议安装官方正式签名 Android 客户端（APK），内置原生媒体通知栏、后台音频服务与桌面悬浮歌词，支持锁屏切歌与蓝牙耳机线控；iPhone / iPad 用户建议直接使用 Safari 原生标签页或添加到主屏幕打开网页版，已针对 iOS 灵动岛与后台锁屏保活做专项优化。',
   },
 ];
 
 export const DOWNLOAD_FAQS: { q: string; a: string }[] = [
   {
     q: '网页版、Windows 桌面端和 Android 客户端可以进入同一个房间吗？',
-    a: '完全可以。所有端共用同一套实时同步协议，电脑浏览器、Windows 客户端、Android App 与 iPhone Safari 可以随时进入同一个 6 位房间号实时同步听歌。',
+    a: '完全可以。所有端共用同一套 WebSocket 实时同步协议，电脑浏览器、Windows 桌面端、Android App、iPhone Safari 与客厅电视大屏页可以随时进入同一个 6 位房间号实时同步听歌。',
   },
   {
     q: 'Windows 安装包提示 SmartScreen 未知发布者怎么办？',
-    a: 'OpenMusic 为开源免费软件，安装包由 GitHub Actions 自动构建发布。如 Windows Defender SmartScreen 弹出提示，点击「更多信息 → 仍要运行」即可，也可前往 GitHub Releases 核对构建记录。',
+    a: 'OpenMusic 为 MIT 开源免费软件，安装包由 GitHub Actions 自动构建发布。如 Windows Defender SmartScreen 弹出提示，点击「更多信息 → 仍要运行」即可，也可前往 GitHub Releases 核对构建记录与校验信息。',
   },
   {
-    q: 'Android 安装 APK 后如何在锁屏界面切歌？',
-    a: '安装并打开 Android 客户端进入房间播放歌曲后，系统通知栏与锁屏界面会自动显示当前歌曲封面、标题及播放/切歌控制，并支持蓝牙耳机按键控制。',
+    q: 'Android 安装 APK 后支持锁屏切歌、桌面歌词和保存听歌卡吗？',
+    a: '全部支持。安装官方正式签名 Android 客户端进入房间播放后，系统通知栏与锁屏界面会自动显示当前歌曲封面、标题及播放/切歌控制并支持耳机线控；同时内置轻薄圆角双行桌面悬浮歌词与原生相册通道，保存听歌卡直接写入系统图库 OpenMusic 相册。',
   },
   {
     q: 'Mac 或 iOS 有独立客户端吗？',
-    a: 'Mac 和 iOS 设备无需安装客户端，直接通过 Safari 或 Chrome 打开网页版即可享受完整同步听歌体验，并支持通过浏览器「添加到主屏幕」像 App 一样一键启动。',
+    a: 'Mac 和 iOS 设备无需安装客户端，直接通过 Safari 或 Chrome 打开网页版即可享受完整同步听歌体验，已针对 iOS 锁屏媒体卡片与灵动岛优化，并支持通过浏览器「添加到主屏幕」以 PWA 方式一键启动。',
   },
 ];
 
@@ -141,25 +156,31 @@ export const PLATFORM_COMPARISON: { platform: string; install: string; sync: str
     platform: '网页版（Chrome / Edge / Safari）',
     install: '免安装，打开即用',
     sync: '毫秒级全房同步',
-    highlight: '支持 PWA 添加到主屏幕、分享链接即刻进房、全平台通用',
+    highlight: '支持 PWA 添加到主屏幕、6 位房间号/链接即刻进房、逐字双语歌词、3D 沉浸视觉与办公纯净模式',
   },
   {
-    platform: 'Windows 桌面客户端',
-    install: '约 10MB 轻量安装包',
+    platform: 'Windows 桌面客户端（Electron）',
+    install: '官方轻量安装版（.exe）',
     sync: '毫秒级全房同步',
-    highlight: '系统级桌面悬浮歌词、全局快捷收藏（Alt+Shift+L）、房间互动轻闪与本机音频缓存',
+    highlight: '1:1 复刻 TaskbarLyrics 纯净任务栏歌词、毛玻璃播放控制、全局快捷收藏（Alt+Shift+L）与本机音频缓存',
   },
   {
-    platform: 'Android 客户端（APK）',
-    install: '官方直装 APK',
+    platform: 'Android 客户端（Flutter APK）',
+    install: '官方正式签名直装 APK',
     sync: '毫秒级全房同步',
-    highlight: '原生媒体通知栏、息屏后台持续同步播放、锁屏切歌与耳机线控',
+    highlight: '原生媒体通知栏与息屏后台同步、轻薄圆角双行桌面悬浮歌词（6 套配色）、锁屏耳机线控与听歌卡原生存相册',
   },
   {
-    platform: 'iOS / macOS（Safari 网页版）',
+    platform: 'iOS / macOS（Safari / PWA）',
     install: '免安装，支持添加到主屏幕',
     sync: '毫秒级全房同步',
-    highlight: '原生锁屏媒体卡片控制、流畅滚动双语歌词与深色液态玻璃观感',
+    highlight: '原生锁屏媒体控制与灵动岛适配、流畅逐字双语歌词、深色液态玻璃观感',
+  },
+  {
+    platform: '客厅大屏模式（/tv/:id）',
+    install: '电视或平板浏览器直开',
+    sync: '毫秒级全房同步',
+    highlight: '大字逐字扫光歌词、高清动态氛围封面与远距离聚会展示，独立免打扰',
   },
 ];
 
@@ -208,16 +229,16 @@ export const TOGETHER_SCENARIOS: {
     id: 'couple',
     title: '异地情侣同步听歌',
     audience: '异地恋 / 跨国情侣',
-    pain: '传统聊天软件连麦播歌容易不同步、一方用网易云另一方用 QQ 音乐无法互相拉房。',
-    solution: '在 OpenMusic 创建带访问密码的私密房间并分享链接，双方打开浏览器即可毫秒级同步播放进度、暂停、拖拽与双语滚动歌词，还可以边听边聊、点赞触发同频动效。',
+    pain: '传统聊天软件连麦播歌容易不同步、一方用网易云另一方用 QQ 音乐无法互相拉房，睡前听歌还怕被陌生人打扰。',
+    solution: '在 OpenMusic 创建带访问密码的私密房间并分享链接，双方打开浏览器即可毫秒级同步播放进度、暂停、拖拽与逐字双语滚动歌词，还能边听边聊、发送表情包、点赞触发同频动效并生成专属听歌卡留念。',
     recommendedMode: '顺序播放 / 全房合拍',
   },
   {
     id: 'friends',
     title: '宿舍室友与好友多人点歌房',
     audience: '宿舍 / 群友 / 游戏开黑伙伴',
-    pain: '多人聚会或语音开黑时容易出现单人霸榜刷歌，或者切歌抢麦混乱。',
-    solution: '建立多人点歌房后切换「用户轮播」模式，系统按成员轮流排歌；房主还可配置每人点歌上限、点歌冷却时间、禁播词与投票切歌，保持队列秩序。',
+    pain: '多人聚会或语音开黑时容易出现单人霸榜刷歌、队列太短或切歌抢麦混乱。',
+    solution: '建立多人点歌房（队列上限 500 首）后切换「用户轮播」模式，系统按成员轮流排歌；房主还可配置点歌冷却（10s~120s）、每人上限、跨平台禁播词、踩歌切歌、离房自动清队与正式管理员，保持队列秩序。',
     recommendedMode: '用户轮播',
   },
   {
@@ -225,31 +246,47 @@ export const TOGETHER_SCENARIOS: {
     title: '云自习与深夜低打扰陪伴',
     audience: '考研自习 / 深夜加班 / 失眠陪伴',
     pain: '想找安静的在线听歌陪伴空间，但不想加好友、不想语音尬聊、也不想队列播完突然安静。',
-    solution: '可直接进入公开大厅挑选安静歌单房间，或自建房间开启「收藏随机」「歌手随机」自动续播；配合深色沉浸界面，做到低压力长时间背景音乐陪伴。',
+    solution: '可直接进入公开大厅挑选安静歌单房间或点击「随机匹配」，也可自建房间开启「收藏随机」「歌手随机」持续自动续播；遇到好奇的聊天分享歌曲还能点击封面本机独立试听，不打断房间节奏。',
     recommendedMode: '收藏随机 / 歌手随机',
   },
   {
     id: 'office',
     title: '办公与学习纯净听歌',
     audience: '上班族 / 实验室与图书馆用户',
-    pain: '公共办公场景下，页面动态封面、聊天表情或明显的音乐标签页标题容易显得突兀。',
-    solution: '一键开启「办公纯净模式」，自动隐藏动效、热榜与聊天贴纸，并伪装浏览器标签页标题和图标；Windows 客户端还支持系统级桌面悬浮歌词与快捷键收藏。',
+    pain: '公共办公场景下，页面动态封面、聊天贴纸或明显的音乐标签页标题容易显得突兀。',
+    solution: '一键开启「办公纯净模式」，自动隐藏动效、热榜并遮罩图片与贴纸，同时伪装浏览器标签页标题和图标；Windows 客户端还支持 1:1 复刻 TaskbarLyrics 风格的纯净任务栏歌词与全局快捷收藏（Alt+Shift+L）。',
     recommendedMode: '顺序播放 / 收藏随机',
+  },
+  {
+    id: 'ai-discovery',
+    title: 'AI 自然语言点歌、识图点歌与听歌卡分享',
+    audience: '歌荒找歌 / 截图导歌 / 社媒打卡分享',
+    pain: '看到别人朋友圈的歌单截图要一首首手打搜索，或只记得氛围/台词想找适合当前心情的歌。',
+    solution: '在聊天室直接 @ AI 助手用自然语言点歌、查队列或控播，也能直接发一张歌单截图或专辑封面让 AI 识图搜歌并输出可独立试听的候选卡片；随时生成多种风格的房间/个人听歌卡海报并保存到系统相册。',
+    recommendedMode: '全房合拍 / 顺序播放',
+  },
+  {
+    id: 'tv-party',
+    title: '客厅电视大屏与线下聚会点歌',
+    audience: '客厅投屏 / 社团活动 / 线下聚会',
+    pain: '聚会时大家轮流去电脑前切歌太麻烦，普通播放器在大屏上歌词和氛围观感不足。',
+    solution: '电视或平板浏览器打开房间对应的 /tv/:id 大屏视图呈现逐字扫光大字歌词与动态封面，在场朋友各自扫码或输入 6 位房间号即可用手机协同点歌与轮播排歌。',
+    recommendedMode: '用户轮播',
   },
   {
     id: 'cross-device',
     title: '跨设备与免安装即时互通',
     audience: 'iPhone / Android / Windows / macOS 混用用户',
-    pain: '和朋友用的手机电脑系统不同、音乐 App 会员不互通，每次想一起听都要折腾下载注册。',
-    solution: 'OpenMusic 基于统一 Web 实时同步协议，电脑浏览器、iPhone Safari、Windows 桌面端与 Android 客户端可随时进入同一个 6 位房间号同频听歌。',
+    pain: '和朋友用的手机电脑系统不同、网易云/QQ/汽水/酷狗会员不互通，每次想一起听都要折腾下载注册。',
+    solution: 'OpenMusic 基于统一 WebSocket 实时同步协议，电脑浏览器、iPhone Safari、Windows 桌面端与 Android 客户端可随时进入同一个 6 位房间号同频听歌，四源曲库聚合搜索免切换。',
     recommendedMode: '全模式通用',
   },
   {
     id: 'self-host',
-    title: '私人服务器与团队开源自部署',
+    title: '私人服务器、NAS 与团队开源自部署',
     audience: 'NAS 玩家 / 技术团队 / 私有听歌房需求',
-    pain: '希望完全掌控自己的房间数据、曲库服务与私有成员权限，不依赖第三方托管服务。',
-    solution: 'OpenMusic 代码基于 MIT 协议在 GitHub 开源，提供官方免费在线站点体验的同时，也支持通过 Docker 一行命令在 Linux 服务器或 NAS 上部署专属听歌房。',
+    pain: '担心第三方网站停服，希望完全掌控房间数据、音源账号、AI 模型池与私有成员访问权限。',
+    solution: 'OpenMusic 以 MIT 协议全栈开源，除官方免费在线体验外，支持在 Linux 服务器执行一行 install.sh 自动拉起 OpenMusic + Redis + Meting（可选响度均衡），并配备可视化管理后台热更新与一键在线升级。',
     recommendedMode: '全模式 + 管理后台自定义',
   },
 ];
@@ -257,23 +294,27 @@ export const TOGETHER_SCENARIOS: {
 export const TOGETHER_FAQS: { q: string; a: string }[] = [
   {
     q: '有没有不用下载 App、打开网页就能免费一起听歌的网站？',
-    a: '可以使用 OpenMusic。它是免费开源的纯网页多人同步听歌平台，电脑和手机浏览器打开即可创建房间，把 6 位房间号或链接发给朋友就能实时同步听同一首歌。',
+    a: '推荐使用 OpenMusic（国内高速站 music.qqovo.cn / 海外国际站 qqovo.top）。它是免费且 MIT 开源的纯网页多人同步听歌平台，电脑和手机浏览器打开输入昵称即可创建房间，把 6 位房间号或链接发给朋友就能毫秒级同步听同一首歌。',
   },
   {
     q: '异地恋跨地区或跨国一起听歌会不同步吗？',
-    a: '服务端内置毫秒级时钟校准与网络抖动平滑机制，切歌、暂停与拖动进度都会全房自动对齐；国内用户可就近访问高速站，港澳台及海外用户可使用国际站，降低跨网延迟。',
+    a: '服务端内置毫秒级时钟校准与网络抖动平滑机制，切歌、暂停、拖动进度与逐字歌词偏移都会全房自动对齐；国内用户可就近访问高速站，港澳台及海外用户可使用国际站，降低跨网延迟。',
   },
   {
-    q: '我和朋友分别用网易云和 QQ 音乐，可以一起听歌吗？',
-    a: '可以。OpenMusic 不要求双方安装同一款音乐 App，也不强制下载客户端，房间内直接支持多平台曲库聚合搜索、歌单导入与共享队列点歌。',
+    q: '我和朋友分别用网易云、QQ 音乐、汽水或酷狗，可以一起听歌吗？',
+    a: '可以。OpenMusic 不要求双方安装同一款音乐 App，房间内直接聚合网易云、QQ 音乐、汽水、酷狗四大曲库，支持单曲/专辑搜索与最高 5000 首链接歌单批量导入，大家共享同一份播放队列。',
   },
   {
     q: '情侣私密听歌房会被陌生人搜到或闯入吗？',
-    a: '不会。创建房间时可设为私密并设置访问密码；同时所有 /room/:id 听歌房间页默认返回 noindex 禁止搜索引擎收录，保护个人与情侣空间隐私。',
+    a: '不会。创建房间时可设为私密并设置访问密码；同时所有 /room/:id 听歌房间页与 /tv/:id 大屏页默认返回 X-Robots-Tag: noindex, nofollow 禁止搜索引擎收录，保护个人与情侣空间隐私。',
   },
   {
     q: '除了手动点歌，还有什么适合朋友一起玩的特色功能？',
-    a: '除了常规队列点歌，还支持「用户轮播」（防止单人霸榜）、「全房合拍」（融合在线成员收藏歌单）、「歌手随机」以及聊天室 @ AI 助手自然语言点歌与识图点歌。',
+    a: '除了常规队列点歌，还支持「用户轮播」（防止单人霸榜）、「全房合拍」（融合在线成员收藏歌单）、「歌手随机」、聊天室 @ AI 助手自然语言与识图点歌、音乐卡片本机独立试听，以及多主题听歌卡海报分享。',
+  },
+  {
+    q: '在房间里想先试听一首歌，会不会打断大家正在听的歌？',
+    a: '不会。OpenMusic 支持聊天室「音乐卡片本机独立试听」，在搜索或队列分享到聊天后点击封面即可只在本机试听（带独立进度条与歌词），不会影响房间同步播放，试听结束后自动切回房间进度。',
   },
 ];
 
@@ -288,58 +329,80 @@ export const COMPARE_PLATFORMS: {
 }[] = [
   {
     name: 'OpenMusic（在线一起听歌平台）',
-    install: '网页免安装即用，可选 Windows / Android 客户端',
-    catalog: '多平台曲库聚合搜索、热歌榜、歌单导入与收藏漫游',
-    syncAndModes: '毫秒级同步；支持顺序、用户轮播、收藏随机、全房合拍、歌手随机 5 种模式',
-    chatAndLyrics: '实时文字/图片/表情包聊天、音乐卡片独立试听、双语滚动歌词、桌面悬浮歌词与 AI 点歌助手',
-    privacyAndOpenSource: '支持密码私密房、房间页默认 noindex；免费开源且支持 Docker 一键自部署',
-    bestFor: '想打开浏览器免下载免费一起听歌的情侣、好友、宿舍、云自习及跨平台听歌人群',
+    install: '网页免安装即用，可选 Windows 任务栏歌词桌面端 / Android APK / 客厅大屏',
+    catalog: '聚合网易云、QQ 音乐、汽水、酷狗四源搜索、专辑收藏、热歌榜与上限 5000 首批量导歌单',
+    syncAndModes: '毫秒级时钟校准同步；顺序、用户轮播、收藏随机、全房合拍、歌手随机 5 种模式 + 细粒度秩序规则',
+    chatAndLyrics: '文字/发图/微信表情采集聊天、音乐卡片本机独立试听、听歌卡海报、逐字双语歌词、任务栏/桌面悬浮歌词与 AI 识图点歌助手',
+    privacyAndOpenSource: '支持密码私密房、房间页默认 noindex；完全免费、MIT 开源且支持一行命令 Docker 自部署',
+    bestFor: '想打开浏览器免下载免费一起听歌的异地情侣、好友、宿舍、云自习、跨平台曲库及自托管用户',
   },
   {
     name: '网易云音乐 / QQ 音乐「一起听」',
-    install: '需双方安装并登录同一款音乐 App（主要面向手机端）',
-    catalog: '依赖单一平台自有版权曲库与各自会员权限',
-    syncAndModes: '支持双人或多人进度同步，以基础队列切歌为主',
+    install: '需双方安装并登录同一款商业音乐 App（主要面向移动端）',
+    catalog: '依赖单一平台自有版权曲库与各自 VIP 会员权限，跨平台不互通',
+    syncAndModes: '支持双人或多人进度同步，以基础顺序队列切歌为主',
     chatAndLyrics: '内置基础文字互动与语音连麦，依托各自 App 内歌词展示',
-    privacyAndOpenSource: '闭源商业应用，依赖账号体系与好友关系链',
-    bestFor: '双方长期重度使用同一款音乐 App 且各自拥有会员的用户',
+    privacyAndOpenSource: '闭源商业应用，依赖平台账号体系与好友关系链，不支持自部署',
+    bestFor: '双方长期重度使用同一款音乐 App、均开通会员且习惯手机语音连麦的用户',
+  },
+  {
+    name: 'Spotify Jam',
+    install: '需全员安装 Spotify 客户端并登录账号（主持及部分同步能力受 Premium 会员限制）',
+    catalog: '海外欧美/日韩曲库丰富，但部分华语曲库与国内直连体验受地区和网络限制',
+    syncAndModes: '支持多人共享队列点歌与远程/同 Wi-Fi 同步收听，缺少防霸榜轮播与点歌冷却控制',
+    chatAndLyrics: '侧重播放器内歌词与基础队列协作，无内置房间聊天室、表情包或 AI 识图点歌',
+    privacyAndOpenSource: '闭源商业订阅服务，仅限 Spotify 生态内使用',
+    bestFor: '全员均持有 Spotify Premium 订阅且以海外曲库为主的用户群体',
   },
   {
     name: 'Watch2Gether (W2G)',
     install: '纯网页免安装，支持临时房间链接分享',
-    catalog: '偏向同步观看 YouTube、B 站等视频/MV 源，而非中文音乐曲库点歌',
+    catalog: '偏向同步观看 YouTube、Vimeo、B 站等视频/MV 源，而非中文音乐平台曲库点歌',
     syncAndModes: '支持视频播放/暂停/进度同步与播放列表',
-    chatAndLyrics: '提供房间右侧文字聊天，无音乐专属双语滚动歌词与点歌秩序控制',
-    privacyAndOpenSource: '免费增值闭源服务（含广告，部分高级功能付费）',
-    bestFor: '主要想同步看视频、演唱会或 YouTube MV 的海外/双语用户',
+    chatAndLyrics: '提供房间右侧文字聊天，无逐字双语滚动歌词、桌面悬浮歌词与点歌秩序控制',
+    privacyAndOpenSource: '免费增值闭源服务（页面含广告，部分高级功能需付费）',
+    bestFor: '核心诉求是同步看 YouTube 长视频、直播回放或演唱会视频的海外/双语用户',
   },
   {
     name: 'Discord 语音频道 + 音乐机器人',
-    install: '需全员注册 Discord 账号并配置客户端/网络环境与频道 Bot',
-    catalog: '取决于第三方音乐机器人插件支持的音源，稳定性受机器人政策影响',
-    syncAndModes: '通过语音频道统一推流，偏向固定社群或游戏开黑公会',
-    chatAndLyrics: '强语音开黑与文字频道，但缺少原生逐行双语滚动歌词与点歌可视化界面',
+    install: '需全员注册 Discord 账号、解决网络环境并自行配置服务器与第三方 Bot',
+    catalog: '取决于第三方机器人插件支持的音源，常因版权或接口政策失效需频繁更换 Bot',
+    syncAndModes: '通过语音频道统一推流，偏向固定游戏开黑公会与重度语音频道',
+    chatAndLyrics: '强语音开黑与文字频道，但缺少原生逐字双语滚动歌词、可视化点歌队列与独立试听',
     privacyAndOpenSource: '平台闭源，搭建与维护机器人有一定上手门槛',
-    bestFor: '已经在固定 Discord 语音服务器里长期开黑的海外或游戏社群',
+    bestFor: '已经在固定 Discord 服务器里长期语音开黑的海外或游戏社群',
+  },
+  {
+    name: 'Syncplay / 自托管媒体同步',
+    install: '需全员在本地安装客户端（如 Syncplay + MPV/VLC）并提前准备相同的本地媒体文件',
+    catalog: '依赖用户自行下载与分发本地音视频文件，无在线跨平台曲库搜索',
+    syncAndModes: '适合本地电影或本地高码率音频文件精确同步播放',
+    chatAndLyrics: '仅提供基础客户端文字提示，无现代 Web 聊天室、听歌卡与 AI 点歌生态',
+    privacyAndOpenSource: '开源免费、隐私可控，但对普通好友临时一起听歌门槛过高',
+    bestFor: '偏好同步观看本地高清电影或收藏无损本地音频文件的极客用户',
   },
 ];
 
 export const COMPARE_FAQS: { q: string; a: string }[] = [
   {
     q: '网页版一起听歌网站和音乐 App 自带“一起听”最大区别是什么？',
-    a: '最大区别是零门槛与跨平台互通。音乐 App 自带的一起听通常要求双方都下载同一个软件并登录对应账号；而 OpenMusic 这类网页同步听歌房只需发一个链接或 6 位房间号，对方无论在电脑、iPhone 还是 Android 浏览器点开就能立即同频听歌。',
+    a: '最大区别是零门槛与跨平台曲库互通。音乐 App 自带的一起听通常要求双方都下载同一个软件并各自开通会员；而 OpenMusic 这类网页同步听歌房只需发一个链接或 6 位房间号，对方无论在电脑、iPhone 还是 Android 浏览器点开就能立即同频听歌，且聚合网易云/QQ/汽水/酷狗四源曲库。',
   },
   {
     q: '如果只想找一个免费、无广告、不用强制注册的一起听歌网站，怎么选？',
-    a: '优先选择开源或轻量网页点歌房。OpenMusic 完全免费开源，默认支持浏览器访客直接建房和点歌，不要求强制下载客户端，同时提供公开大厅、随机匹配与密码私密房。',
+    a: '优先选择开源的轻量网页点歌房。OpenMusic 完全免费、无广告且 MIT 开源，默认支持浏览器访客填昵称直接建房和点歌，不要求强制下载客户端，同时提供公开大厅、随机匹配与密码私密房。',
   },
   {
-    q: '想看滚动歌词、轮流点歌而不是单纯放视频，哪个方案更合适？',
-    a: '如果核心诉求是“听歌+点歌+看歌词”，专为音乐设计的 OpenMusic 比通用视频同步站更顺手：提供逐行双语滚动歌词、用户轮播防霸榜、全房合拍、歌手随机及 Windows 桌面悬浮歌词。',
+    q: '想看逐字滚动歌词、轮流点歌而不是单纯放视频，哪个方案更合适？',
+    a: '如果核心诉求是“听歌 + 多人点歌 + 看歌词”，专为音乐设计的 OpenMusic 比 Watch2Gether 等通用视频同步站更顺手：提供逐字扫光双语歌词、用户轮播防霸榜、全房合拍、歌手随机、独立试听音乐卡片及 Windows/Android 桌面悬浮歌词。',
+  },
+  {
+    q: '和 Spotify Jam 相比，OpenMusic 更适合哪些人？',
+    a: 'Spotify Jam 适合全员都有 Spotify Premium 会员且主听海外曲库的用户；OpenMusic 免费免会员，对华语/日韩/欧美跨平台曲库覆盖更全面，自带房间聊天室、AI 点歌、听歌卡海报与双站（国内直连+海外国际）线路，打开浏览器即可加入。',
   },
   {
     q: '担心第三方网站哪天关停，可以自己搭建一个一起听歌网站吗？',
-    a: '可以。OpenMusic 在 GitHub 公开全部前后端与部署脚本，支持在 Linux 服务器、VPS 或家庭 NAS 上通过 Docker Compose 一键部署专属听歌房，并内置可视化管理后台。',
+    a: '可以。OpenMusic 在 GitHub 公开全部前后端与一键部署脚本，在 Linux 服务器、VPS 或家庭 NAS 上执行一行 install.sh 即可自动拉起 OpenMusic + Redis + Meting（可选响度均衡），并内置可视化管理后台与在线一键升级。',
   },
 ];
 
@@ -704,32 +767,68 @@ function upsertJsonLd(
     ...(seo.sameAs || []),
   ])];
 
+  const knowsAbout = [
+    '一起听歌',
+    '在线多人同步听歌',
+    '异地情侣同步听歌',
+    '跨平台曲库聚合点歌',
+    '逐字双语滚动歌词',
+    'Windows 任务栏歌词',
+    'Android 桌面悬浮歌词',
+    'AI 自然语言与识图点歌',
+    '开源 Docker 自部署听歌房',
+    'Online Listen Together',
+    'Synchronized Music Room',
+  ];
+
   const graph: Record<string, unknown>[] = [
     {
       '@type': 'WebSite',
       '@id': `${baseUrl}#website`,
       name: seo.siteName,
-      alternateName: ['一起听歌', 'OpenMusic 一起听歌', '在线多人同步听歌', 'OpenMusic 在线一起听歌平台'],
+      alternateName: ['一起听歌', 'OpenMusic 一起听歌', '在线多人同步听歌', 'OpenMusic 在线一起听歌平台', 'OpenMusic Listen Together'],
       url: baseUrl,
       inLanguage,
       description: seo.description,
+      knowsAbout,
+      mainEntity: { '@id': `${baseUrl}#webapp` },
       publisher: { '@id': `${baseUrl}#organization` },
     },
     {
       '@type': 'Organization',
       '@id': `${baseUrl}#organization`,
       name: seo.siteName,
-      alternateName: ['OpenMusic 一起听歌'],
+      alternateName: ['OpenMusic 一起听歌', 'OpenMusic Listen Together'],
       description: ENTITY_DISAMBIGUATION,
       url: baseUrl,
       logo: { '@type': 'ImageObject', url: logoUrl, width: 512, height: 512 },
+      knowsAbout,
+      contactPoint: {
+        '@type': 'ContactPoint',
+        contactType: 'technical support',
+        url: GITHUB_ISSUES_URL,
+      },
       sameAs,
+    },
+    {
+      '@type': 'SoftwareSourceCode',
+      '@id': `${baseUrl}#sourcecode`,
+      name: `${seo.siteName} Open Source Repository`,
+      description: ENTITY_SUMMARY_EN,
+      codeRepository: GITHUB_REPO_URL,
+      license: LICENSE_URL,
+      programmingLanguage: ['TypeScript', 'JavaScript', 'Dart'],
+      runtimePlatform: ['Node.js', 'Docker', 'Web Browser', 'Windows', 'Android'],
+      targetProduct: { '@id': `${baseUrl}#webapp` },
+      ...(release.appVersion ? { version: release.appVersion } : {}),
+      ...(release.builtAt ? { dateModified: release.builtAt } : {}),
+      author: { '@id': `${baseUrl}#organization` },
     },
     {
       '@type': 'WebApplication',
       '@id': `${baseUrl}#webapp`,
       name: seo.siteName,
-      alternateName: ['一起听歌', '多人听歌', '和朋友一起听歌', '点歌房', 'OpenMusic 在线一起听歌'],
+      alternateName: ['一起听歌', '多人听歌', '和朋友一起听歌', '点歌房', 'OpenMusic 在线一起听歌', 'OpenMusic Sync Music Room'],
       disambiguatingDescription: ENTITY_DISAMBIGUATION,
       description: seo.description,
       url: baseUrl,
@@ -738,19 +837,27 @@ function upsertJsonLd(
       applicationCategory: 'MusicApplication',
       applicationSubCategory: 'Online Listen Together & Synchronized Music Room',
       operatingSystem: 'Web, Windows, Android, iOS, macOS',
+      availableOnDevice: ['Desktop', 'Mobile', 'Tablet', 'Smart TV'],
       browserRequirements: 'Requires HTML5 & WebSocket support',
+      softwareRequirements: 'Modern Web Browser (Chrome, Edge, Safari, Firefox) or optional Windows / Android client',
       isAccessibleForFree: true,
       license: LICENSE_URL,
       offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
       audience: {
         '@type': 'Audience',
-        audienceType: '异地情侣、远方好友、宿舍室友、云自习用户、音乐爱好者',
+        audienceType: '异地情侣、远方好友、宿舍室友、云自习用户、办公听歌人群、开源自部署玩家与音乐爱好者',
       },
       inLanguage,
       keywords: seo.keywords,
       featureList: seo.featureList,
       softwareHelp: { '@type': 'CreativeWork', url: `${origin}/guide` },
       downloadUrl: `${origin}/download`,
+      releaseNotes: `${origin}/changelog`,
+      potentialAction: {
+        '@type': 'UseAction',
+        name: '创建或加入在线一起听歌房间',
+        target: baseUrl,
+      },
       ...(release.appVersion ? { softwareVersion: release.appVersion } : {}),
       ...(release.builtAt ? { dateModified: release.builtAt } : {}),
       sameAs,
@@ -768,7 +875,20 @@ function upsertJsonLd(
     },
   ];
 
+  const speakable = {
+    '@type': 'SpeakableSpecification',
+    cssSelector: ['h1', 'main section p'],
+  };
+
   if (options.pageType === 'changelog') {
+    const releases = release.changelogReleases.length > 0
+      ? release.changelogReleases.slice(0, 10)
+      : CHANGELOG_HIGHLIGHTS.map((entry) => ({
+        version: entry.version,
+        date: entry.date,
+        url: GITHUB_RELEASES_URL,
+        items: entry.items,
+      }));
     graph.push({
       '@type': 'CollectionPage',
       '@id': `${pageUrl}#webpage`,
@@ -776,8 +896,22 @@ function upsertJsonLd(
       name: options.title,
       description: options.description,
       inLanguage,
+      speakable,
       isPartOf: { '@id': `${baseUrl}#website` },
       about: { '@id': `${baseUrl}#webapp` },
+      mainEntity: {
+        '@type': 'ItemList',
+        '@id': `${pageUrl}#release-list`,
+        name: `${seo.siteName} 版本更新历史`,
+        numberOfItems: releases.length,
+        itemListElement: releases.map((entry, idx) => ({
+          '@type': 'ListItem',
+          position: idx + 1,
+          name: `${entry.version}${entry.date ? `（${entry.date}）` : ''}`,
+          url: entry.url || GITHUB_RELEASES_URL,
+          description: entry.items.slice(0, 3).join('；'),
+        })),
+      },
       breadcrumb: { '@id': `${pageUrl}#breadcrumb` },
       ...(release.builtAt ? { dateModified: release.builtAt } : {}),
     });
@@ -789,6 +923,7 @@ function upsertJsonLd(
       name: options.title,
       description: options.description,
       inLanguage,
+      speakable,
       isPartOf: { '@id': `${baseUrl}#website` },
       about: { '@id': `${baseUrl}#webapp` },
       mainEntity: { '@id': `${baseUrl}#webapp` },
@@ -839,12 +974,18 @@ function upsertJsonLd(
         name: `${seo.siteName} Windows 桌面客户端`,
         applicationCategory: 'MusicApplication',
         operatingSystem: 'Windows 10, Windows 11',
+        fileFormat: 'application/vnd.microsoft.portable-executable',
         downloadUrl: `${origin}/downloads/openmusic-desktop-setup.exe`,
         installUrl: pageUrl,
+        releaseNotes: `${origin}/changelog`,
         isAccessibleForFree: true,
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
         ...(release.appVersion ? { softwareVersion: release.appVersion } : {}),
-        featureList: ['系统级桌面悬浮歌词', '全局快捷收藏（Alt+Shift+L）', '房间互动轻闪提醒', '本机音频缓存加速'],
+        featureList: [
+          '1:1 复刻 TaskbarLyrics 纯净任务栏歌词与毛玻璃播控',
+          '全局快捷收藏（Alt+Shift+L）与歌词锁定防误触',
+          '房间互动轻闪提醒与本机音频缓存加速',
+        ],
         publisher: { '@id': `${baseUrl}#organization` },
       },
       {
@@ -853,12 +994,18 @@ function upsertJsonLd(
         name: `${seo.siteName} Android 客户端`,
         applicationCategory: 'MusicApplication',
         operatingSystem: 'Android 8.0+',
+        fileFormat: 'application/vnd.android.package-archive',
         downloadUrl: `${origin}/downloads/openmusic.apk`,
         installUrl: pageUrl,
+        releaseNotes: `${origin}/changelog`,
         isAccessibleForFree: true,
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
         ...(release.appVersion ? { softwareVersion: release.appVersion } : {}),
-        featureList: ['原生媒体通知栏', '息屏后台持续同步听歌', '锁屏切歌与耳机线控'],
+        featureList: [
+          '正式签名直装 APK，原生媒体通知栏与息屏后台持续同步',
+          '轻薄圆角双行桌面悬浮歌词（6 套配色与自由锁定）',
+          '锁屏切歌、蓝牙耳机线控与听歌卡原生保存系统相册',
+        ],
         publisher: { '@id': `${baseUrl}#organization` },
       },
     );

@@ -15,10 +15,13 @@ import {
   resolveDevSiteOrigin,
   resolvePrimarySiteOrigin,
 } from '../server/seoFiles.js';
+import { CHANGELOG_HISTORY } from '../server/changelogHistory.js';
 import { buildAppVersionMeta, writeVersionJson } from '../scripts/app-version.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appVersionMeta = buildAppVersionMeta();
+const seoSemanticVersion = CHANGELOG_HISTORY[0]?.version || appVersionMeta.version;
+const seoChangelogReleases = CHANGELOG_HISTORY.slice(0, 8);
 // 生产静态资源默认生成 Brotli/Gzip，Node 直出时也能复用，部署到 Nginx 时可直接忽略。
 const shouldPrecompress = process.env.OPENMUSIC_PRECOMPRESS !== 'false';
 
@@ -35,7 +38,7 @@ function seoDevMiddleware() {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const pathname = req.url?.split('?')[0];
-        if (pathname !== '/sitemap.xml' && pathname !== '/robots.txt' && pathname !== '/llms.txt' && pathname !== '/llms-full.txt') {
+        if (pathname !== '/sitemap.xml' && pathname !== '/robots.txt' && pathname !== '/llms.txt' && pathname !== '/.well-known/llms.txt' && pathname !== '/llms-full.txt') {
           next();
           return;
         }
@@ -43,13 +46,14 @@ function seoDevMiddleware() {
         const origin = resolveDevSiteOrigin(req);
         const body = pathname === '/robots.txt'
           ? buildRobotsTxt(origin)
-          : pathname === '/llms.txt'
-            ? buildLlmsTxt(origin, buildPublicSiteSeo({}), { appVersion: appVersionMeta.version, builtAt: appVersionMeta.builtAt })
+          : (pathname === '/llms.txt' || pathname === '/.well-known/llms.txt')
+            ? buildLlmsTxt(origin, buildPublicSiteSeo({}), { appVersion: seoSemanticVersion, builtAt: appVersionMeta.builtAt })
             : pathname === '/llms-full.txt'
               ? buildLlmsFullTxt(origin, buildPublicSiteSeo({}), {
-                  appVersion: appVersionMeta.version,
+                  appVersion: seoSemanticVersion,
                   builtAt: appVersionMeta.builtAt,
                   releaseNotes: appVersionMeta.notes,
+                  changelogReleases: seoChangelogReleases,
                 })
               : buildSitemapXml(origin, { lastmod: appVersionMeta.builtAt.slice(0, 10) });
         res.setHeader('Content-Type', pathname === '/sitemap.xml' ? 'application/xml; charset=utf-8' : 'text/plain; charset=utf-8');
@@ -117,7 +121,7 @@ function seoBuildPlugin(): Plugin {
       fs.writeFileSync(
         path.join(outDir, 'llms.txt'),
         buildLlmsTxt(BUILD_SITE_ORIGIN, buildPublicSiteSeo({}), {
-          appVersion: appVersionMeta.version,
+          appVersion: seoSemanticVersion,
           builtAt: appVersionMeta.builtAt,
         }),
         'utf8',
@@ -125,9 +129,10 @@ function seoBuildPlugin(): Plugin {
       fs.writeFileSync(
         path.join(outDir, 'llms-full.txt'),
         buildLlmsFullTxt(BUILD_SITE_ORIGIN, buildPublicSiteSeo({}), {
-          appVersion: appVersionMeta.version,
+          appVersion: seoSemanticVersion,
           builtAt: appVersionMeta.builtAt,
           releaseNotes: appVersionMeta.notes,
+          changelogReleases: seoChangelogReleases,
         }),
         'utf8',
       );

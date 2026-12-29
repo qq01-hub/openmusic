@@ -1491,6 +1491,8 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                 aria-label="站点导航"
                 className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-white/45 lg:mt-0 lg:absolute lg:top-0 lg:right-0"
               >
+                <Link to="/together" className="transition-colors hover:text-white">一起听场景</Link>
+                <Link to="/compare" className="transition-colors hover:text-white">方案对比</Link>
                 <Link to="/guide" className="transition-colors hover:text-white">使用指南</Link>
                 <Link to="/download" className="transition-colors hover:text-white">客户端下载</Link>
                 <Link to="/changelog" className="transition-colors hover:text-white">更新日志</Link>

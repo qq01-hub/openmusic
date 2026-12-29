@@ -33,7 +33,7 @@ const CLIENTS = [
     tag: '安装包',
     icon: MonitorDown,
     accent: 'text-sky-300 bg-sky-500/10',
-    points: ['系统级桌面悬浮歌词', '全局快捷收藏热键', '本机音频缓存加速'],
+    points: ['纯净任务栏悬浮歌词', '全局快捷收藏热键', '本机音频缓存加速'],
     action: { label: '下载安装版', href: WINDOWS_DESKTOP_CLIENT_URL, download: 'openmusic-desktop-setup.exe' },
   },
   {
@@ -41,7 +41,7 @@ const CLIENTS = [
     tag: 'APK',
     icon: Smartphone,
     accent: 'text-emerald-300 bg-emerald-500/10',
-    points: ['原生媒体通知栏', '锁屏切歌与耳机线控', '息屏后台稳定同步'],
+    points: ['原生媒体栏与息屏同步', '双行桌面悬浮歌词', '听歌卡原生存系统相册'],
     action: { label: '下载 APK', href: ANDROID_APK_URL, download: 'openmusic.apk' },
   },
 ];
@@ -53,8 +53,8 @@ export default function DownloadPage() {
   usePageSeo({
     pageType: 'download',
     title: `客户端下载（网页 / Windows / Android）${nodeTag} - ${siteSeo.siteName}`,
-    description: `免费下载 ${siteSeo.siteName} Windows 桌面客户端与 Android 客户端，或直接使用免安装网页版。支持桌面悬浮歌词、全局快捷收藏、锁屏媒体控制与跨设备实时同步一起听歌。`,
-    keywords: `OpenMusic下载,一起听歌客户端,一起听歌桌面端,同步听歌App,桌面悬浮歌词,Android听歌房,${siteSeo.keywords}`,
+    description: `免费下载 ${siteSeo.siteName} Windows 任务栏歌词桌面端与正式签名 Android 客户端，或直接使用免安装网页版（PWA）。支持纯净任务栏歌词、安卓双行悬浮歌词、听歌卡原生存相册与跨设备实时同步一起听歌。`,
+    keywords: `OpenMusic下载,一起听歌客户端,一起听歌桌面端,同步听歌App,任务栏歌词,桌面悬浮歌词,Android听歌房,${siteSeo.keywords}`,
     path: '/download',
     faqs: DOWNLOAD_FAQS,
     breadcrumbs: [
@@ -81,6 +81,8 @@ export default function DownloadPage() {
             返回大厅
           </Link>
           <nav aria-label="页面导航" className="flex flex-wrap items-center gap-5 text-xs text-zinc-400">
+            <Link to="/together" className="transition-colors hover:text-white">一起听场景</Link>
+            <Link to="/compare" className="transition-colors hover:text-white">方案对比</Link>
             <Link to="/guide" className="transition-colors hover:text-white">使用指南</Link>
             <Link to="/changelog" className="transition-colors hover:text-white">更新日志</Link>
             {siteSeo.alternateOrigin && (
@@ -184,6 +186,8 @@ export default function DownloadPage() {
           <span>{siteSeo.siteName}</span>
           <nav aria-label="页脚链接" className="flex flex-wrap items-center gap-4">
             <Link to="/" className="transition-colors hover:text-white">首页</Link>
+            <Link to="/together" className="transition-colors hover:text-white">一起听场景</Link>
+            <Link to="/compare" className="transition-colors hover:text-white">方案对比</Link>
             <Link to="/guide" className="transition-colors hover:text-white">使用指南</Link>
             <Link to="/changelog" className="transition-colors hover:text-white">更新日志</Link>
             <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer" className="transition-colors hover:text-white">

@@ -4,6 +4,91 @@
  */
 export const CHANGELOG_HISTORY = [
   {
+    version: 'v3.7.82',
+    date: '2026-12-29',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.82',
+    items: [
+      '深度重构 AI 检索文档 /llms.txt 与 /llms-full.txt（含中英双语全量功能、推荐决策指南与适用边界、一行 Docker 自部署及真实语义版本演进），并新增 /.well-known/llms.txt 兼容入口',
+      '扩充 robots.txt 至 28 个主流搜索与 AI 爬虫 UA、为 HTTP Link 头追加 llms 发现声明，并在 JSON-LD 中新增 SoftwareSourceCode、Speakable 与结构化版本列表',
+      '扩充「一起听场景」（8 大场景）与「方案对比」（6 大主流方案，新增 Spotify Jam 与 Syncplay），并打通全站 6 个公开页面双向内链',
+    ],
+  },
+  {
+    version: 'v3.7.81',
+    date: '2026-12-28',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.81',
+    items: [
+      '新增 Android 原生系统相册保存通道，在 App 内点击听歌卡「保存图片」可直接写入系统图库（OpenMusic 相册），不再出现误报已保存但图库找不到的问题',
+      '未更新旧版 App 保存听歌卡时给出明确引导提示，并支持使用「纯图截图」保存',
+    ],
+  },
+  {
+    version: 'v3.7.80',
+    date: '2026-12-22',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.80',
+    items: [
+      '修复微信「文件传输助手」导入表情偶发检测不到手机发送表情与 CDN 静态代理拦截问题，提升导入稳定性与下载排序',
+    ],
+  },
+  {
+    version: 'v3.7.79',
+    date: '2026-12-22',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.79',
+    items: [
+      '修复「泡泡磁带」听歌卡中统计数字与二维码间距过挤、分割线截断的问题，优化「暮色列车」票根区域二维码的留白对齐',
+    ],
+  },
+  {
+    version: 'v3.7.78',
+    date: '2026-12-22',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.78',
+    items: [
+      '新增房间与个人听歌卡海报分享（多种主题风格与二维码房间直达）',
+      '加强网易云试听片段自动切换全站共享会员池解析能力，提升完整版歌曲可播率',
+      '修复 Windows 任务栏歌词拖动抖动问题',
+    ],
+  },
+  {
+    version: 'v3.7.77',
+    date: '2026-12-21',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.77',
+    items: [
+      '优化「歌手随机」弹窗音乐源选择器为液态玻璃分段胶囊并修正弹窗高度定位',
+    ],
+  },
+  {
+    version: 'v3.7.75',
+    date: '2026-12-21',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.75',
+    items: [
+      '优化房间页毛玻璃合成层隔离与流畅护航态视觉配色，修复无 GPU 软渲染降级盲区与首屏断连退避',
+    ],
+  },
+  {
+    version: 'v3.7.74',
+    date: '2026-12-21',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.74',
+    items: [
+      '修复 Windows 桌面歌词锁定穿透与移动端底部安全区适配，新增站点公告配图支持',
+    ],
+  },
+  {
+    version: 'v3.7.73',
+    date: '2026-12-19',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.73',
+    items: [
+      'Windows 桌面端歌词 1:1 复刻 TaskbarLyrics 纯净任务栏歌词，配套毛玻璃播放控制与独立扩展胶囊侧栏',
+    ],
+  },
+  {
+    version: 'v3.7.72',
+    date: '2026-12-19',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.72',
+    items: [
+      '修复私人漫游子模式曲池播尽后空列表循环告警，支持自动回退默认漫游与旧曲重播',
+    ],
+  },
+  {
     version: 'v3.7.69',
     date: '2026-12-15',
     url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.69',

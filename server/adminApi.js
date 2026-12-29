@@ -1506,6 +1506,7 @@ export function mountAdminApi(app, {
         ...(release.builtAt ? { builtAt: release.builtAt } : {}),
         ...(release.lastmod ? { lastmod: release.lastmod } : {}),
         ...(Array.isArray(release.releaseNotes) ? { releaseNotes: release.releaseNotes } : {}),
+        ...(Array.isArray(release.changelogReleases) ? { changelogReleases: release.changelogReleases } : {}),
       });
     } catch (err) {
       console.warn('[seo] patch index.html after runtime-config failed:', err?.message || err);

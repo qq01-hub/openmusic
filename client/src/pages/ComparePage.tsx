@@ -14,9 +14,9 @@ export default function ComparePage() {
 
   usePageSeo({
     pageType: 'compare',
-    title: `一起听歌网站对比：OpenMusic 网页版 vs 音乐 App / Watch2Gether / Discord${nodeTag} - ${siteSeo.siteName}`,
-    description: `客观对比主流在线一起听歌方案：${siteSeo.siteName} 免安装网页点歌房、网易云/QQ音乐一起听、Watch2Gether 与 Discord 音乐机器人，从跨平台曲库、同步模式、歌词互动与隐私开源维度帮你快速选择。`,
-    keywords: `一起听歌网站推荐,一起听歌软件对比,在线同步听歌对比,Watch2Gether音乐替代,免费点歌房推荐,${siteSeo.keywords}`,
+    title: `一起听歌网站对比：OpenMusic 网页版 vs 音乐 App / Spotify Jam / Watch2Gether / Discord${nodeTag} - ${siteSeo.siteName}`,
+    description: `客观对比 6 大主流在线一起听歌方案：${siteSeo.siteName} 免安装网页点歌房、网易云/QQ音乐一起听、Spotify Jam、Watch2Gether、Discord 音乐机器人与 Syncplay，从跨平台曲库、同步模式、逐字歌词与开源自部署维度帮你快速选择。`,
+    keywords: `一起听歌网站推荐,一起听歌软件对比,在线同步听歌对比,Watch2Gether音乐替代,Spotify Jam替代,免费点歌房推荐,${siteSeo.keywords}`,
     path: '/compare',
     faqs: COMPARE_FAQS,
     breadcrumbs: [
@@ -62,7 +62,7 @@ export default function ComparePage() {
                 在线一起听歌网站与主流方案对比
               </h1>
               <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-                和异地情侣或朋友一起听歌，到底选网页版同步听歌房、音乐 App 自带“一起听”还是 Watch2Gether / Discord？下面从安装门槛、曲库、同步模式、歌词互动与隐私开源五个维度做客观对比。
+                和异地情侣或朋友一起听歌，到底选网页版同步听歌房、音乐 App 自带“一起听”、Spotify Jam 还是 Watch2Gether / Discord / Syncplay？下面从安装门槛、曲库、同步模式、歌词互动与隐私开源五个维度做客观对比。
               </p>
             </div>
             <Link

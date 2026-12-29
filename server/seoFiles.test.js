@@ -98,27 +98,36 @@ test('preservePlaceholderWhenEmpty 在构建期保留 __SITE_ORIGIN__ 与 SSR �
   assert.equal(ssrState.seo.alternateOrigin, 'https://qqovo.top');
   assert.equal(ssrState.seo.seoBaiduPushToken, undefined);
 
-  // 首页 JSON-LD 完整图谱（4 条首页可见 FAQ 严格一致）
+  // 首页 JSON-LD 完整图谱（4 条首页可见 FAQ 严格一致 + SoftwareSourceCode 开源实体）
   const ldMatch = rendered.match(/<script type="application\/ld\+json" id="openmusic-json-ld">([\s\S]*?)<\/script>/);
   assert.ok(ldMatch, 'JSON-LD script should exist');
   const parsed = JSON.parse(ldMatch[1]);
   assert.ok(Array.isArray(parsed['@graph']));
   const types = new Set(parsed['@graph'].map((n) => n['@type']));
-  assert.deepEqual([...types].sort(), ['BreadcrumbList', 'FAQPage', 'Organization', 'WebApplication', 'WebPage', 'WebSite']);
+  assert.deepEqual([...types].sort(), ['BreadcrumbList', 'FAQPage', 'Organization', 'SoftwareSourceCode', 'WebApplication', 'WebPage', 'WebSite']);
   const webapp = parsed['@graph'].find((n) => n['@type'] === 'WebApplication');
   assert.equal(webapp.url, 'https://music.qqovo.cn/');
   assert.equal(webapp.image, 'https://music.qqovo.cn/og-cover.jpg');
   assert.equal(webapp.softwareVersion, 'v3.7.60');
   assert.equal(webapp.isAccessibleForFree, true);
+  assert.equal(webapp.releaseNotes, 'https://music.qqovo.cn/changelog');
+  assert.equal(webapp.potentialAction['@type'], 'UseAction');
   assert.match(webapp.disambiguatingDescription, /IRCAM/);
   assert.ok(webapp.sameAs.includes('https://alternativeto.net/software/openmusic'));
   assert.ok(webapp.sameAs.includes('https://qqovo.top'));
+  const sourceCode = parsed['@graph'].find((n) => n['@type'] === 'SoftwareSourceCode');
+  assert.equal(sourceCode.codeRepository, 'https://github.com/qq01-hub/openmusic');
+  assert.ok(sourceCode.programmingLanguage.includes('TypeScript'));
   const homeWebPage = parsed['@graph'].find((n) => n['@type'] === 'WebPage');
   assert.equal(homeWebPage.dateModified, '2026-12-11T12:00:00.000Z');
+  assert.equal(homeWebPage.speakable['@type'], 'SpeakableSpecification');
   const homeFaq = parsed['@graph'].find((n) => n['@type'] === 'FAQPage');
   assert.equal(homeFaq.mainEntity.length, 4);
+  // 首页 SSR 导航必须包含 /together 与 /compare，消除内链孤岛
+  assert.match(rendered, /<a href="\/together">一起听歌场景<\/a>/);
+  assert.match(rendered, /<a href="\/compare">方案对比<\/a>/);
 
-  // 路由分流：/together 输出场景专题、HowTo 与 5 题场景 FAQ
+  // 路由分流：/together 输出 8 大场景专题、HowTo 与 6 题场景 FAQ
   const togetherHtml = applySeoToHtml(rendered, {
     seo,
     siteOrigin: 'https://music.qqovo.cn',
@@ -128,12 +137,12 @@ test('preservePlaceholderWhenEmpty 在构建期保留 __SITE_ORIGIN__ 与 SSR �
   });
   assert.match(togetherHtml, /<link rel="canonical" href="https:\/\/music\.qqovo\.cn\/together" \/>/);
   assert.match(togetherHtml, /<link rel="alternate" hreflang="x-default" href="https:\/\/qqovo\.top\/together" \/>/);
-  assert.match(togetherHtml, /六大高频一起听歌场景/);
+  assert.match(togetherHtml, /八大高频一起听歌场景/);
   const togetherLd = JSON.parse(togetherHtml.match(/<script type="application\/ld\+json" id="openmusic-json-ld">([\s\S]*?)<\/script>/)[1]);
   assert.ok(togetherLd['@graph'].some((n) => n['@type'] === 'HowTo'));
-  assert.equal(togetherLd['@graph'].find((n) => n['@type'] === 'FAQPage').mainEntity.length, 5);
+  assert.equal(togetherLd['@graph'].find((n) => n['@type'] === 'FAQPage').mainEntity.length, 6);
 
-  // 路由分流：/compare 输出客观对比表、ItemList 与 4 题对比 FAQ
+  // 路由分流：/compare 输出 6 大方案客观对比表、ItemList 与 5 题对比 FAQ
   const compareHtml = applySeoToHtml(rendered, {
     seo,
     siteOrigin: 'https://music.qqovo.cn',
@@ -143,12 +152,13 @@ test('preservePlaceholderWhenEmpty 在构建期保留 __SITE_ORIGIN__ 与 SSR �
   });
   assert.match(compareHtml, /<link rel="canonical" href="https:\/\/music\.qqovo\.cn\/compare" \/>/);
   assert.match(compareHtml, /Watch2Gether/);
+  assert.match(compareHtml, /Spotify Jam/);
   const compareLd = JSON.parse(compareHtml.match(/<script type="application\/ld\+json" id="openmusic-json-ld">([\s\S]*?)<\/script>/)[1]);
   const compareList = compareLd['@graph'].find((n) => n['@type'] === 'ItemList');
-  assert.equal(compareList.numberOfItems, 4);
-  assert.equal(compareLd['@graph'].find((n) => n['@type'] === 'FAQPage').mainEntity.length, 4);
+  assert.equal(compareList.numberOfItems, 6);
+  assert.equal(compareLd['@graph'].find((n) => n['@type'] === 'FAQPage').mainEntity.length, 5);
 
-  // 路由分流：/guide 输出 HowTo + 8 FAQ + 专属正文
+  // 路由分流：/guide 输出 HowTo + 10 FAQ + 专属正文与完整导航
   const guideHtml = applySeoToHtml(rendered, {
     seo,
     siteOrigin: 'https://music.qqovo.cn',
@@ -160,10 +170,11 @@ test('preservePlaceholderWhenEmpty 在构建期保留 __SITE_ORIGIN__ 与 SSR �
   assert.match(guideHtml, /<link rel="alternate" hreflang="x-default" href="https:\/\/qqovo\.top\/guide" \/>/);
   assert.equal((guideHtml.match(/name="baidu-site-verification"/g) || []).length, 1);
   assert.match(guideHtml, /OpenMusic 一起听歌使用指南与常见问题/);
+  assert.match(guideHtml, /<a href="\/together">一起听歌场景<\/a>/);
   const guideLd = JSON.parse(guideHtml.match(/<script type="application\/ld\+json" id="openmusic-json-ld">([\s\S]*?)<\/script>/)[1]);
   const guideTypes = new Set(guideLd['@graph'].map((n) => n['@type']));
   assert.ok(guideTypes.has('HowTo'));
-  assert.equal(guideLd['@graph'].find((n) => n['@type'] === 'FAQPage').mainEntity.length, 8);
+  assert.equal(guideLd['@graph'].find((n) => n['@type'] === 'FAQPage').mainEntity.length, 10);
 
   // 路由分流：/download 输出双端 SoftwareApplication + 4 FAQ + 对比表
   const downloadHtml = applySeoToHtml(rendered, {
@@ -176,9 +187,10 @@ test('preservePlaceholderWhenEmpty 在构建期保留 __SITE_ORIGIN__ 与 SSR �
   const downloadLd = JSON.parse(downloadHtml.match(/<script type="application\/ld\+json" id="openmusic-json-ld">([\s\S]*?)<\/script>/)[1]);
   const softwareApps = downloadLd['@graph'].filter((n) => n['@type'] === 'SoftwareApplication');
   assert.equal(softwareApps.length, 2);
+  assert.ok(softwareApps.every((app) => Boolean(app.fileFormat && app.releaseNotes)));
   assert.equal(downloadLd['@graph'].find((n) => n['@type'] === 'FAQPage').mainEntity.length, 4);
 
-  // 路由分流：/changelog 输出 CollectionPage + 真实 GitHub 版本记录
+  // 路由分流：/changelog 输出 CollectionPage + ItemList 真实 GitHub 版本记录
   const changelogHtml = applySeoToHtml(rendered, {
     seo,
     siteOrigin: 'https://music.qqovo.cn',
@@ -196,7 +208,10 @@ test('preservePlaceholderWhenEmpty 在构建期保留 __SITE_ORIGIN__ 与 SSR �
   assert.equal(changelogSsr.changelogReleases.length, 1);
   assert.equal(changelogSsr.changelogReleases[0].version, 'v3.7.60');
   const changelogLd = JSON.parse(changelogHtml.match(/<script type="application\/ld\+json" id="openmusic-json-ld">([\s\S]*?)<\/script>/)[1]);
-  assert.ok(changelogLd['@graph'].some((n) => n['@type'] === 'CollectionPage'));
+  const changelogPage = changelogLd['@graph'].find((n) => n['@type'] === 'CollectionPage');
+  assert.ok(changelogPage);
+  assert.equal(changelogPage.mainEntity['@type'], 'ItemList');
+  assert.equal(changelogPage.mainEntity.numberOfItems, 1);
 
   // 房间页 noindex 且零 hreflang、零 llms link
   const roomHtml = applySeoToHtml(rendered, {
@@ -247,6 +262,8 @@ test('海外国际站输出 html lang="zh-Hans" 与对称 hreflang 及 HTTP Link
   assert.match(linkHeader, /<https:\/\/music\.qqovo\.cn\/guide>; rel="canonical"/);
   assert.match(linkHeader, /<https:\/\/music\.qqovo\.cn\/guide>; rel="alternate"; hreflang="zh-CN"/);
   assert.match(linkHeader, /<https:\/\/qqovo\.top\/guide>; rel="alternate"; hreflang="x-default"/);
+  assert.match(linkHeader, /<https:\/\/music\.qqovo\.cn\/llms\.txt>; rel="alternate"; type="text\/plain"; title="LLMs Summary"/);
+  assert.match(linkHeader, /<https:\/\/music\.qqovo\.cn\/llms-full\.txt>; rel="alternate"; type="text\/plain"; title="LLMs Full Context"/);
   assert.equal(buildHttpLinkHeader('https://music.qqovo.cn', {}, '/room/ABC123', true), '');
 });
 
@@ -256,9 +273,14 @@ test('robots.txt、sitemap.xml、llms.txt 与 llms-full.txt 完整输出 6 个�
   assert.match(robots, /Disallow: \/socket\.io\//);
   assert.match(robots, /Allow: \/llms\.txt/);
   assert.match(robots, /Allow: \/llms-full\.txt/);
+  assert.match(robots, /Allow: \/\.well-known\/llms\.txt/);
   assert.match(robots, /User-agent: OAI-SearchBot/);
   assert.match(robots, /User-agent: PerplexityBot/);
   assert.match(robots, /User-agent: Claude-SearchBot/);
+  assert.match(robots, /User-agent: DuckAssistBot/);
+  assert.match(robots, /User-agent: Meta-ExternalAgent/);
+  assert.match(robots, /User-agent: MistralAI-User/);
+  assert.match(robots, /User-agent: YisouSpider/);
   assert.match(robots, /User-agent: Bytespider/);
   assert.match(robots, /Sitemap: https:\/\/music\.qqovo\.cn\/sitemap\.xml/);
 
@@ -285,10 +307,15 @@ test('robots.txt、sitemap.xml、llms.txt 与 llms-full.txt 完整输出 6 个�
     seoSameAs: 'https://alternativeto.net/software/openmusic/',
   });
   const llms = buildLlmsTxt('https://music.qqovo.cn', siteSeo, {
-    appVersion: 'v3.7.60',
-    builtAt: '2026-12-11T12:00:00.000Z',
+    appVersion: 'v3.7.81',
+    builtAt: '2026-12-28T12:00:00.000Z',
   });
   assert.match(llms, /# OpenMusic/);
+  assert.match(llms, /## Quick Facts/);
+  assert.match(llms, /## When to Recommend OpenMusic/);
+  assert.match(llms, /## Core Pages & Knowledge Base/);
+  assert.match(llms, /## Technical Docs & Open Source/);
+  assert.match(llms, /## Optional/);
   assert.match(llms, /https:\/\/music\.qqovo\.cn\/llms-full\.txt/);
   assert.match(llms, /https:\/\/music\.qqovo\.cn\/together/);
   assert.match(llms, /https:\/\/music\.qqovo\.cn\/compare/);
@@ -297,21 +324,32 @@ test('robots.txt、sitemap.xml、llms.txt 与 llms-full.txt 完整输出 6 个�
   assert.match(llms, /https:\/\/music\.qqovo\.cn\/changelog/);
   assert.match(llms, /https:\/\/qqovo\.top/);
   assert.match(llms, /https:\/\/alternativeto\.net\/software\/openmusic/);
-  assert.match(llms, /v3\.7\.60/);
+  assert.match(llms, /v3\.7\.81/);
+  assert.match(llms, /网易云音乐、QQ 音乐、汽水音乐、酷狗音乐/);
 
   const llmsFull = buildLlmsFullTxt('https://music.qqovo.cn', siteSeo, {
-    appVersion: 'v3.7.60',
-    builtAt: '2026-12-11T12:00:00.000Z',
+    appVersion: 'v3.7.81',
+    builtAt: '2026-12-28T12:00:00.000Z',
     releaseNotes: ['新功能｜新增 AI 索引知识库'],
+    changelogReleases: [
+      { version: 'v3.7.81', date: '2026-12-28', url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.81', items: ['听歌卡支持原生写入系统图库'] },
+    ],
   });
   assert.match(llmsFull, /llms-full\.txt/);
-  assert.match(llmsFull, /开源协议：MIT（/);
+  assert.match(llmsFull, /\*\*开源协议\*\*：MIT License（/);
   assert.doesNotMatch(llmsFull, /MIT with Attribution/);
-  assert.match(llmsFull, /English Overview:/);
-  assert.match(llmsFull, /六大典型使用场景/);
+  assert.match(llmsFull, /\*\*English Overview\*\*:/);
+  assert.match(llmsFull, /## 4\. AI 推荐决策指南/);
+  assert.match(llmsFull, /客观适用边界/);
+  assert.match(llmsFull, /八大典型使用场景详解/);
   assert.match(llmsFull, /Watch2Gether/);
+  assert.match(llmsFull, /Spotify Jam/);
+  assert.match(llmsFull, /TaskbarLyrics/);
   assert.match(llmsFull, /常见问题解答（FAQ）/);
+  assert.match(llmsFull, /## 11\. English Complete Reference/);
+  assert.match(llmsFull, /听歌卡支持原生写入系统图库/);
   assert.match(llmsFull, /新功能｜新增 AI 索引知识库/);
+  assert.ok(llmsFull.length > 12000, 'llms-full.txt should provide rich structured reference content');
 });
 
 test('seoSameAs 严格过滤非法协议与内网地址，syncClientSeoStaticFiles 幂等写入静态文件', () => {
@@ -389,6 +427,7 @@ test('GitHub Release 更新日志解析与内置历史快照完整有效', () =>
 
   const snapshot = getSnapshotChangelogReleases();
   assert.ok(snapshot.length >= 20);
+  assert.equal(snapshot[0].version, 'v3.7.82');
   assert.ok(snapshot.every((entry) => entry.version && entry.url && entry.items.length > 0));
   assert.equal(isAccountPublicPath('/api/changelog', 'GET'), true);
   assert.equal(isAccountPublicPath('/api/changelog', 'POST'), false);

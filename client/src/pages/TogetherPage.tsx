@@ -15,8 +15,8 @@ export default function TogetherPage() {
   usePageSeo({
     pageType: 'together',
     title: `免费在线一起听歌网站：异地情侣、好友点歌与云自习场景${nodeTag} - ${siteSeo.siteName}`,
-    description: `寻找免费的在线一起听歌网站？${siteSeo.siteName} 免下载打开浏览器即可建房，满足异地情侣同步听歌、宿舍多人轮播点歌、云自习低打扰陪伴、办公纯净听歌与跨设备实时同频。`,
-    keywords: `一起听歌网站,异地恋一起听歌网站,在线同步听歌网页版,和朋友一起听歌,云自习听歌房,免费多人点歌房,${siteSeo.keywords}`,
+    description: `寻找免费的在线一起听歌网站？${siteSeo.siteName} 免下载打开浏览器即可建房，聚合网易云/QQ/汽水/酷狗四源曲库，满足异地情侣同步听歌、宿舍多人轮播点歌、云自习陪伴、办公纯净听歌、AI 识图点歌与客厅大屏聚会等 8 大场景。`,
+    keywords: `一起听歌网站,异地恋一起听歌网站,在线同步听歌网页版,和朋友一起听歌,云自习听歌房,免费多人点歌房,AI点歌,${siteSeo.keywords}`,
     path: '/together',
     faqs: TOGETHER_FAQS,
     breadcrumbs: [
@@ -62,7 +62,7 @@ export default function TogetherPage() {
                 {siteSeo.siteName} 免费在线一起听歌场景指南
               </h1>
               <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-                不用下载同一款音乐 App，打开浏览器建房或输入 6 位房间号，就能和异地情侣、远方好友或自习同伴毫秒级同步听同一首歌。下面按常见使用场景整理了对应玩法与推荐播放模式。
+                不用下载同一款音乐 App，打开浏览器建房或输入 6 位房间号，就能和异地情侣、远方好友或自习同伴毫秒级同步听同一首歌。下面按 8 大高频使用场景整理了对应玩法与推荐播放模式。
               </p>
             </div>
             <Link
@@ -76,7 +76,7 @@ export default function TogetherPage() {
 
           <section aria-labelledby="together-scenarios-heading" className="space-y-4">
             <h2 id="together-scenarios-heading" className="text-base font-semibold text-white">
-              六大高频一起听歌场景
+              八大高频一起听歌场景
             </h2>
             <div className="grid gap-4 sm:grid-cols-2">
               {TOGETHER_SCENARIOS.map((item) => (

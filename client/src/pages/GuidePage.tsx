@@ -21,7 +21,7 @@ export default function GuidePage() {
   usePageSeo({
     pageType: 'guide',
     title: `一起听歌使用指南与常见问题${nodeTag} - ${siteSeo.siteName}`,
-    description: `三步学会用 ${siteSeo.siteName} 和异地情侣、宿舍好友在线一起听歌：建房分享、多平台搜索点歌、5 种播放模式对比（用户轮播/全房合拍/歌手随机）、双语歌词同步与 8 大常见问题解答。`,
+    description: `三步学会用 ${siteSeo.siteName} 和异地情侣、宿舍好友在线一起听歌：建房分享、网易云/QQ/汽水/酷狗四源搜索点歌、5 种播放模式对比（用户轮播/全房合拍/歌手随机）、逐字双语歌词与 10 大常见问题解答。`,
     keywords: `一起听歌教程,异地恋一起听歌怎么用,在线同步听歌指南,全房合拍,用户轮播,多人点歌房,${siteSeo.keywords}`,
     path: '/guide',
     faqs: siteSeo.faqs,
@@ -49,6 +49,8 @@ export default function GuidePage() {
             返回大厅
           </Link>
           <nav aria-label="页面导航" className="flex flex-wrap items-center gap-5 text-xs text-zinc-400">
+            <Link to="/together" className="transition-colors hover:text-white">一起听场景</Link>
+            <Link to="/compare" className="transition-colors hover:text-white">方案对比</Link>
             <Link to="/download" className="transition-colors hover:text-white">客户端下载</Link>
             <Link to="/changelog" className="transition-colors hover:text-white">更新日志</Link>
             {siteSeo.alternateOrigin && (
@@ -135,6 +137,8 @@ export default function GuidePage() {
           <span>{siteSeo.siteName}</span>
           <nav aria-label="页脚链接" className="flex flex-wrap items-center gap-4">
             <Link to="/" className="transition-colors hover:text-white">首页</Link>
+            <Link to="/together" className="transition-colors hover:text-white">一起听场景</Link>
+            <Link to="/compare" className="transition-colors hover:text-white">方案对比</Link>
             <Link to="/download" className="transition-colors hover:text-white">客户端下载</Link>
             <Link to="/changelog" className="transition-colors hover:text-white">更新日志</Link>
             <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer" className="transition-colors hover:text-white">

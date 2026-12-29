@@ -6488,35 +6488,57 @@ mountWechatFileHelperProxy(app, fetchWithTimeout, {
 });
 
 const SEO_RELEASE_STAT_TTL_MS = 5_000;
-let seoReleaseCache = { checkedAt: 0, mtimeMs: -1, value: { appVersion: '', builtAt: '', lastmod: '', releaseNotes: [] } };
+let seoReleaseCache = {
+  checkedAt: 0,
+  mtimeMs: -1,
+  latestTag: '',
+  value: { appVersion: '', builtAt: '', lastmod: '', releaseNotes: [], changelogReleases: [] },
+};
+
+function isSemanticReleaseTag(value) {
+  return /^v?\d+\.\d+\.\d+/i.test(String(value || '').trim());
+}
 
 function readSeoReleaseContext() {
   const now = Date.now();
-  if (now - seoReleaseCache.checkedAt < SEO_RELEASE_STAT_TTL_MS) {
+  const changelogReleases = getChangelogReleases().slice(0, 8);
+  const latestTag = String(changelogReleases[0]?.version || '').trim();
+  const latestReleaseDate = String(changelogReleases[0]?.date || '').trim();
+  if (now - seoReleaseCache.checkedAt < SEO_RELEASE_STAT_TTL_MS && seoReleaseCache.latestTag === latestTag) {
     return seoReleaseCache.value;
   }
   const versionPath = path.join(clientDist, 'version.json');
   try {
     const stat = fs.statSync(versionPath);
-    if (seoReleaseCache.mtimeMs === stat.mtimeMs) {
+    if (seoReleaseCache.mtimeMs === stat.mtimeMs && seoReleaseCache.latestTag === latestTag) {
       seoReleaseCache.checkedAt = now;
       return seoReleaseCache.value;
     }
     const raw = JSON.parse(fs.readFileSync(versionPath, 'utf8'));
-    const builtAt = String(raw?.builtAt || '').trim();
+    const builtAt = String(raw?.builtAt || latestReleaseDate || '').trim();
     const lastmodMatch = builtAt.match(/^(\d{4}-\d{2}-\d{2})/);
-    const lastmod = lastmodMatch ? lastmodMatch[1] : new Date(stat.mtimeMs).toISOString().slice(0, 10);
+    const lastmod = lastmodMatch ? lastmodMatch[1] : (latestReleaseDate || new Date(stat.mtimeMs).toISOString().slice(0, 10));
+    const rawVersion = String(raw?.version || raw?.buildId || '').trim();
+    const preferredVersion = (isSemanticReleaseTag(rawVersion) ? rawVersion : (latestTag || rawVersion)).slice(0, 48);
     const value = {
-      appVersion: String(raw?.version || raw?.buildId || '').trim().slice(0, 48),
+      appVersion: preferredVersion,
       builtAt,
       lastmod,
       releaseNotes: Array.isArray(raw?.notes) ? raw.notes.map((n) => String(n || '').trim()).filter(Boolean).slice(0, 12) : [],
+      changelogReleases,
     };
-    seoReleaseCache = { checkedAt: now, mtimeMs: stat.mtimeMs, value };
+    seoReleaseCache = { checkedAt: now, mtimeMs: stat.mtimeMs, latestTag, value };
     return value;
   } catch {
-    seoReleaseCache.checkedAt = now;
-    return seoReleaseCache.value;
+    const value = {
+      ...seoReleaseCache.value,
+      appVersion: seoReleaseCache.value.appVersion || latestTag.slice(0, 48),
+      builtAt: seoReleaseCache.value.builtAt || latestReleaseDate,
+      lastmod: seoReleaseCache.value.lastmod || latestReleaseDate,
+      changelogReleases,
+    };
+    seoReleaseCache = { checkedAt: now, mtimeMs: seoReleaseCache.mtimeMs, latestTag, value };
+    return value;
   }
 }
 
@@ -6543,7 +6565,7 @@ app.get('/sitemap.xml', (req, res) => {
   }));
 });
 
-app.get('/llms.txt', (req, res) => {
+app.get(['/llms.txt', '/.well-known/llms.txt'], (req, res) => {
   const runtime = getRuntimeConfig();
   const origin = resolveSiteOrigin(req, ALLOWED_ORIGINS, {
     canonicalEnv: runtime.seoCanonicalUrl || SITE_CANONICAL_URL,
@@ -6567,6 +6589,7 @@ app.get('/llms-full.txt', (req, res) => {
     appVersion: release.appVersion,
     builtAt: release.builtAt,
     releaseNotes: release.releaseNotes,
+    changelogReleases: release.changelogReleases,
   }));
 });
 
@@ -6644,6 +6667,7 @@ try {
     builtAt: bootRelease.builtAt,
     lastmod: bootRelease.lastmod,
     releaseNotes: bootRelease.releaseNotes,
+    changelogReleases: bootRelease.changelogReleases,
   });
   if (patched.ok && !patched.unchanged && bootRuntime.seoBaiduVerification) {
     console.log('[seo] baidu-site-verification written into client/dist/index.html');
