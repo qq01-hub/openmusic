@@ -205,6 +205,7 @@ export function syncClientSeoStaticFiles(clientDist, opts = {}) {
       appVersion: opts.appVersion,
       builtAt: opts.builtAt,
       releaseNotes: opts.releaseNotes,
+      changelogReleases: opts.changelogReleases,
     }),
   };
   let changed = 0;

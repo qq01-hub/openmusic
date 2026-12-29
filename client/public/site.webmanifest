@@ -1,12 +1,35 @@
 {
-  "name": "OpenMusic",
+  "name": "OpenMusic - 免费开源在线一起听歌平台",
   "short_name": "OpenMusic",
-  "description": "一起听歌 - 和喜欢的人 听同一首歌",
+  "description": "免费开源的多人实时同步听歌房，聚合网易云/QQ/汽水/酷狗曲库，支持逐字双语歌词、房间聊天、AI 点歌与多端互通",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#101012",
   "theme_color": "#ec4141",
   "lang": "zh-CN",
+  "categories": ["music", "entertainment", "social"],
+  "shortcuts": [
+    {
+      "name": "进入听歌大厅",
+      "short_name": "大厅",
+      "url": "/"
+    },
+    {
+      "name": "一起听歌场景指南",
+      "short_name": "场景",
+      "url": "/together"
+    },
+    {
+      "name": "使用指南与常见问题",
+      "short_name": "指南",
+      "url": "/guide"
+    },
+    {
+      "name": "多端客户端下载",
+      "short_name": "下载",
+      "url": "/download"
+    }
+  ],
   "icons": [
     {
       "src": "/favicon-192.png",

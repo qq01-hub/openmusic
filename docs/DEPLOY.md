@@ -412,13 +412,14 @@ curl -fsS https://music.example.com/api/health
 
 为确保 ChatGPT Search、Perplexity、Claude、Google AI Overviews、豆包、Kimi、DeepSeek、元宝等 AI 检索器能够稳定读取公开页面与 `/llms.txt`、`/llms-full.txt`，接入 EdgeOne / Cloudflare / 宝塔 WAF 时建议检查：
 
-1. **放行主流搜索引擎与 AI 检索爬虫**：对 `OAI-SearchBot`、`ChatGPT-User`、`PerplexityBot`、`Perplexity-User`、`Claude-SearchBot`、`Claude-User`、`Googlebot`、`Google-Extended`、`bingbot`、`Baiduspider`、`Bytespider` 访问公开页面（`/`、`/together`、`/compare`、`/guide`、`/download`、`/changelog`、`/robots.txt`、`/sitemap.xml`、`/llms.txt`、`/llms-full.txt`）关闭 JS 质询、人机验证码拦截与 AI 爬虫屏蔽规则。
+1. **放行主流搜索引擎与 AI 检索爬虫**：对 `OAI-SearchBot`、`ChatGPT-User`、`GPTBot`、`PerplexityBot`、`Perplexity-User`、`Claude-SearchBot`、`Claude-User`、`ClaudeBot`、`Googlebot`、`Google-Extended`、`Applebot-Extended`、`bingbot`、`DuckAssistBot`、`Meta-ExternalAgent`、`MistralAI-User`、`Baiduspider`、`Bytespider`、`Sogou web spider`、`360Spider`、`YisouSpider`、`PetalBot` 访问公开页面（`/`、`/together`、`/compare`、`/guide`、`/download`、`/changelog`、`/robots.txt`、`/sitemap.xml`、`/llms.txt`、`/llms-full.txt`、`/.well-known/llms.txt`）关闭 JS 质询、人机验证码拦截与 AI 爬虫屏蔽规则。
 2. **后台配置补齐与主动推送**：在 **管理后台 → 运行时配置 → 站点展示** 保存规范主域、各搜索引擎验证码、外部权威主页（`sameAs`）以及 **IndexNow Key**（推送 Bing / ChatGPT Search 索引）与 **百度普通收录 Token**。
-3. **上线验收命令**（确认返回 `HTTP 200` 且非 WAF 拦截页）：
+3. **上线验收命令**（确认返回 `HTTP 200`、携带 `Link` 发现头且非 WAF 拦截页）：
 
 ```bash
 curl -sI -A "OAI-SearchBot/1.0" https://你的域名/llms-full.txt
 curl -sI -A "PerplexityBot/1.0" https://你的域名/compare
+curl -sI -A "Claude-SearchBot/1.0" https://你的域名/llms.txt
 curl -sI -A "Baiduspider/2.0" https://你的域名/together
 ```
 

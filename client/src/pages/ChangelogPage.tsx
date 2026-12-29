@@ -76,6 +76,8 @@ export default function ChangelogPage() {
             返回大厅
           </Link>
           <nav aria-label="页面导航" className="flex flex-wrap items-center gap-5 text-xs text-zinc-400">
+            <Link to="/together" className="transition-colors hover:text-white">一起听场景</Link>
+            <Link to="/compare" className="transition-colors hover:text-white">方案对比</Link>
             <Link to="/guide" className="transition-colors hover:text-white">使用指南</Link>
             <Link to="/download" className="transition-colors hover:text-white">客户端下载</Link>
             {siteSeo.alternateOrigin && (
@@ -188,6 +190,8 @@ export default function ChangelogPage() {
           <span>{siteSeo.siteName}</span>
           <nav aria-label="页脚链接" className="flex flex-wrap items-center gap-4">
             <Link to="/" className="transition-colors hover:text-white">首页</Link>
+            <Link to="/together" className="transition-colors hover:text-white">一起听场景</Link>
+            <Link to="/compare" className="transition-colors hover:text-white">方案对比</Link>
             <Link to="/guide" className="transition-colors hover:text-white">使用指南</Link>
             <Link to="/download" className="transition-colors hover:text-white">客户端下载</Link>
             <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer" className="transition-colors hover:text-white">
