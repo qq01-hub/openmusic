@@ -12,7 +12,13 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { ImagePlus, Loader2, Search, Send, Smile, X } from 'lucide-react';
-import type { ChatMention, ChatReplyRef, RoomAiConfig, RoomUser } from '../types';
+import type { ChatMention, ChatMessage, ChatReplyRef, RoomAiConfig, RoomUser } from '../types';
+import {
+  isPerfLiteMode,
+  isReducedMotionPreferred,
+  type ChatSendLaunchOrigin,
+} from '../lib/appleChatMotion';
+import { createOptimisticChatId, useChatStore } from '../stores/chatStore';
 import Tooltip from './Tooltip';
 import UserRoleMarks from './UserRoleMarks';
 import QFaceImage from './QFaceImage';
@@ -67,6 +73,9 @@ type MentionOption =
 
 type SendProgress = 'idle' | 'uploading' | 'sending';
 
+/** 弱网兜底阈值：普通消息数十毫秒即可 ACK，避免瞬时插入“发送中…”撑高底栏导致列表跳动 */
+const SEND_PROGRESS_DELAY_MS = 350;
+
 function sendProgressLabel(progress: SendProgress): string {
   switch (progress) {
     case 'uploading':
@@ -108,8 +117,9 @@ interface Props {
       imageKey?: string;
       asSticker?: boolean;
     },
-  ) => Promise<{ success: boolean; error?: string }>;
+  ) => Promise<{ success: boolean; error?: string; message?: ChatMessage }>;
   onStickToBottom: () => void;
+  onSendLaunch?: (origin: ChatSendLaunchOrigin) => void;
   onPreviewImage: (url: string) => void;
 }
 
@@ -136,6 +146,7 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
   chatScrollRoot,
   sendChat,
   onStickToBottom,
+  onSendLaunch,
   onPreviewImage,
 }, ref) {
   const [sending, setSending] = useState(false);
@@ -224,7 +235,12 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
       setSendProgress('uploading');
       return;
     }
-    setSendProgress('sending');
+    setSendProgress('idle');
+    sendProgressTimerRef.current = window.setTimeout(() => {
+      sendProgressTimerRef.current = null;
+      setSendSwooshSeq(0);
+      setSendProgress('sending');
+    }, SEND_PROGRESS_DELAY_MS);
   }, [clearSendProgressTimer]);
 
   const endSendProgress = useCallback(() => {
@@ -431,6 +447,30 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
     await submitChatImage(file);
   };
 
+  const triggerComposerLaunchFeedback = useCallback(() => {
+    const bar = emojiPanelRef.current;
+    if (!bar) return;
+    const rect = bar.getBoundingClientRect();
+    onSendLaunch?.({
+      top: rect.top,
+      left: rect.left,
+      right: rect.right,
+      width: rect.width,
+      height: rect.height,
+      capturedAt: Date.now(),
+    });
+    if (typeof bar.animate === 'function' && !isReducedMotionPreferred() && !isPerfLiteMode()) {
+      bar.animate(
+        [
+          { transform: 'translate3d(0, 0, 0)' },
+          { transform: 'translate3d(0, 1.5px, 0)', offset: 0.28 },
+          { transform: 'translate3d(0, 0, 0)' },
+        ],
+        { duration: 260, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+      );
+    }
+  }, [onSendLaunch]);
+
   const handleSend = async () => {
     const messageText = serializeEditorElement(inputRef.current).trim();
     const currentImage = pendingImage;
@@ -438,7 +478,11 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
 
     const mentions = buildMentions(messageText);
     const currentReplyTo = replyTo;
+    const sendRoomId = roomMeta.id;
+    const senderId = mySocketId || getClientId();
+    const tempId = createOptimisticChatId();
 
+    triggerComposerLaunchFeedback();
     onStickToBottom();
     clearEditor();
     onReplyChange(null);
@@ -449,6 +493,20 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
     setError('');
     beginSendProgress();
 
+    // Apple 零延迟响应：按下发送瞬间乐观上屏并从输入栏锚定起飞，待服务端确认后按同渲染键无缝衔接
+    useChatStore.getState().appendOptimistic(sendRoomId, {
+      id: tempId,
+      clientTempId: tempId,
+      userId: senderId,
+      nickname: nickname || '我',
+      text: messageText,
+      mentions,
+      replyTo: currentReplyTo,
+      imageUrl: currentImage?.url || null,
+      imageKey: currentImage?.key || null,
+      timestamp: Date.now(),
+    });
+
     const res = await sendChat(messageText, {
       mentions,
       replyTo: currentReplyTo,
@@ -456,12 +514,19 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
       imageKey: currentImage?.key,
     });
     if (!res.success) {
+      useChatStore.getState().removeOptimistic(sendRoomId, tempId);
+      setSendSwooshSeq(0);
       insertPlainText(messageText);
       onReplyChange(currentReplyTo);
       if (currentImage) onPendingImageChange(currentImage);
       setError(res.error || '发送失败');
-    } else if (currentImage?.previewUrl?.startsWith('blob:')) {
-      URL.revokeObjectURL(currentImage.previewUrl);
+    } else {
+      if (res.message) {
+        useChatStore.getState().reconcileOptimistic(sendRoomId, tempId, res.message);
+      }
+      if (currentImage?.previewUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(currentImage.previewUrl);
+      }
     }
     endSendProgress();
   };
@@ -482,13 +547,35 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
     if (chatMuted || sending) throw new Error(chatMuted ? '当前无法发送' : '正在发送');
 
     const currentReplyTo = replyTo;
+    const sendRoomId = roomMeta.id;
+    const senderId = mySocketId || getClientId();
+    const tempId = createOptimisticChatId();
+
+    triggerComposerLaunchFeedback();
     onStickToBottom();
     onReplyChange(null);
     setSending(true);
     setError('');
     beginSendProgress({});
 
+    useChatStore.getState().appendOptimistic(sendRoomId, {
+      id: tempId,
+      clientTempId: tempId,
+      userId: senderId,
+      nickname: nickname || '我',
+      text: '',
+      imageUrl,
+      asSticker: true,
+      replyTo: currentReplyTo,
+      timestamp: Date.now(),
+    });
+
     const res = await sendChat('', { imageUrl, asSticker: true, replyTo: currentReplyTo });
+    if (!res.success) {
+      useChatStore.getState().removeOptimistic(sendRoomId, tempId);
+    } else if (res.message) {
+      useChatStore.getState().reconcileOptimistic(sendRoomId, tempId, res.message);
+    }
     finishStickerSend(currentReplyTo, res.success, res.error);
   };
 
@@ -496,13 +583,18 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
     if (chatMuted || sending) throw new Error(chatMuted ? '当前无法发送' : '正在发送');
 
     const currentReplyTo = replyTo;
+    const sendRoomId = roomMeta.id;
+    const senderId = mySocketId || getClientId();
+    let tempId: string | null = null;
+
     onStickToBottom();
     onReplyChange(null);
     setSending(true);
     setError('');
 
     try {
-      let res: { success: boolean; error?: string };
+      let finalUrl = imageUrl;
+      let finalKey = imageKey;
       // 已配置图床时先上传，避免数 MB 的 data URL 经 WebSocket 广播导致超时
       if (chatUploadEnabled && (imageUrl.startsWith('data:') || imageUrl.startsWith('blob:'))) {
         beginSendProgress({ uploading: true });
@@ -510,24 +602,40 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
         const file = await ensureImageFile(blob, 'sticker');
         if (!file) throw new Error('仅支持 JPG、PNG、GIF、WebP 图片');
         const uploaded = await uploadChatImage(roomMeta.id, file);
-        beginSendProgress({});
-        res = await sendChat('', {
-          imageUrl: uploaded.url,
-          imageKey: uploaded.key,
-          asSticker: true,
-          replyTo: currentReplyTo,
-        });
-      } else {
-        beginSendProgress({});
-        res = await sendChat('', {
-          imageUrl,
-          imageKey,
-          asSticker: true,
-          replyTo: currentReplyTo,
-        });
+        finalUrl = uploaded.url;
+        finalKey = uploaded.key;
+      }
+
+      triggerComposerLaunchFeedback();
+      beginSendProgress({});
+      tempId = createOptimisticChatId();
+      useChatStore.getState().appendOptimistic(sendRoomId, {
+        id: tempId,
+        clientTempId: tempId,
+        userId: senderId,
+        nickname: nickname || '我',
+        text: '',
+        imageUrl: finalUrl,
+        imageKey: finalKey,
+        asSticker: true,
+        replyTo: currentReplyTo,
+        timestamp: Date.now(),
+      });
+
+      const res = await sendChat('', {
+        imageUrl: finalUrl,
+        imageKey: finalKey,
+        asSticker: true,
+        replyTo: currentReplyTo,
+      });
+      if (!res.success) {
+        useChatStore.getState().removeOptimistic(sendRoomId, tempId);
+      } else if (res.message) {
+        useChatStore.getState().reconcileOptimistic(sendRoomId, tempId, res.message);
       }
       finishStickerSend(currentReplyTo, res.success, res.error);
     } catch (err) {
+      if (tempId) useChatStore.getState().removeOptimistic(sendRoomId, tempId);
       onReplyChange(currentReplyTo);
       const message = err instanceof Error ? err.message : '发送失败';
       setError(message);
@@ -1037,24 +1145,29 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
               className={`scrollbar-hide h-8 overflow-x-auto overflow-y-hidden whitespace-nowrap bg-transparent px-1.5 py-1 text-sm leading-6 text-white focus:outline-none ${chatMuted ? 'opacity-50 pointer-events-none' : ''}`}
             />
           </div>
-          <button
-            onClick={() => { void handleSend(); }}
-            disabled={sending || uploadingImage || (!hasDraft && !pendingImage) || chatMuted}
-            className={`om-press om-ico-btn flex h-8 w-9 flex-shrink-0 items-center justify-center rounded-xl disabled:cursor-not-allowed ${
-              (hasDraft || pendingImage) && !chatMuted
-                ? 'bg-netease-red text-white shadow-[0_4px_14px_rgb(var(--om-accent-rgb)/0.34)] hover:brightness-110 disabled:opacity-55'
-                : 'bg-white/[0.06] text-white/35'
-            }`}
-            aria-label={sending || uploadingImage ? sendProgressLabel(sendProgress) || '发送中' : '发送'}
-          >
-            {sending || uploadingImage ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <span key={sendSwooshSeq} className={sendSwooshSeq > 0 ? 'om-send-swoosh' : 'inline-flex items-center justify-center'}>
-                <Send className="om-ico om-ico--send h-4 w-4" />
-              </span>
-            )}
-          </button>
+          {(() => {
+            const showSendSpinner = uploadingImage || (sending && sendProgress !== 'idle');
+            return (
+              <button
+                onClick={() => { void handleSend(); }}
+                disabled={sending || uploadingImage || (!hasDraft && !pendingImage) || chatMuted}
+                className={`om-send-btn om-ico-btn flex h-8 w-9 flex-shrink-0 items-center justify-center rounded-xl disabled:cursor-not-allowed ${
+                  (hasDraft || pendingImage) && !chatMuted
+                    ? 'om-send-btn--ready bg-netease-red text-white shadow-[0_4px_14px_rgb(var(--om-accent-rgb)/0.34)] hover:brightness-110 disabled:opacity-55'
+                    : 'bg-white/[0.06] text-white/35'
+                }`}
+                aria-label={showSendSpinner ? sendProgressLabel(sendProgress) || '发送中' : '发送'}
+              >
+                {showSendSpinner ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <span key={sendSwooshSeq} className={sendSwooshSeq > 0 ? 'om-send-swoosh' : 'inline-flex items-center justify-center'}>
+                    <Send className="om-ico om-ico--send h-4 w-4" />
+                  </span>
+                )}
+              </button>
+            );
+          })()}
         </div>
       </div>
 

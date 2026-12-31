@@ -18,6 +18,7 @@ import ChatMutePicker from './ChatMutePicker';
 import ConfirmModal from './ConfirmModal';
 import { useChatStore } from '../stores/chatStore';
 import { compactReplyText, compactSongCardsText } from '../lib/chatPanelUtils';
+import type { ChatSendLaunchOrigin } from '../lib/appleChatMotion';
 
 const RoomAiDesktopPet = lazy(() => import('./RoomAiDesktopPet'));
 import { useChatRoomMeta, useChatRoomSlice } from '../lib/chatRoomSlice';
@@ -135,6 +136,10 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
 
   const handleStickToBottom = useCallback(() => {
     messageListRef.current?.stickToBottom();
+  }, []);
+
+  const handleSendLaunch = useCallback((origin: ChatSendLaunchOrigin) => {
+    messageListRef.current?.recordSendLaunchOrigin(origin);
   }, []);
 
   const ensureComposerAboveMiniPlayer = useCallback(() => {
@@ -498,6 +503,7 @@ export default memo(function ChatPanel({ className = '' }: { className?: string 
         chatScrollRoot={chatScrollRoot}
         sendChat={sendChat}
         onStickToBottom={handleStickToBottom}
+        onSendLaunch={handleSendLaunch}
         onPreviewImage={setPreviewImageUrl}
       />
 

@@ -427,7 +427,7 @@ test('GitHub Release 更新日志解析与内置历史快照完整有效', () =>
 
   const snapshot = getSnapshotChangelogReleases();
   assert.ok(snapshot.length >= 20);
-  assert.equal(snapshot[0].version, 'v3.7.83');
+  assert.equal(snapshot[0].version, 'v3.7.84');
   assert.ok(snapshot.every((entry) => entry.version && entry.url && entry.items.length > 0));
   assert.equal(isAccountPublicPath('/api/changelog', 'GET'), true);
   assert.equal(isAccountPublicPath('/api/changelog', 'POST'), false);

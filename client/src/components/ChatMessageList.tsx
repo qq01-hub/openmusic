@@ -10,8 +10,15 @@ import {
   useState,
 } from 'react';
 import { ChevronDown, MessageCircle } from 'lucide-react';
-import { useChatStore } from '../stores/chatStore';
+import { getChatMessageRenderKey, useChatStore } from '../stores/chatStore';
 import type { ChatMessage, RoomUser } from '../types';
+import {
+  createAppleStreamLiftController,
+  isPerfLiteMode,
+  isReducedMotionPreferred,
+  type AppleStreamLiftController,
+  type ChatSendLaunchOrigin,
+} from '../lib/appleChatMotion';
 import type { ChatCardActions } from './chatCardActions';
 import Tooltip from './Tooltip';
 import RollingNumber from './RollingNumber';
@@ -59,6 +66,7 @@ interface Props {
 
 export interface ChatMessageListHandle {
   stickToBottom: () => void;
+  recordSendLaunchOrigin: (origin: ChatSendLaunchOrigin) => void;
   getScrollRoot: () => HTMLDivElement | null;
 }
 
@@ -67,6 +75,7 @@ type VirtualRowData = {
   roomMeta: ChatRoomMeta;
   myUserId: string;
   pureMode: boolean;
+  reducedMotion: boolean;
   chatMuted: boolean;
   canModerate?: boolean;
   chatScrollRoot: HTMLDivElement | null;
@@ -82,10 +91,15 @@ type VirtualRowData = {
   onRevealPureImage: (messageId: string) => void;
   onPreviewImage: (url: string) => void;
   cardActions?: ChatCardActions;
-  freshMessageIds: Set<string>;
+  freshMessageKeys: Set<string>;
+  getSendOrigin: () => ChatSendLaunchOrigin | null;
+  getStreamShiftPx: () => number;
+  onEnterAnimationEnd: (renderKey: string) => void;
+  shouldSyncMeasureRow: (index: number, renderKey: string) => boolean;
+  recordFreshRowHeight: (renderKey: string, height: number) => void;
   listWidth: number;
-  setRowHeight: (index: number, messageId: string, height: number) => void;
-  observeRow: (el: HTMLElement, index: number, messageId: string, skipIfCached: boolean) => void;
+  setRowHeight: (index: number, renderKey: string, height: number) => void;
+  observeRow: (el: HTMLElement, index: number, renderKey: string, skipIfCached: boolean) => void;
   unobserveRow: (el: HTMLElement) => void;
 };
 
@@ -94,8 +108,8 @@ function estimateMessageHeight(msg: ChatMessage): number {
     return msg.text?.trim() ? 120 : 0;
   }
   if (msg.kind === 'recall' || msg.kind === 'notice') return 36;
-  // 头像行 + 昵称行余量（宁可偏高出现空隙，也不要偏低导致重叠）
-  let height = 56;
+  // 头像/昵称行 + 气泡上下内边距与边框（尽量贴近真实高度，减少新消息首帧校正跳动）
+  let height = 40;
   if (msg.replyTo) height += 44;
   // 音乐卡片高度：未播放约 76px，播放中含歌词行与进度条约 120px
   const cardCount = msg.songs?.length || 0;
@@ -111,10 +125,10 @@ function estimateMessageHeight(msg: ChatMessage): number {
   return height + ROW_GAP_PX;
 }
 
-type ChatScrollAnchor = { messageId: string; offset: number };
+type ChatScrollAnchor = { messageKey: string; offset: number };
 
 function messageHeight(msg: ChatMessage, heights: Map<string, number>): number {
-  return heights.get(msg.id) ?? estimateMessageHeight(msg);
+  return heights.get(getChatMessageRenderKey(msg)) ?? estimateMessageHeight(msg);
 }
 
 function captureScrollAnchor(
@@ -126,7 +140,7 @@ function captureScrollAnchor(
   for (const msg of messages) {
     const height = messageHeight(msg, heights);
     // 视口顶部落在行间距时，以紧接着的消息为锚点
-    if (top + height - ROW_GAP_PX > scrollTop) return { messageId: msg.id, offset: scrollTop - top };
+    if (top + height - ROW_GAP_PX > scrollTop) return { messageKey: getChatMessageRenderKey(msg), offset: scrollTop - top };
     top += height;
   }
   return null;
@@ -141,7 +155,7 @@ function resolveScrollAnchor(
   let top = 0;
   for (const msg of messages) {
     const height = messageHeight(msg, heights);
-    if (msg.id === anchor.messageId) return top + Math.min(anchor.offset, Math.max(0, height - 1));
+    if (getChatMessageRenderKey(msg) === anchor.messageKey) return top + Math.min(anchor.offset, Math.max(0, height - 1));
     top += height;
   }
   return 0;
@@ -183,46 +197,84 @@ const VirtualChatRow = memo(function VirtualChatRow({
   data: VirtualRowData;
 }) {
   const msg = data.messages[index];
+  const renderKey = msg ? getChatMessageRenderKey(msg) : null;
   const hostRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
-  const prevMsgIdRef = useRef<string | null>(msg?.id ?? null);
+  const prevRenderKeyRef = useRef<string | null>(renderKey);
   const setRowHeightRef = useRef(data.setRowHeight);
   setRowHeightRef.current = data.setRowHeight;
   const aiProc = msg ? (data.processingMessages.get(msg.id) || null) : null;
   const isDynamicRow = Boolean(msg && (msg.imageUrl || msg.songs?.length || msg.kind === 'welcome' || aiProc));
+  const shouldAnimateIn = Boolean(msg && renderKey && !data.pureMode && data.freshMessageKeys.has(renderKey));
 
   // 槽位复用到另一条消息时立即清除旧焦点，避免键盘操作误触新消息按钮
   useLayoutEffect(() => {
-    const nextId = msg?.id ?? null;
-    if (prevMsgIdRef.current && prevMsgIdRef.current !== nextId) {
+    if (prevRenderKeyRef.current && prevRenderKeyRef.current !== renderKey) {
       const host = hostRef.current;
       const active = document.activeElement;
       if (host && active instanceof HTMLElement && host.contains(active)) {
         active.blur();
       }
     }
-    prevMsgIdRef.current = nextId;
-  }, [msg?.id]);
+    prevRenderKeyRef.current = renderKey;
+  }, [renderKey]);
+
+  // 弹簧起飞期间临时放开单行 overflow/contain 裁剪，避免向上起飞与微回弹边缘被截断；落位即刻恢复
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    if (shouldAnimateIn && !data.reducedMotion) {
+      host.style.overflow = 'visible';
+      host.style.contain = 'none';
+    } else {
+      host.style.overflow = '';
+      host.style.contain = '';
+    }
+  }, [shouldAnimateIn, data.reducedMotion, renderKey]);
+
+  // 尾部未测高的新消息在首帧绘制前同步量一次真实高度，避免按估算高度先画一帧再跳回
+  useLayoutEffect(() => {
+    const el = rowRef.current;
+    if (!el || !msg || !renderKey || !data.shouldSyncMeasureRow(index, renderKey)) return;
+    if (msg.imageUrl) {
+      const imgs = el.querySelectorAll('img');
+      for (const img of imgs) {
+        if (!img.complete || img.naturalHeight <= 0) return;
+      }
+    }
+    const layoutHeight = Math.max(el.offsetHeight, el.scrollHeight);
+    const measured = Math.ceil(layoutHeight) + ROW_GAP_PX;
+    if (measured > 0) data.recordFreshRowHeight(renderKey, measured);
+  }, [data.shouldSyncMeasureRow, data.recordFreshRowHeight, data.listWidth, index, msg, renderKey]);
+
+  const handleRowEnterAnimEnd = useCallback((key: string) => {
+    const host = hostRef.current;
+    if (host) {
+      host.style.overflow = '';
+      host.style.contain = '';
+    }
+    data.onEnterAnimationEnd(key);
+  }, [data.onEnterAnimationEnd]);
 
   const reportSize = useCallback(() => {
     const el = rowRef.current;
-    if (!el || !msg) return;
+    if (!el || !renderKey) return;
     const layoutHeight = Math.max(el.offsetHeight, el.scrollHeight);
     const measured = Math.ceil(layoutHeight) + ROW_GAP_PX;
-    if (measured > 0) setRowHeightRef.current(index, msg.id, measured);
-  }, [index, msg]);
+    if (measured > 0) setRowHeightRef.current(index, renderKey, measured);
+  }, [index, renderKey]);
 
   // 统一挂载到列表级共享 ResizeObserver；宽度变更时会重新触发观察，避免缩窄后纯文本被旧高度裁切
   useEffect(() => {
     const el = rowRef.current;
-    if (!el || !msg) return;
-    data.observeRow(el, index, msg.id, !isDynamicRow);
+    if (!el || !renderKey) return;
+    data.observeRow(el, index, renderKey, !isDynamicRow);
     return () => {
       data.unobserveRow(el);
     };
-  }, [data.observeRow, data.unobserveRow, data.listWidth, index, msg, isDynamicRow]);
+  }, [data.observeRow, data.unobserveRow, data.listWidth, index, renderKey, isDynamicRow]);
 
-  if (!msg) return null;
+  if (!msg || !renderKey) return null;
 
   return (
     <div
@@ -237,6 +289,7 @@ const VirtualChatRow = memo(function VirtualChatRow({
       }}
       className="overflow-hidden [contain:layout_style_paint]"
       data-chat-message-row={msg.id}
+      data-chat-render-key={renderKey}
     >
       <div ref={rowRef} className="flow-root px-3">
         <ChatMessageRow
@@ -259,7 +312,11 @@ const VirtualChatRow = memo(function VirtualChatRow({
           onRevealPureImage={data.onRevealPureImage}
           onPreviewImage={data.onPreviewImage}
           cardActions={data.cardActions}
-          animateIn={!data.pureMode && data.freshMessageIds.has(msg.id)}
+          animateIn={shouldAnimateIn}
+          reducedMotion={data.reducedMotion}
+          getSendOrigin={data.getSendOrigin}
+          getStreamShiftPx={data.getStreamShiftPx}
+          onEnterAnimationEnd={handleRowEnterAnimEnd}
           onContentResize={reportSize}
         />
       </div>
@@ -311,9 +368,17 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [revealedPureImages, setRevealedPureImages] = useState<Set<string>>(() => new Set());
-  const lastTailMessageIdRef = useRef<string | null>(null);
-  const freshMessageIdsRef = useRef<Set<string>>(new Set());
+  const lastTailMessageKeyRef = useRef<string | null>(null);
+  const freshMessageKeysRef = useRef<Set<string>>(new Set());
   const freshCleanupTimersRef = useRef<Set<number>>(new Set());
+  const sendOriginRef = useRef<ChatSendLaunchOrigin | null>(null);
+  const pendingStreamLiftRef = useRef(false);
+  const predictedStreamShiftRef = useRef(0);
+  const streamLayerRef = useRef<HTMLDivElement | null>(null);
+  const streamLiftRef = useRef<AppleStreamLiftController | null>(null);
+  if (!streamLiftRef.current) {
+    streamLiftRef.current = createAppleStreamLiftController(() => streamLayerRef.current);
+  }
 
   const stickToBottomRef = useRef(true);
   const loadingOlderRef = useRef(false);
@@ -327,6 +392,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
   const rowHeightsRef = useRef(new Map<string, number>());
   const measuredHeightWidthRef = useRef(new Map<string, number>());
   const pendingRowHeightsRef = useRef(new Map<string, number>());
+  const freshHeightChangedRef = useRef(false);
   const measureFrameRef = useRef<number | null>(null);
   const [measureVersion, setMeasureVersion] = useState(0);
   const scrollRootRef = useRef<HTMLDivElement | null>(null);
@@ -378,11 +444,12 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     if (spacerRef.current) {
       spacerRef.current.style.height = `${total}px`;
     }
-    const maxScroll = Math.max(0, total - listHeightRef.current);
+    const viewportHeight = el.clientHeight || listHeightRef.current;
+    const maxScroll = Math.max(0, total - viewportHeight);
     const clamped = Math.max(0, Math.min(maxScroll, nextTop));
     programmaticScrollRef.current = true;
     el.scrollTop = clamped;
-    const nextRange = computeChatRange(clamped, offs, count, listHeightRef.current);
+    const nextRange = computeChatRange(clamped, offs, count, viewportHeight);
     if (nextRange.start !== windowRangeRef.current.start || nextRange.end !== windowRangeRef.current.end) {
       windowRangeRef.current = nextRange;
       setWindowRange(nextRange);
@@ -407,7 +474,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     const tail = messages.slice(-3);
     return tail.map((m) => {
       const reactions = (m.reactions || []).map((r) => `${r.emoji}:${r.users.length}`).join(',');
-      return `${m.id}:${m.imageUrl || ''}:${reactions}`;
+      return `${getChatMessageRenderKey(m)}:${m.imageUrl || ''}:${reactions}`;
     }).join('|') + `||${aiProcessingSignature}`;
   }, [messages, aiProcessingSignature]);
 
@@ -447,7 +514,8 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     const count = messagesRef.current.length;
     if (count > 0) {
       const total = offsetsRef.current[count] || 0;
-      applyProgrammaticScrollTop(Math.max(0, total - listHeightRef.current));
+      const viewportHeight = scrollRootRef.current?.clientHeight || listHeightRef.current;
+      applyProgrammaticScrollTop(Math.max(0, total - viewportHeight));
     }
   }, [applyProgrammaticScrollTop]);
 
@@ -476,37 +544,40 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     setShowLoadOlderHint(false);
     setShowScrollToBottom(false);
     setUnreadCount(0);
-    lastTailMessageIdRef.current = messagesRef.current[messagesRef.current.length - 1]?.id ?? null;
+    const tail = messagesRef.current[messagesRef.current.length - 1];
+    lastTailMessageKeyRef.current = tail ? getChatMessageRenderKey(tail) : null;
     flushWelcomeConfetti();
   }, [flushWelcomeConfetti]);
 
   useEffect(() => {
-    const tailId = messages[messages.length - 1]?.id ?? null;
-    const prevTailId = lastTailMessageIdRef.current;
-    lastTailMessageIdRef.current = tailId;
-    if (!initialScrollDoneRef.current || !tailId || !prevTailId || tailId === prevTailId) {
+    const tail = messages[messages.length - 1];
+    const tailKey = tail ? getChatMessageRenderKey(tail) : null;
+    const prevTailKey = lastTailMessageKeyRef.current;
+    lastTailMessageKeyRef.current = tailKey;
+    if (!initialScrollDoneRef.current || !tailKey || !prevTailKey || tailKey === prevTailKey) {
       if (stickToBottomRef.current) setUnreadCount(0);
       return;
     }
     if (stickToBottomRef.current) {
       setUnreadCount(0);
     }
-    const prevIndex = messages.findIndex((msg) => msg.id === prevTailId);
+    const prevIndex = messages.findIndex((msg) => getChatMessageRenderKey(msg) === prevTailKey);
     const added = prevIndex >= 0 ? messages.length - 1 - prevIndex : 1;
     if (added > 0) {
       if (!pureMode && prevIndex >= 0 && added <= 4) {
-        const idsToClean: string[] = [];
+        const keysToClean: string[] = [];
         for (let i = prevIndex + 1; i < messages.length; i += 1) {
           const item = messages[i];
-          if (item && freshMessageIdsRef.current.has(item.id)) {
-            idsToClean.push(item.id);
+          const key = item ? getChatMessageRenderKey(item) : '';
+          if (key && freshMessageKeysRef.current.has(key)) {
+            keysToClean.push(key);
           }
         }
-        if (idsToClean.length > 0) {
+        if (keysToClean.length > 0) {
           const timer = window.setTimeout(() => {
             freshCleanupTimersRef.current.delete(timer);
-            for (const id of idsToClean) freshMessageIdsRef.current.delete(id);
-          }, 600);
+            for (const key of keysToClean) freshMessageKeysRef.current.delete(key);
+          }, 820);
           freshCleanupTimersRef.current.add(timer);
         }
       }
@@ -516,14 +587,14 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     }
   }, [messages, pureMode]);
 
-  const setRowHeight = useCallback((_index: number, messageId: string, height: number) => {
+  const setRowHeight = useCallback((_index: number, renderKey: string, height: number) => {
     if (!(height > 0)) return;
-    const prev = rowHeightsRef.current.get(messageId);
+    const prev = rowHeightsRef.current.get(renderKey);
     if (prev !== undefined && Math.abs(prev - height) < 2) {
-      measuredHeightWidthRef.current.set(messageId, listWidthRef.current);
+      measuredHeightWidthRef.current.set(renderKey, listWidthRef.current);
       return;
     }
-    pendingRowHeightsRef.current.set(messageId, height);
+    pendingRowHeightsRef.current.set(renderKey, height);
     if (measureFrameRef.current !== null) return;
     // 同一帧的测量一起更新，避免逐行失效缓存、滚动与测量相互触发
     measureFrameRef.current = requestAnimationFrame(() => {
@@ -534,11 +605,12 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
       const anchor = captureScrollAnchor(current, heights, currentScrollTop);
       let changed = false;
       current.forEach((msg) => {
-        const next = pendingRowHeightsRef.current.get(msg.id);
+        const key = getChatMessageRenderKey(msg);
+        const next = pendingRowHeightsRef.current.get(key);
         if (next === undefined) return;
-        measuredHeightWidthRef.current.set(msg.id, listWidthRef.current);
-        if (heights.get(msg.id) === next) return;
-        heights.set(msg.id, next);
+        measuredHeightWidthRef.current.set(key, listWidthRef.current);
+        if (heights.get(key) === next) return;
+        heights.set(key, next);
         changed = true;
       });
       pendingRowHeightsRef.current.clear();
@@ -547,7 +619,8 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
       offsetsRef.current = nextOffsets;
       setMeasureVersion((v) => v + 1);
       if (stickToBottomRef.current) {
-        applyProgrammaticScrollTop(Math.max(0, (nextOffsets[current.length] || 0) - listHeightRef.current));
+        const viewportHeight = scrollRootRef.current?.clientHeight || listHeightRef.current;
+        applyProgrammaticScrollTop(Math.max(0, (nextOffsets[current.length] || 0) - viewportHeight));
       } else {
         const nextTop = resolveScrollAnchor(current, heights, anchor);
         if (Math.abs(nextTop - currentScrollTop) >= 2) {
@@ -557,7 +630,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     });
   }, [applyProgrammaticScrollTop]);
 
-  const observedRowMetaRef = useRef(new WeakMap<Element, { index: number; messageId: string }>());
+  const observedRowMetaRef = useRef(new WeakMap<Element, { index: number; renderKey: string }>());
   const sharedRowResizeObserverRef = useRef<ResizeObserver | null>(null);
   const ensureSharedRowObserver = useCallback(() => {
     if (sharedRowResizeObserverRef.current || typeof ResizeObserver === 'undefined') {
@@ -574,7 +647,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
           ? borderBlock
           : entry.contentRect.height;
         const measured = Math.ceil(rawHeight) + ROW_GAP_PX;
-        if (measured > 0) setRowHeight(meta.index, meta.messageId, measured);
+        if (measured > 0) setRowHeight(meta.index, meta.renderKey, measured);
       }
     });
     sharedRowResizeObserverRef.current = ro;
@@ -586,15 +659,44 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     sharedRowResizeObserverRef.current = null;
   }, []);
 
-  const observeRow = useCallback((el: HTMLElement, index: number, messageId: string, skipIfCached: boolean) => {
+  const shouldSyncMeasureRow = useCallback((index: number, renderKey: string) => {
+    if (index < messagesRef.current.length - 4) return false;
+    return !rowHeightsRef.current.has(renderKey)
+      || measuredHeightWidthRef.current.get(renderKey) !== listWidthRef.current;
+  }, []);
+
+  const recordFreshRowHeight = useCallback((renderKey: string, height: number) => {
+    if (!(height > 0)) return;
+    const prev = rowHeightsRef.current.get(renderKey);
+    measuredHeightWidthRef.current.set(renderKey, listWidthRef.current);
+    if (prev !== undefined && Math.abs(prev - height) < 2) return;
+    const msg = messagesRef.current.find((item) => getChatMessageRenderKey(item) === renderKey);
+    const baseline = prev ?? (msg ? estimateMessageHeight(msg) : 0);
+    rowHeightsRef.current.set(renderKey, height);
+    if (Math.abs(baseline - height) >= 1) {
+      freshHeightChangedRef.current = true;
+    }
+  }, []);
+
+  const handleEnterAnimationEnd = useCallback((renderKey: string) => {
+    freshMessageKeysRef.current.delete(renderKey);
+  }, []);
+
+  const getSendOrigin = useCallback(() => sendOriginRef.current, []);
+
+  const getStreamShiftPx = useCallback(() => (
+    Math.max(predictedStreamShiftRef.current, streamLiftRef.current?.getCurrentOffset() ?? 0)
+  ), []);
+
+  const observeRow = useCallback((el: HTMLElement, index: number, renderKey: string, skipIfCached: boolean) => {
     if (
       skipIfCached
-      && rowHeightsRef.current.has(messageId)
-      && measuredHeightWidthRef.current.get(messageId) === listWidthRef.current
+      && rowHeightsRef.current.has(renderKey)
+      && measuredHeightWidthRef.current.get(renderKey) === listWidthRef.current
     ) {
       return;
     }
-    observedRowMetaRef.current.set(el, { index, messageId });
+    observedRowMetaRef.current.set(el, { index, renderKey });
     ensureSharedRowObserver()?.observe(el);
   }, [ensureSharedRowObserver]);
 
@@ -619,14 +721,18 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     rowHeightsRef.current.clear();
     measuredHeightWidthRef.current.clear();
     pendingRowHeightsRef.current.clear();
+    freshHeightChangedRef.current = false;
     committedMessagesRef.current = [];
     initialScrollDoneRef.current = false;
     allowLoadOlderRef.current = false;
-    lastTailMessageIdRef.current = null;
-    freshMessageIdsRef.current.clear();
+    lastTailMessageKeyRef.current = null;
+    freshMessageKeysRef.current.clear();
+    pendingStreamLiftRef.current = false;
+    predictedStreamShiftRef.current = 0;
+    streamLiftRef.current?.interrupt();
   }, [roomMeta.id]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = listContainerRef.current;
     if (!container) return;
     const ro = new ResizeObserver((entries) => {
@@ -691,7 +797,9 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     const currentScrollTop = scrollRootRef.current.scrollTop;
     const anchor = captureScrollAnchor(previous, heights, currentScrollTop);
     const orderChanged = previous.length !== messages.length
-      || previous.some((msg, index) => msg.id !== messages[index]?.id);
+      || previous.some((msg, index) => (
+        getChatMessageRenderKey(msg) !== (messages[index] ? getChatMessageRenderKey(messages[index]) : '')
+      ));
     const widthChanged = measuredWidthRef.current > 0 && measuredWidthRef.current !== listWidth;
     committedMessagesRef.current = messages;
     measuredWidthRef.current = listWidth;
@@ -700,34 +808,63 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
       measuredHeightWidthRef.current.clear();
     }
     if (orderChanged) {
-      const ids = new Set(messages.map(msg => msg.id));
-      for (const id of heights.keys()) {
-        if (!ids.has(id)) {
-          heights.delete(id);
-          measuredHeightWidthRef.current.delete(id);
+      const keys = new Set(messages.map((msg) => getChatMessageRenderKey(msg)));
+      for (const key of heights.keys()) {
+        if (!keys.has(key)) {
+          heights.delete(key);
+          measuredHeightWidthRef.current.delete(key);
         }
       }
     }
 
     const nextOffsets = buildMessageOffsets(messages, heights);
     offsetsRef.current = nextOffsets;
+    const viewportHeight = scrollRootRef.current.clientHeight || listHeight;
+    if (freshHeightChangedRef.current) {
+      freshHeightChangedRef.current = false;
+      setMeasureVersion((v) => v + 1);
+    }
+
+    const shouldLiftStream = pendingStreamLiftRef.current;
+    pendingStreamLiftRef.current = false;
+    predictedStreamShiftRef.current = 0;
 
     if (!initialScrollDoneRef.current) {
-      applyProgrammaticScrollTop(Math.max(0, (nextOffsets[messages.length] || 0) - listHeight));
+      applyProgrammaticScrollTop(Math.max(0, (nextOffsets[messages.length] || 0) - viewportHeight));
       finishInitialScroll();
     } else if (stickToBottomRef.current && !reactionPickerOpenRef.current) {
-      applyProgrammaticScrollTop(Math.max(0, (nextOffsets[messages.length] || 0) - listHeight));
+      const targetTop = Math.max(0, (nextOffsets[messages.length] || 0) - viewportHeight);
+      applyProgrammaticScrollTop(targetTop);
+      const scrollDelta = targetTop - currentScrollTop;
+      if (shouldLiftStream && scrollDelta > 1) {
+        // 用真实 scrollDelta 驱动临界阻尼上托，连发消息时自动衔接实时位置与速度
+        streamLiftRef.current?.push(scrollDelta);
+      }
     } else if (orderChanged || widthChanged) {
-      // 用消息 ID 和消息内偏移保住阅读位置，兼容前插历史与头部消息截断
+      // 用消息渲染键和消息内偏移保住阅读位置，兼容前插历史、乐观确认与头部消息截断
       applyProgrammaticScrollTop(resolveScrollAnchor(messages, heights, anchor));
     } else {
-      const nextRange = computeChatRange(currentScrollTop, nextOffsets, messages.length, listHeight);
+      const nextRange = computeChatRange(currentScrollTop, nextOffsets, messages.length, viewportHeight);
       if (nextRange.start !== windowRangeRef.current.start || nextRange.end !== windowRangeRef.current.end) {
         windowRangeRef.current = nextRange;
         setWindowRange(nextRange);
       }
     }
   }, [messages, messagesTailKey, chatScrollRoot, listHeight, listWidth, finishInitialScroll, applyProgrammaticScrollTop, computeChatRange]);
+
+  // 罕见超大视口下新消息在第 2 次提交才挂载时，同样在绘制前同步校正高度与贴底位置
+  useLayoutEffect(() => {
+    if (!freshHeightChangedRef.current || !scrollRootRef.current) return;
+    freshHeightChangedRef.current = false;
+    const current = messagesRef.current;
+    const nextOffsets = buildMessageOffsets(current, rowHeightsRef.current);
+    offsetsRef.current = nextOffsets;
+    setMeasureVersion((v) => v + 1);
+    if (stickToBottomRef.current && !reactionPickerOpenRef.current) {
+      const viewportHeight = scrollRootRef.current.clientHeight || listHeightRef.current;
+      applyProgrammaticScrollTop(Math.max(0, (nextOffsets[current.length] || 0) - viewportHeight));
+    }
+  });
 
   const handleScrollState = useCallback((scrollTop: number) => {
     if (!initialScrollDoneRef.current) return;
@@ -800,6 +937,15 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     };
 
     const syncVisualDomOrder = () => {
+      // 等刚到达消息播完弹簧入场后再重排槽位 DOM 顺序，保持飞行期间树结构纹丝不动
+      if (freshMessageKeysRef.current.size > 0) {
+        if (domOrderTimerRef.current !== null) window.clearTimeout(domOrderTimerRef.current);
+        domOrderTimerRef.current = window.setTimeout(() => {
+          domOrderTimerRef.current = null;
+          syncVisualDomOrder();
+        }, 180);
+        return;
+      }
       const count = messagesRef.current.length;
       const range = windowRangeRef.current;
       if (count <= 0 || range.end < range.start) return;
@@ -823,9 +969,20 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
       }, 220);
     };
 
+    // Apple 原则：用户随时可以通过滚轮或触摸打断消息流上托弹簧，1:1 接管滚动
+    const onUserInterrupt = () => {
+      streamLiftRef.current?.interrupt();
+    };
+
     el.addEventListener('scroll', onScroll, { passive: true });
+    el.addEventListener('wheel', onUserInterrupt, { passive: true });
+    el.addEventListener('pointerdown', onUserInterrupt, { passive: true });
+    el.addEventListener('touchstart', onUserInterrupt, { passive: true });
     return () => {
       el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('wheel', onUserInterrupt);
+      el.removeEventListener('pointerdown', onUserInterrupt);
+      el.removeEventListener('touchstart', onUserInterrupt);
       if (scrollRafRef.current) {
         cancelAnimationFrame(scrollRafRef.current);
         scrollRafRef.current = 0;
@@ -838,6 +995,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
   }, [chatScrollRoot, listHeight, computeChatRange, handleScrollState]);
 
   useEffect(() => () => {
+    streamLiftRef.current?.destroy();
     if (scrollbarHideTimerRef.current !== null) {
       window.clearTimeout(scrollbarHideTimerRef.current);
       scrollbarHideTimerRef.current = null;
@@ -871,29 +1029,58 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     scrollToBottomEnd();
   }, [scrollToBottomEnd]);
 
+  const recordSendLaunchOrigin = useCallback((origin: ChatSendLaunchOrigin) => {
+    sendOriginRef.current = origin;
+  }, []);
+
   useImperativeHandle(ref, () => ({
     stickToBottom: stickToBottomOnSend,
+    recordSendLaunchOrigin,
     getScrollRoot: () => chatScrollRoot,
-  }), [stickToBottomOnSend, chatScrollRoot]);
+  }), [stickToBottomOnSend, recordSendLaunchOrigin, chatScrollRoot]);
 
-  // 在构建虚拟列表行数据前同步标记本帧刚到达的尾部新消息（首屏、翻历史与重连大批量补拉均不触发）
-  const renderTailId = messages[messages.length - 1]?.id ?? null;
-  const committedTailId = lastTailMessageIdRef.current;
+  // 在构建虚拟列表行数据前同步标记本帧刚到达的尾部新消息（首屏、翻历史、后台标签与重连大批量补拉均不触发）
+  const renderTailMsg = messages[messages.length - 1] ?? null;
+  const renderTailKey = renderTailMsg ? getChatMessageRenderKey(renderTailMsg) : null;
+  const committedTailKey = lastTailMessageKeyRef.current;
+  const reducedMotion = isReducedMotionPreferred() || isPerfLiteMode();
+  const tabHidden = typeof document !== 'undefined' && document.hidden;
+  const isFirstOwnOptimistic = !initialScrollDoneRef.current
+    && messages.length === 1
+    && Boolean(renderTailMsg?.clientTempId);
   if (
     !pureMode
-    && initialScrollDoneRef.current
-    && renderTailId
-    && committedTailId
-    && renderTailId !== committedTailId
+    && !tabHidden
+    && stickToBottomRef.current
+    && renderTailKey
+    && (
+      isFirstOwnOptimistic
+      || (initialScrollDoneRef.current && committedTailKey && renderTailKey !== committedTailKey)
+    )
   ) {
-    const prevIdx = messages.findIndex((msg) => msg.id === committedTailId);
-    const addedCount = prevIdx >= 0 ? messages.length - 1 - prevIdx : 0;
+    const prevIdx = committedTailKey
+      ? messages.findIndex((msg) => getChatMessageRenderKey(msg) === committedTailKey)
+      : -1;
+    const addedCount = isFirstOwnOptimistic
+      ? 1
+      : (prevIdx >= 0 ? messages.length - 1 - prevIdx : 0);
     if (addedCount > 0 && addedCount <= 4) {
-      for (let i = prevIdx + 1; i < messages.length; i += 1) {
+      let addedHeightEstimate = 0;
+      const startIdx = isFirstOwnOptimistic ? 0 : prevIdx + 1;
+      for (let i = startIdx; i < messages.length; i += 1) {
         const item = messages[i];
         if (item && item.kind !== 'welcome' && item.kind !== 'recall' && item.kind !== 'notice') {
-          freshMessageIdsRef.current.add(item.id);
+          freshMessageKeysRef.current.add(getChatMessageRenderKey(item));
+          addedHeightEstimate += messageHeight(item, rowHeightsRef.current);
         }
+      }
+      if (!reducedMotion && initialScrollDoneRef.current && addedHeightEstimate > 0) {
+        const prevScrollTop = scrollRootRef.current?.scrollTop ?? 0;
+        const viewportH = scrollRootRef.current?.clientHeight || listHeight;
+        const estTargetTop = Math.max(0, totalHeight - viewportH);
+        const estDelta = Math.max(0, estTargetTop - prevScrollTop);
+        predictedStreamShiftRef.current = estDelta;
+        pendingStreamLiftRef.current = estDelta > 1;
       }
     }
   }
@@ -903,6 +1090,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     roomMeta,
     myUserId,
     pureMode,
+    reducedMotion,
     chatMuted,
     canModerate,
     chatScrollRoot,
@@ -918,7 +1106,12 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     onRevealPureImage: handleRevealPureImage,
     onPreviewImage,
     cardActions,
-    freshMessageIds: freshMessageIdsRef.current,
+    freshMessageKeys: freshMessageKeysRef.current,
+    getSendOrigin,
+    getStreamShiftPx,
+    onEnterAnimationEnd: handleEnterAnimationEnd,
+    shouldSyncMeasureRow,
+    recordFreshRowHeight,
     listWidth,
     setRowHeight,
     observeRow,
@@ -928,6 +1121,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     roomMeta,
     myUserId,
     pureMode,
+    reducedMotion,
     chatMuted,
     canModerate,
     chatScrollRoot,
@@ -943,6 +1137,11 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     handleRevealPureImage,
     onPreviewImage,
     cardActions,
+    getSendOrigin,
+    getStreamShiftPx,
+    handleEnterAnimationEnd,
+    shouldSyncMeasureRow,
+    recordFreshRowHeight,
     listWidth,
     setRowHeight,
     observeRow,
@@ -985,15 +1184,15 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
       ) : (
         <div
           ref={listContainerRef}
-          className="min-h-0 flex-1"
+          className="relative min-h-0 flex-1 overflow-hidden"
           onPointerMove={handleChatPointerMove}
           onPointerLeave={hideChatScrollbar}
         >
           {listHeight > 0 && (
             <div
               ref={bindScrollRoot}
-              className="chat-scroll-root overflow-y-auto"
-              style={{ height: listHeight, width: '100%', overflowX: 'hidden', overflowAnchor: 'none' }}
+              className="chat-scroll-root absolute inset-0 overflow-y-auto"
+              style={{ overflowX: 'hidden', overflowAnchor: 'none' }}
               onKeyDownCapture={(event) => {
                 if (event.key !== 'Tab' || messages.length === 0 || windowRange.end < windowRange.start) return;
                 const visStart = Math.max(0, Math.min(windowRange.start, messages.length - 1));
@@ -1004,40 +1203,42 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
                 setDomAnchorMod(clamped % slotCap);
               }}
             >
-              <div ref={spacerRef} style={{ position: 'relative', height: totalHeight, width: '100%' }}>
-                {(() => {
-                  const nodes: React.ReactNode[] = [];
-                  if (messages.length > 0 && windowRange.end >= windowRange.start) {
-                    const visStart = Math.max(0, Math.min(windowRange.start, messages.length - 1));
-                    const visEnd = Math.min(windowRange.end, messages.length - 1);
-                    const needed = visEnd - visStart + 1;
-                    // 滚动期间按 anchorMod 保持恒定 DOM 顺序（0 appendChild/insertBefore）；停滚空闲或按 Tab 后对齐视觉顺序
-                    const slotCount = Math.min(messages.length, Math.max(24, needed));
-                    const maxStart = Math.max(0, messages.length - slotCount);
-                    const clampedStart = Math.max(0, Math.min(visStart, maxStart));
-                    const baseMod = clampedStart % slotCount;
-                    const anchorMod = ((domAnchorMod % slotCount) + slotCount) % slotCount;
-                    for (let pos = 0; pos < slotCount; pos += 1) {
-                      const slot = (anchorMod + pos) % slotCount;
-                      const offset = (slot - baseMod + slotCount) % slotCount;
-                      const idx = clampedStart + offset;
-                      const msg = messages[idx];
-                      if (!msg) continue;
-                      const topPx = offsets[idx] || 0;
-                      const heightPx = Math.max(1, (offsets[idx + 1] || topPx) - topPx);
-                      nodes.push(
-                        <VirtualChatRow
-                          key={`cslot-${slot}`}
-                          index={idx}
-                          topPx={topPx}
-                          heightPx={heightPx}
-                          data={virtualRowData}
-                        />,
-                      );
+              <div ref={spacerRef} style={{ position: 'relative', height: totalHeight, width: '100%', overflow: 'hidden' }}>
+                <div ref={streamLayerRef} className="absolute inset-0">
+                  {(() => {
+                    const nodes: React.ReactNode[] = [];
+                    if (messages.length > 0 && windowRange.end >= windowRange.start) {
+                      const visStart = Math.max(0, Math.min(windowRange.start, messages.length - 1));
+                      const visEnd = Math.min(windowRange.end, messages.length - 1);
+                      const needed = visEnd - visStart + 1;
+                      // 滚动期间按 anchorMod 保持恒定 DOM 顺序（0 appendChild/insertBefore）；停滚空闲或按 Tab 后对齐视觉顺序
+                      const slotCount = Math.min(messages.length, Math.max(24, needed));
+                      const maxStart = Math.max(0, messages.length - slotCount);
+                      const clampedStart = Math.max(0, Math.min(visStart, maxStart));
+                      const baseMod = clampedStart % slotCount;
+                      const anchorMod = ((domAnchorMod % slotCount) + slotCount) % slotCount;
+                      for (let pos = 0; pos < slotCount; pos += 1) {
+                        const slot = (anchorMod + pos) % slotCount;
+                        const offset = (slot - baseMod + slotCount) % slotCount;
+                        const idx = clampedStart + offset;
+                        const msg = messages[idx];
+                        if (!msg) continue;
+                        const topPx = offsets[idx] || 0;
+                        const heightPx = Math.max(1, (offsets[idx + 1] || topPx) - topPx);
+                        nodes.push(
+                          <VirtualChatRow
+                            key={`cslot-${slot}`}
+                            index={idx}
+                            topPx={topPx}
+                            heightPx={heightPx}
+                            data={virtualRowData}
+                          />,
+                        );
+                      }
                     }
-                  }
-                  return nodes;
-                })()}
+                    return nodes;
+                  })()}
+                </div>
               </div>
             </div>
           )}

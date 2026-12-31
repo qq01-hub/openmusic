@@ -2,6 +2,12 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import { Check, ChevronDown, ChevronRight, Loader2, Plus, Reply, Smile, Sparkles } from 'lucide-react';
 import { AI_BOT_USER_ID, isVerifiedAiBotMessage } from '../lib/chatAi';
 import type { ChatMessage, ChatReplyRef, RoomMemberTier, RoomUser } from '../types';
+import {
+  animateAppleChatBubble,
+  computeSendBubbleOriginOffset,
+  type ChatSendLaunchOrigin,
+} from '../lib/appleChatMotion';
+import { getChatMessageRenderKey, isOptimisticChatMessage } from '../stores/chatStore';
 import QFaceImage from './QFaceImage';
 import Tooltip from './Tooltip';
 import MemberTierBadge from './MemberTierBadge';
@@ -412,8 +418,13 @@ export interface ChatMessageRowProps {
   onPreviewImage: (url: string) => void;
   /** 卡片收藏 / 点歌 / 再分享 */
   cardActions?: ChatCardActions;
-  /** 仅刚刚到达的新消息轻柔入场，翻历史绝不重播 */
+  /** 仅刚刚到达的新消息以 Apple 物理弹簧入场，翻历史绝不重播 */
   animateIn?: boolean;
+  /** 系统减弱动态效果偏好：保留 150ms 柔和淡入，去除位移与弹性 */
+  reducedMotion?: boolean;
+  getSendOrigin?: () => ChatSendLaunchOrigin | null;
+  getStreamShiftPx?: () => number;
+  onEnterAnimationEnd?: (renderKey: string) => void;
   onContentResize?: () => void;
 }
 
@@ -438,25 +449,72 @@ function ChatMessageRow({
   onPreviewImage,
   cardActions,
   animateIn = false,
+  reducedMotion = false,
+  getSendOrigin,
+  getStreamShiftPx,
+  onEnterAnimationEnd,
   onContentResize,
 }: ChatMessageRowProps) {
+  const renderKey = getChatMessageRenderKey(msg);
+  const isOptimistic = isOptimisticChatMessage(msg);
+  const isMe = msg.userId === myUserId;
   const [menuState, setMenuState] = useState<{ id: string; pos: ChatMessageMenuPos } | null>(null);
   const [expandedForId, setExpandedForId] = useState<string | null>(null);
-  const menuPos = menuState?.id === msg.id ? menuState.pos : null;
-  const expandProcessingSteps = expandedForId === msg.id;
+  const rowMotionRef = useRef<HTMLDivElement>(null);
+  const completedAnimKeyRef = useRef<string | null>(null);
+  const onEnterAnimationEndRef = useRef(onEnterAnimationEnd);
+  onEnterAnimationEndRef.current = onEnterAnimationEnd;
+  const getSendOriginRef = useRef(getSendOrigin);
+  getSendOriginRef.current = getSendOrigin;
+  const getStreamShiftPxRef = useRef(getStreamShiftPx);
+  getStreamShiftPxRef.current = getStreamShiftPx;
+  const menuPos = menuState?.id === renderKey ? menuState.pos : null;
+  const expandProcessingSteps = expandedForId === renderKey;
   const aiProcSig = aiProcessing
     ? `${aiProcessing.status}:${aiProcessing.stepText || ''}:${aiProcessing.error || ''}:${aiProcessing.thoughtSteps?.length || 0}`
     : '';
-  const prevAiProcRef = useRef({ id: msg.id, sig: aiProcSig });
+  const prevAiProcRef = useRef({ key: renderKey, sig: aiProcSig });
   useLayoutEffect(() => {
     const prev = prevAiProcRef.current;
-    prevAiProcRef.current = { id: msg.id, sig: aiProcSig };
-    if (prev.id !== msg.id || prev.sig === aiProcSig) return;
+    prevAiProcRef.current = { key: renderKey, sig: aiProcSig };
+    if (prev.key !== renderKey || prev.sig === aiProcSig) return;
     onContentResize?.();
-  }, [msg.id, aiProcSig, onContentResize]);
+  }, [renderKey, aiProcSig, onContentResize]);
+  // rAF 驱动 Apple 物理弹簧（不挂 CSS 动画类，彻底杜绝槽位重排或乐观确认触发动画重播）
+  useLayoutEffect(() => {
+    if (!animateIn || completedAnimKeyRef.current === renderKey) return;
+    const el = rowMotionRef.current;
+    if (!el) return;
+    const originOffset = isMe
+      ? computeSendBubbleOriginOffset(
+        el.getBoundingClientRect(),
+        getSendOriginRef.current?.() ?? null,
+        getStreamShiftPxRef.current?.() ?? 0,
+      )
+      : undefined;
+    let settled = false;
+    const cancel = animateAppleChatBubble({
+      el,
+      variant: isMe ? 'send' : 'incoming',
+      reducedMotion,
+      fromX: originOffset?.fromX,
+      fromY: originOffset?.fromY,
+      onFinish: () => {
+        settled = true;
+        completedAnimKeyRef.current = renderKey;
+        onEnterAnimationEndRef.current?.(renderKey);
+      },
+    });
+    return () => {
+      cancel();
+      if (!settled) {
+        onEnterAnimationEndRef.current?.(renderKey);
+      }
+    };
+  }, [animateIn, isMe, reducedMotion, renderKey]);
   const myAvatarUrl = useRoomStore((s) => s.avatar_url);
   const { userMap, nicknames } = getRoomUserIndex(room.users);
-  const canRecall = canRecallChatMessage(msg, myUserId, {
+  const canRecall = !isOptimistic && canRecallChatMessage(msg, myUserId, {
     canModerate,
     isOwner: Boolean(room.creatorId && myUserId === room.creatorId),
     creatorId: room.creatorId,
@@ -471,8 +529,9 @@ function ChatMessageRow({
   const handleContextMenu = useCallback((event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    setMenuState({ id: msg.id, pos: { x: event.clientX, y: event.clientY } });
-  }, [msg.id]);
+    if (isOptimistic) return;
+    setMenuState({ id: renderKey, pos: { x: event.clientX, y: event.clientY } });
+  }, [isOptimistic, renderKey]);
 
   // 必须放在所有条件 return 之前，避免虚拟列表复用槽位切换消息类型时触发 React #300/#310 钩子数不一致
   const handleMention = useCallback(() => {
@@ -502,7 +561,6 @@ function ChatMessageRow({
     );
   }
 
-  const isMe = msg.userId === myUserId;
   const isRoomCreator = msg.userId === room.creatorId;
   const isRoomAdmin = room.adminIds.includes(msg.userId)
     || (room.autoPromotedAdminIds || []).includes(msg.userId)
@@ -646,7 +704,10 @@ function ChatMessageRow({
   ) : null;
 
   return (
-    <div className={`group flex w-full min-w-0 max-w-full items-start gap-2 ${isMe ? 'flex-row-reverse' : ''} ${animateIn ? (isMe ? 'om-chat-msg-in--me' : 'om-chat-msg-in--other') : ''}`}>
+    <div
+      ref={rowMotionRef}
+      className={`group flex w-full min-w-0 max-w-full items-start gap-2 ${isMe ? 'flex-row-reverse' : ''}`}
+    >
       {avatarNode}
       <div className={`flex min-w-0 flex-1 flex-col ${showAvatars ? 'max-w-[calc(100%-2.5rem)]' : 'max-w-full'} ${isMe ? 'items-end' : 'items-start'}`}>
         <div className={`mb-1 flex max-w-full min-w-0 items-center gap-1.5 ${isMe ? 'flex-row-reverse' : ''}`}>
@@ -705,7 +766,7 @@ function ChatMessageRow({
                 {renderPhotoContent()}
                 {isAiBot ? (
                   <AiMessageContent
-                    key={msg.id}
+                    key={renderKey}
                     msgId={msg.id}
                     timestamp={msg.timestamp}
                     messageText={msg.text || ''}
@@ -754,7 +815,7 @@ function ChatMessageRow({
                     <button
                       type="button"
                       onClick={() => {
-                        setExpandedForId((cur) => (cur === msg.id ? null : msg.id));
+                        setExpandedForId((cur) => (cur === renderKey ? null : renderKey));
                         requestAnimationFrame(() => onContentResize?.());
                       }}
                       className={`flex flex-shrink-0 items-center gap-0.5 rounded px-1 py-0 text-[9.5px] hover:bg-white/10 hover:text-white/90 focus-visible:outline focus-visible:outline-2 ${
@@ -781,7 +842,7 @@ function ChatMessageRow({
             )}
             {msg.reactions && msg.reactions.length > 0 && (
               <ChatMessageReactions
-                key={msg.id}
+                key={renderKey}
                 reactions={msg.reactions}
                 myUserId={myUserId}
                 alignEnd={isMe}
@@ -791,6 +852,7 @@ function ChatMessageRow({
               />
             )}
           </div>
+          {!isOptimistic && (
           <div
             className={`relative mt-1 flex flex-col gap-0.5 transition-opacity ${
               reactionPickerOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
@@ -817,9 +879,10 @@ function ChatMessageRow({
               <Smile className="h-3 w-3" />
             </button>
             {isStickerImage && msg.imageUrl && !isPureStickerHidden && (
-              <StickerSaveButton key={msg.id} imageUrl={msg.imageUrl} imageKey={msg.imageKey} />
+              <StickerSaveButton key={renderKey} imageUrl={msg.imageUrl} imageKey={msg.imageKey} />
             )}
           </div>
+          )}
         </div>
       </div>
 

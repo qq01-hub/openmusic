@@ -11,6 +11,33 @@ import {
   resolveMemberWelcomeSettings,
 } from '../lib/memberTierPresets';
 
+let optimisticSeq = 0;
+
+export function createOptimisticChatId(): string {
+  optimisticSeq += 1;
+  return `opt:${Date.now()}:${optimisticSeq}`;
+}
+
+/** 稳定渲染键：发送态无缝衔接服务端确认消息，不触发虚拟列表重建与动画重启 */
+export function getChatMessageRenderKey(msg: Pick<ChatMessage, 'id' | 'clientTempId'>): string {
+  return msg.clientTempId || msg.id;
+}
+
+export function isOptimisticChatMessage(msg: Pick<ChatMessage, 'id' | 'clientTempId'>): boolean {
+  return Boolean(msg.clientTempId && msg.id === msg.clientTempId);
+}
+
+function matchesPendingOptimistic(pending: ChatMessage, incoming: ChatMessage): boolean {
+  if (!isOptimisticChatMessage(pending)) return false;
+  if (pending.userId !== incoming.userId) return false;
+  if (Math.abs(incoming.timestamp - pending.timestamp) > 15_000) return false;
+  if ((pending.text || '').trim() !== (incoming.text || '').trim()) return false;
+  if (Boolean(pending.asSticker) !== Boolean(incoming.asSticker)) return false;
+  if ((pending.imageKey || '') !== (incoming.imageKey || '')) return false;
+  if (!pending.imageKey && (pending.imageUrl || '') !== (incoming.imageUrl || '')) return false;
+  return true;
+}
+
 function getWelcomeCooldownMs(targetUserId: string): number {
   const room = useRoomStore.getState().room;
   const tier = room?.memberTiers?.[targetUserId];
@@ -99,6 +126,9 @@ interface ChatStore {
     chatClearedAt?: number,
   ) => void;
   append: (message: ChatMessage) => void;
+  appendOptimistic: (roomId: string, message: ChatMessage) => void;
+  reconcileOptimistic: (roomId: string, tempId: string, confirmed: ChatMessage) => void;
+  removeOptimistic: (roomId: string, tempId: string) => void;
   prependOlder: (messages: ChatMessage[], hasMoreOlder: boolean) => void;
   setLoadingOlder: (loading: boolean) => void;
   /** 房间开启历史可见后，放开本地截断并允许上滑加载 */
@@ -178,12 +208,28 @@ export const useChatStore = create<ChatStore>((set, get) => ({
     const existingIndex = state.messages.findIndex((m) => m.id === safe.id);
     if (existingIndex >= 0) {
       const existing = state.messages[existingIndex];
-      // 允许后到的完整图片补全此前占位消息
+      // 允许后到的完整图片补全此前占位消息，同时保留既有 clientTempId 防止闪烁
       if (!existing.imageUrl && safe.imageUrl) {
         const next = state.messages.slice();
-        next[existingIndex] = { ...existing, ...safe };
+        next[existingIndex] = {
+          ...existing,
+          ...safe,
+          ...(existing.clientTempId ? { clientTempId: existing.clientTempId } : {}),
+        };
         set({ messages: next });
       }
+      return;
+    }
+    // 广播早于 send_chat ACK 到达时，原地认领最早一条匹配的待确认乐观消息，保持同一渲染键与运行中弹簧
+    const pendingIndex = state.messages.findIndex((m) => matchesPendingOptimistic(m, safe));
+    if (pendingIndex >= 0) {
+      const pending = state.messages[pendingIndex];
+      const next = state.messages.slice();
+      next[pendingIndex] = {
+        ...safe,
+        clientTempId: pending.clientTempId,
+      };
+      set({ messages: next });
       return;
     }
     if (
@@ -211,6 +257,62 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         isCurrent: () => useRoomStore.getState().room?.id === roomId && get().roomId === roomId,
       });
     }
+  },
+
+  appendOptimistic: (roomId, message) => {
+    const state = get();
+    if (state.roomId !== roomId) return;
+    const tempId = message.clientTempId || message.id;
+    if (state.messages.some((m) => m.id === tempId || m.clientTempId === tempId)) return;
+    const safe = sanitizeIncomingChatMessage({
+      ...message,
+      id: tempId,
+      clientTempId: tempId,
+    });
+    const nextMessages = [...state.messages, safe];
+    const trimmed = nextMessages.length > 400
+      ? nextMessages.slice(nextMessages.length - 400)
+      : nextMessages;
+    set({ messages: trimmed });
+  },
+
+  reconcileOptimistic: (roomId, tempId, confirmed) => {
+    const state = get();
+    if (state.roomId !== roomId) return;
+    const safe = sanitizeIncomingChatMessage(confirmed);
+    const confirmedIndex = state.messages.findIndex((m) => m.id === safe.id);
+    const tempIndex = state.messages.findIndex((m) => m.id === tempId || m.clientTempId === tempId);
+    if (confirmedIndex >= 0) {
+      const existing = state.messages[confirmedIndex];
+      const next = state.messages.slice();
+      next[confirmedIndex] = {
+        ...existing,
+        ...safe,
+        clientTempId: existing.clientTempId || tempId,
+      };
+      if (tempIndex >= 0 && tempIndex !== confirmedIndex && isOptimisticChatMessage(next[tempIndex])) {
+        next.splice(tempIndex, 1);
+      }
+      set({ messages: next });
+      return;
+    }
+    if (tempIndex >= 0) {
+      const next = state.messages.slice();
+      next[tempIndex] = {
+        ...safe,
+        clientTempId: tempId,
+      };
+      set({ messages: next });
+    }
+  },
+
+  removeOptimistic: (roomId, tempId) => {
+    const state = get();
+    if (state.roomId !== roomId) return;
+    if (!state.messages.some((m) => m.id === tempId && isOptimisticChatMessage(m))) return;
+    set({
+      messages: state.messages.filter((m) => !(m.id === tempId && isOptimisticChatMessage(m))),
+    });
   },
 
   prependOlder: (messages, hasMoreOlder) => {

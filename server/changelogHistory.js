@@ -4,6 +4,15 @@
  */
 export const CHANGELOG_HISTORY = [
   {
+    version: 'v3.7.84',
+    date: '2026-12-31',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.84',
+    items: [
+      '升级房间聊天室消息发送为苹果风格流体动效：按下发送瞬间从输入栏锚定起飞，既有消息流以临界阻尼弹簧自然上推，支持连发无缝叠加与滚轮/触控随时打断，系统减弱动态效果时自动降级为柔和淡入',
+      '修复房间页面发出聊天消息后因虚拟槽位重排触发二次闪烁、快速发送瞬时弹出“发送中…”撑高底栏导致列表跳动及新消息首帧估算高度回弹的问题',
+    ],
+  },
+  {
     version: 'v3.7.83',
     date: '2026-12-29',
     url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.83',

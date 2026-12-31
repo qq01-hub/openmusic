@@ -250,6 +250,8 @@ export interface ChatMessage {
   songs?: ChatSongCard[];
   /** AI 助手思考与工具执行过程步骤 */
   aiThoughts?: string[];
+  /** 客户端本地发送态稳定渲染键（仅用于发送动效与服务端确认无缝衔接，不参与服务端协议） */
+  clientTempId?: string;
 }
 
 export interface SkipRequest {

@@ -1796,7 +1796,7 @@ export function useSocket() {
       imageKey?: string;
       asSticker?: boolean;
     } = {},
-  ): Promise<{ success: boolean; error?: string }> => {
+  ): Promise<{ success: boolean; error?: string; message?: ChatMessage }> => {
     const hasImage = Boolean(options.imageUrl);
     const timeoutMs = hasImage ? SOCKET_IMAGE_ACK_TIMEOUT_MS : SOCKET_ACK_TIMEOUT_MS;
     return emitWithAck(
