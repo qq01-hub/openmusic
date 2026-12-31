@@ -4,6 +4,15 @@
  */
 export const CHANGELOG_HISTORY = [
   {
+    version: 'v3.7.85',
+    date: '2026-12-31',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.85',
+    items: [
+      '修复苹果风格动态发送场景下，虚拟列表读取 scrollHeight 将起飞动画位移计入行高导致消息间距拉大的问题',
+      '将慢网与图片上传时的发送进度提示升级为输入栏上方悬浮毛玻璃胶囊，发送中不再把上方消息顶起',
+    ],
+  },
+  {
     version: 'v3.7.84',
     date: '2026-12-31',
     url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.84',

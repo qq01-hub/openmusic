@@ -232,7 +232,7 @@ const VirtualChatRow = memo(function VirtualChatRow({
     }
   }, [shouldAnimateIn, data.reducedMotion, renderKey]);
 
-  // 尾部未测高的新消息在首帧绘制前同步量一次真实高度，避免按估算高度先画一帧再跳回
+  // 尾部未测高的新消息在首帧绘制前同步量一次真实布局高度（仅取 offsetHeight，绝不用会把子元素 transform 溢出算进去的 scrollHeight）
   useLayoutEffect(() => {
     const el = rowRef.current;
     if (!el || !msg || !renderKey || !data.shouldSyncMeasureRow(index, renderKey)) return;
@@ -242,7 +242,7 @@ const VirtualChatRow = memo(function VirtualChatRow({
         if (!img.complete || img.naturalHeight <= 0) return;
       }
     }
-    const layoutHeight = Math.max(el.offsetHeight, el.scrollHeight);
+    const layoutHeight = el.offsetHeight;
     const measured = Math.ceil(layoutHeight) + ROW_GAP_PX;
     if (measured > 0) data.recordFreshRowHeight(renderKey, measured);
   }, [data.shouldSyncMeasureRow, data.recordFreshRowHeight, data.listWidth, index, msg, renderKey]);
@@ -259,7 +259,7 @@ const VirtualChatRow = memo(function VirtualChatRow({
   const reportSize = useCallback(() => {
     const el = rowRef.current;
     if (!el || !renderKey) return;
-    const layoutHeight = Math.max(el.offsetHeight, el.scrollHeight);
+    const layoutHeight = el.offsetHeight;
     const measured = Math.ceil(layoutHeight) + ROW_GAP_PX;
     if (measured > 0) setRowHeightRef.current(index, renderKey, measured);
   }, [index, renderKey]);

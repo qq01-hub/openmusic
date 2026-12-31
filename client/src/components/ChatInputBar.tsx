@@ -874,7 +874,13 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
 
   return (
     <>
-      <div className="room-panel-divider flex-shrink-0 border-t p-2.5">
+      <div className="room-panel-divider relative flex-shrink-0 border-t p-2.5">
+        {(sending || uploadingImage) && sendProgress !== 'idle' && (
+          <div className="om-glass-popover pointer-events-none absolute bottom-full left-3 z-20 mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-amber-300/95 shadow-lg">
+            <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+            <span>{sendProgressLabel(sendProgress)}</span>
+          </div>
+        )}
         {chatMuted && (
           <p className="mb-1.5 text-center text-xs text-amber-400/90">
             {roomMeta.muteAll ? '房主已开启全体禁言' : '你已被禁言，无法发送消息'}
@@ -903,12 +909,6 @@ const ChatInputBar = forwardRef<ChatInputBarHandle, Props>(function ChatInputBar
           </div>
         )}
         {error && <p key={errorSeq} className="om-micro-shake mb-1 text-xs text-netease-red">{error}</p>}
-        {(sending || uploadingImage) && sendProgress !== 'idle' && (
-          <p className="mb-1 flex items-center gap-1.5 text-xs text-amber-300/90">
-            <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-            <span>{sendProgressLabel(sendProgress)}</span>
-          </p>
-        )}
         {pendingImage && (
           <div className="om-composer-bar-in mb-1.5 flex items-center gap-2 rounded-xl bg-white/5 px-2 py-1.5">
             <button

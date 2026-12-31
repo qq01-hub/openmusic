@@ -66,6 +66,12 @@ test('新消息采用 rAF 物理弹簧入场（不依赖 CSS 动画类），且�
     'syncVisualDomOrder 必须在 freshMessageKeysRef 非空时延迟重排 DOM，保持飞行期间树结构稳定',
   );
   assert.match(listSrc, /streamLiftRef\.current\?\.interrupt\(\)/, '用户滚动/触控必须能随时打断消息流上托弹簧');
+  const rowMeasureBody = extractFunctionBody(listSrc, 'const VirtualChatRow = memo(function VirtualChatRow(');
+  assert.doesNotMatch(
+    rowMeasureBody,
+    /\.scrollHeight\b/,
+    'VirtualChatRow 测高必须使用 offsetHeight，禁止读取会把子元素 transform 位移算进去的 scrollHeight',
+  );
 });
 
 test('ChatInputBar 普通发送延迟展示发送中提示，避免快速 ACK 时底栏高度瞬时跳动', () => {
