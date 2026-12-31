@@ -95,11 +95,11 @@ type VirtualRowData = {
   getSendOrigin: () => ChatSendLaunchOrigin | null;
   getStreamShiftPx: () => number;
   onEnterAnimationEnd: (renderKey: string) => void;
-  shouldSyncMeasureRow: (index: number, renderKey: string) => boolean;
-  recordFreshRowHeight: (renderKey: string, height: number) => void;
+  shouldSyncMeasureRow: (index: number, renderKey: string, layoutSig: string) => boolean;
+  recordFreshRowHeight: (renderKey: string, height: number, layoutSig: string) => void;
   listWidth: number;
-  setRowHeight: (index: number, renderKey: string, height: number) => void;
-  observeRow: (el: HTMLElement, index: number, renderKey: string, skipIfCached: boolean) => void;
+  setRowHeight: (index: number, renderKey: string, height: number, layoutSig?: string) => void;
+  observeRow: (el: HTMLElement, index: number, renderKey: string, layoutSig: string, forceRemeasure: boolean) => void;
   unobserveRow: (el: HTMLElement) => void;
 };
 
@@ -200,12 +200,16 @@ const VirtualChatRow = memo(function VirtualChatRow({
   const renderKey = msg ? getChatMessageRenderKey(msg) : null;
   const hostRef = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
+  const observedElRef = useRef<HTMLDivElement | null>(null);
   const prevRenderKeyRef = useRef<string | null>(renderKey);
   const setRowHeightRef = useRef(data.setRowHeight);
   setRowHeightRef.current = data.setRowHeight;
   const aiProc = msg ? (data.processingMessages.get(msg.id) || null) : null;
   const isDynamicRow = Boolean(msg && (msg.imageUrl || msg.songs?.length || msg.kind === 'welcome' || aiProc));
   const shouldAnimateIn = Boolean(msg && renderKey && !data.pureMode && data.freshMessageKeys.has(renderKey));
+  const rowLayoutSig = msg
+    ? `${data.listWidth}:${data.roomMeta.chatShowAvatars ? 1 : 0}:${data.pureMode ? 1 : 0}:${msg.kind || ''}:${msg.text?.length || 0}:${msg.reactions?.length || 0}:${msg.imageUrl ? 1 : 0}:${msg.songs?.length || 0}:${aiProc ? `${aiProc.status}:${aiProc.stepText || ''}:${aiProc.thoughtSteps?.length || 0}` : ''}`
+    : '';
 
   // 槽位复用到另一条消息时立即清除旧焦点，避免键盘操作误触新消息按钮
   useLayoutEffect(() => {
@@ -235,7 +239,7 @@ const VirtualChatRow = memo(function VirtualChatRow({
   // 尾部未测高的新消息在首帧绘制前同步量一次真实布局高度（仅取 offsetHeight，绝不用会把子元素 transform 溢出算进去的 scrollHeight）
   useLayoutEffect(() => {
     const el = rowRef.current;
-    if (!el || !msg || !renderKey || !data.shouldSyncMeasureRow(index, renderKey)) return;
+    if (!el || !msg || !renderKey || !data.shouldSyncMeasureRow(index, renderKey, rowLayoutSig)) return;
     if (msg.imageUrl) {
       const imgs = el.querySelectorAll('img');
       for (const img of imgs) {
@@ -244,8 +248,8 @@ const VirtualChatRow = memo(function VirtualChatRow({
     }
     const layoutHeight = el.offsetHeight;
     const measured = Math.ceil(layoutHeight) + ROW_GAP_PX;
-    if (measured > 0) data.recordFreshRowHeight(renderKey, measured);
-  }, [data.shouldSyncMeasureRow, data.recordFreshRowHeight, data.listWidth, index, msg, renderKey]);
+    if (measured > 0) data.recordFreshRowHeight(renderKey, measured, rowLayoutSig);
+  }, [data.shouldSyncMeasureRow, data.recordFreshRowHeight, rowLayoutSig, index, msg, renderKey]);
 
   const handleRowEnterAnimEnd = useCallback((key: string) => {
     const host = hostRef.current;
@@ -261,18 +265,26 @@ const VirtualChatRow = memo(function VirtualChatRow({
     if (!el || !renderKey) return;
     const layoutHeight = el.offsetHeight;
     const measured = Math.ceil(layoutHeight) + ROW_GAP_PX;
-    if (measured > 0) setRowHeightRef.current(index, renderKey, measured);
-  }, [index, renderKey]);
+    if (measured > 0) setRowHeightRef.current(index, renderKey, measured, rowLayoutSig);
+  }, [index, renderKey, rowLayoutSig]);
 
-  // 统一挂载到列表级共享 ResizeObserver；宽度变更时会重新触发观察，避免缩窄后纯文本被旧高度裁切
+  // 槽位挂载期间始终保留共享 ResizeObserver 监听（避免滚屏重复注册开销，同时确保乐观回执、表情回应、撤回、头像开关或宽窄变更时即时重测不裁切）
   useEffect(() => {
     const el = rowRef.current;
     if (!el || !renderKey) return;
-    data.observeRow(el, index, renderKey, !isDynamicRow);
-    return () => {
-      data.unobserveRow(el);
-    };
-  }, [data.observeRow, data.unobserveRow, data.listWidth, index, renderKey, isDynamicRow]);
+    if (observedElRef.current && observedElRef.current !== el) {
+      data.unobserveRow(observedElRef.current);
+    }
+    observedElRef.current = el;
+    data.observeRow(el, index, renderKey, rowLayoutSig, isDynamicRow);
+  }, [data.observeRow, data.unobserveRow, index, renderKey, rowLayoutSig, isDynamicRow]);
+
+  useEffect(() => () => {
+    if (observedElRef.current) {
+      data.unobserveRow(observedElRef.current);
+      observedElRef.current = null;
+    }
+  }, [data.unobserveRow]);
 
   if (!msg || !renderKey) return null;
 
@@ -390,8 +402,8 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
   const chatConfettiRootRef = useRef<HTMLDivElement | null>(null);
   const listContainerRef = useRef<HTMLDivElement | null>(null);
   const rowHeightsRef = useRef(new Map<string, number>());
-  const measuredHeightWidthRef = useRef(new Map<string, number>());
-  const pendingRowHeightsRef = useRef(new Map<string, number>());
+  const measuredHeightSigRef = useRef(new Map<string, string>());
+  const pendingRowHeightsRef = useRef(new Map<string, { height: number; sig?: string }>());
   const freshHeightChangedRef = useRef(false);
   const measureFrameRef = useRef<number | null>(null);
   const [measureVersion, setMeasureVersion] = useState(0);
@@ -587,14 +599,14 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     }
   }, [messages, pureMode]);
 
-  const setRowHeight = useCallback((_index: number, renderKey: string, height: number) => {
+  const setRowHeight = useCallback((_index: number, renderKey: string, height: number, layoutSig?: string) => {
     if (!(height > 0)) return;
     const prev = rowHeightsRef.current.get(renderKey);
     if (prev !== undefined && Math.abs(prev - height) < 2) {
-      measuredHeightWidthRef.current.set(renderKey, listWidthRef.current);
+      if (layoutSig !== undefined) measuredHeightSigRef.current.set(renderKey, layoutSig);
       return;
     }
-    pendingRowHeightsRef.current.set(renderKey, height);
+    pendingRowHeightsRef.current.set(renderKey, { height, sig: layoutSig });
     if (measureFrameRef.current !== null) return;
     // 同一帧的测量一起更新，避免逐行失效缓存、滚动与测量相互触发
     measureFrameRef.current = requestAnimationFrame(() => {
@@ -607,10 +619,10 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
       current.forEach((msg) => {
         const key = getChatMessageRenderKey(msg);
         const next = pendingRowHeightsRef.current.get(key);
-        if (next === undefined) return;
-        measuredHeightWidthRef.current.set(key, listWidthRef.current);
-        if (heights.get(key) === next) return;
-        heights.set(key, next);
+        if (!next) return;
+        if (next.sig !== undefined) measuredHeightSigRef.current.set(key, next.sig);
+        if (heights.get(key) === next.height) return;
+        heights.set(key, next.height);
         changed = true;
       });
       pendingRowHeightsRef.current.clear();
@@ -630,7 +642,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     });
   }, [applyProgrammaticScrollTop]);
 
-  const observedRowMetaRef = useRef(new WeakMap<Element, { index: number; renderKey: string }>());
+  const observedRowMetaRef = useRef(new WeakMap<Element, { index: number; renderKey: string; layoutSig: string }>());
   const sharedRowResizeObserverRef = useRef<ResizeObserver | null>(null);
   const ensureSharedRowObserver = useCallback(() => {
     if (sharedRowResizeObserverRef.current || typeof ResizeObserver === 'undefined') {
@@ -647,7 +659,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
           ? borderBlock
           : entry.contentRect.height;
         const measured = Math.ceil(rawHeight) + ROW_GAP_PX;
-        if (measured > 0) setRowHeight(meta.index, meta.renderKey, measured);
+        if (measured > 0) setRowHeight(meta.index, meta.renderKey, measured, meta.layoutSig);
       }
     });
     sharedRowResizeObserverRef.current = ro;
@@ -659,16 +671,16 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     sharedRowResizeObserverRef.current = null;
   }, []);
 
-  const shouldSyncMeasureRow = useCallback((index: number, renderKey: string) => {
+  const shouldSyncMeasureRow = useCallback((index: number, renderKey: string, layoutSig: string) => {
     if (index < messagesRef.current.length - 4) return false;
     return !rowHeightsRef.current.has(renderKey)
-      || measuredHeightWidthRef.current.get(renderKey) !== listWidthRef.current;
+      || measuredHeightSigRef.current.get(renderKey) !== layoutSig;
   }, []);
 
-  const recordFreshRowHeight = useCallback((renderKey: string, height: number) => {
+  const recordFreshRowHeight = useCallback((renderKey: string, height: number, layoutSig: string) => {
     if (!(height > 0)) return;
     const prev = rowHeightsRef.current.get(renderKey);
-    measuredHeightWidthRef.current.set(renderKey, listWidthRef.current);
+    measuredHeightSigRef.current.set(renderKey, layoutSig);
     if (prev !== undefined && Math.abs(prev - height) < 2) return;
     const msg = messagesRef.current.find((item) => getChatMessageRenderKey(item) === renderKey);
     const baseline = prev ?? (msg ? estimateMessageHeight(msg) : 0);
@@ -688,16 +700,25 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     Math.max(predictedStreamShiftRef.current, streamLiftRef.current?.getCurrentOffset() ?? 0)
   ), []);
 
-  const observeRow = useCallback((el: HTMLElement, index: number, renderKey: string, skipIfCached: boolean) => {
-    if (
-      skipIfCached
-      && rowHeightsRef.current.has(renderKey)
-      && measuredHeightWidthRef.current.get(renderKey) === listWidthRef.current
-    ) {
-      return;
+  const observeRow = useCallback((
+    el: HTMLElement,
+    index: number,
+    renderKey: string,
+    layoutSig: string,
+    forceRemeasure: boolean,
+  ) => {
+    const alreadyObserved = observedRowMetaRef.current.has(el);
+    observedRowMetaRef.current.set(el, { index, renderKey, layoutSig });
+    const ro = ensureSharedRowObserver();
+    if (!ro) return;
+    const cached = rowHeightsRef.current.has(renderKey)
+      && measuredHeightSigRef.current.get(renderKey) === layoutSig;
+    if (!alreadyObserved) {
+      ro.observe(el);
+    } else if (forceRemeasure || !cached) {
+      ro.unobserve(el);
+      ro.observe(el);
     }
-    observedRowMetaRef.current.set(el, { index, renderKey });
-    ensureSharedRowObserver()?.observe(el);
   }, [ensureSharedRowObserver]);
 
   const unobserveRow = useCallback((el: HTMLElement) => {
@@ -719,7 +740,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     }
     setRevealedPureImages(new Set());
     rowHeightsRef.current.clear();
-    measuredHeightWidthRef.current.clear();
+    measuredHeightSigRef.current.clear();
     pendingRowHeightsRef.current.clear();
     freshHeightChangedRef.current = false;
     committedMessagesRef.current = [];
@@ -805,14 +826,14 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
     measuredWidthRef.current = listWidth;
 
     if (widthChanged) {
-      measuredHeightWidthRef.current.clear();
+      measuredHeightSigRef.current.clear();
     }
     if (orderChanged) {
       const keys = new Set(messages.map((msg) => getChatMessageRenderKey(msg)));
       for (const key of heights.keys()) {
         if (!keys.has(key)) {
           heights.delete(key);
-          measuredHeightWidthRef.current.delete(key);
+          measuredHeightSigRef.current.delete(key);
         }
       }
     }
@@ -1080,7 +1101,7 @@ const ChatMessageList = forwardRef<ChatMessageListHandle, Props>(function ChatMe
         const estTargetTop = Math.max(0, totalHeight - viewportH);
         const estDelta = Math.max(0, estTargetTop - prevScrollTop);
         predictedStreamShiftRef.current = estDelta;
-        pendingStreamLiftRef.current = estDelta > 1;
+        pendingStreamLiftRef.current = true;
       }
     }
   }

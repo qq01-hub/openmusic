@@ -4,6 +4,15 @@
  */
 export const CHANGELOG_HISTORY = [
   {
+    version: 'v3.7.86',
+    date: '2026-12-31',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.86',
+    items: [
+      '修复房间聊天室发送多行长消息或临界折行消息时，回执后气泡变窄二次折行且行高未同步撑开导致底部被裁切、行距挤压的问题',
+      '修复消息发出后追加表情回应或切换头像展示时偶发高度未及时重测的问题',
+    ],
+  },
+  {
     version: 'v3.7.85',
     date: '2026-12-31',
     url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.85',

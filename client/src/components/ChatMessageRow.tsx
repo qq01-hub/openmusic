@@ -852,16 +852,22 @@ function ChatMessageRow({
               />
             )}
           </div>
-          {!isOptimistic && (
           <div
-            className={`relative mt-1 flex flex-col gap-0.5 transition-opacity ${
-              reactionPickerOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+            aria-hidden={isOptimistic || undefined}
+            className={`relative mt-1 flex flex-shrink-0 flex-col gap-0.5 transition-opacity ${
+              isOptimistic
+                ? 'invisible pointer-events-none'
+                : reactionPickerOpen
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover:opacity-100'
             }`}
           >
             <button
               type="button"
+              disabled={isOptimistic}
+              tabIndex={isOptimistic ? -1 : undefined}
               onClick={() => onReply(msg)}
-              data-tip="回复"
+              data-tip={isOptimistic ? undefined : '回复'}
               className="om-press rounded p-0.5 text-netease-muted hover:bg-white/10 hover:text-white"
               aria-label="回复"
             >
@@ -869,20 +875,20 @@ function ChatMessageRow({
             </button>
             <button
               type="button"
-              disabled={chatMuted}
+              disabled={isOptimistic || chatMuted}
+              tabIndex={isOptimistic ? -1 : undefined}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => onOpenReactionPicker(reactionPickerOpen ? null : msg.id)}
-              data-tip="点评表情"
+              data-tip={isOptimistic ? undefined : '点评表情'}
               className="om-press rounded p-0.5 text-netease-muted hover:bg-white/10 hover:text-white disabled:opacity-40"
               aria-label="点评表情"
             >
               <Smile className="h-3 w-3" />
             </button>
-            {isStickerImage && msg.imageUrl && !isPureStickerHidden && (
+            {isStickerImage && msg.imageUrl && !isPureStickerHidden && !isOptimistic && (
               <StickerSaveButton key={renderKey} imageUrl={msg.imageUrl} imageKey={msg.imageKey} />
             )}
           </div>
-          )}
         </div>
       </div>
 

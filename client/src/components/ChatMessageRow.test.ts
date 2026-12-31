@@ -72,6 +72,16 @@ test('新消息采用 rAF 物理弹簧入场（不依赖 CSS 动画类），且�
     /\.scrollHeight\b/,
     'VirtualChatRow 测高必须使用 offsetHeight，禁止读取会把子元素 transform 位移算进去的 scrollHeight',
   );
+  assert.doesNotMatch(
+    rowSrc,
+    /\{!isOptimistic\s*&&\s*\(\s*<div/,
+    '乐观发送期间不得卸载操作列导致回执时气泡变窄二次折行，必须保留占位宽度',
+  );
+  assert.doesNotMatch(
+    listSrc,
+    /skipIfCached/,
+    'VirtualChatRow 首次挂载必须注册共享 ResizeObserver，禁止因命中首帧缓存而跳过监听导致后续行高增长被裁切',
+  );
 });
 
 test('ChatInputBar 普通发送延迟展示发送中提示，避免快速 ACK 时底栏高度瞬时跳动', () => {
