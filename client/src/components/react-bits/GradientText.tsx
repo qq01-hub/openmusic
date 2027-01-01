@@ -31,7 +31,11 @@ export default function GradientText({
 
   return (
     <span
-      className={`relative inline-flex max-w-fit items-center justify-center overflow-hidden ${showBorder ? 'rounded-[1.25rem] px-2 py-1' : ''} ${className}`.trim()}
+      className={`relative ${
+        showBorder
+          ? 'inline-flex max-w-full items-center justify-center overflow-hidden rounded-[1.25rem] px-2 py-1'
+          : 'inline-block max-w-full align-baseline'
+      } ${className}`.trim()}
     >
       {showBorder && (
         <span
@@ -41,7 +45,7 @@ export default function GradientText({
         />
       )}
       <span
-        className="rb-gradient-text-flow relative z-[1] inline-block bg-clip-text text-transparent"
+        className="rb-gradient-text-flow relative z-[1] inline-block max-w-full bg-clip-text text-transparent"
         style={{
           ...gradientStyle,
           WebkitBackgroundClip: 'text',

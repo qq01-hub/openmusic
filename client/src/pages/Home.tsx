@@ -1063,9 +1063,9 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
 
             <h1
               data-home-hero-title
-              className="home-hero-stage home-hero-stage--title relative text-4xl sm:text-5xl lg:text-[68px] font-black tracking-tight leading-[1.1] mb-5"
+              className="home-hero-stage home-hero-stage--title relative w-full text-4xl sm:text-5xl lg:text-[68px] font-black tracking-tight leading-[1.1] mb-5"
             >
-              <span data-home-hero-line className="inline-block">
+              <span data-home-hero-line className="inline-block max-w-full break-keep break-words">
                 <BlurText
                   text={siteSeo.heroHeadline}
                   delay={40}
@@ -1075,7 +1075,7 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
               </span>
               {' '}
               <br className="sm:hidden" />
-              <span className="relative inline-block sm:ml-4 align-baseline home-hero-gradient-enter">
+              <span className="relative inline-block max-w-full sm:ml-4 align-baseline home-hero-gradient-enter">
                 <span
                   aria-hidden
                   className="pointer-events-none absolute -inset-x-4 -inset-y-2 select-none opacity-45"
@@ -1084,12 +1084,12 @@ export default function Home({ entryReady = true, entranceActive = false, onRead
                   }}
                 />
                 <GradientText
-                  className="relative text-4xl sm:text-5xl lg:text-[68px] font-black tracking-tight leading-[1.1]"
+                  className="text-4xl sm:text-5xl lg:text-[68px] font-black tracking-tight leading-[1.1]"
                   colors={['#ff4d55', '#fb7185', '#e17ce8', '#fb7185', '#ff4d55']}
                   animationSpeed={8}
                   direction="diagonal"
                 >
-                  <span data-home-hero-line>{siteSeo.heroSubline}</span>
+                  <span data-home-hero-line className="break-keep break-words">{siteSeo.heroSubline}</span>
                 </GradientText>
               </span>
             </h1>

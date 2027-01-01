@@ -4,6 +4,14 @@
  */
 export const CHANGELOG_HISTORY = [
   {
+    version: 'v3.7.87',
+    date: '2027-01-01',
+    url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.87',
+    items: [
+      '修复部分手机浏览器访问首页时，主标题渐变副标语「听同一首歌」被压缩为单字宽导致异常逐字竖排折行的问题',
+    ],
+  },
+  {
     version: 'v3.7.86',
     date: '2026-12-31',
     url: 'https://github.com/qq01-hub/openmusic/releases/tag/v3.7.86',
